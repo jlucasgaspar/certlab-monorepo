@@ -37,9 +37,23 @@ content-type: application/json
 {"status":"ok"}
 ```
 
-## Request id
+## Request id and logs
 
-Every response, including errors and 404s, carries an `X-Request-Id` header. A valid incoming `X-Request-Id` (up to 255 characters of letters, digits, `-`, `_` and `=`) is kept; otherwise the API generates a UUID. The middleware is Hono's `hono/request-id`, registered in `src/app.ts`, so Node and Lambda behave the same.
+Every response, including errors and 404s, carries an `X-Request-ID` header (header names are case-insensitive). A valid incoming value (up to 255 characters of letters, digits, `-`, `_` and `=`) is kept; otherwise the API generates a UUID, different for each call. The id comes from Hono's `hono/request-id` middleware, registered in `src/app.ts`, so Node and Lambda behave the same.
+
+The API logs with [pino](https://getpino.io): one JSON object per line on stdout, with no transport and no worker thread, so it works in the single file Lambda bundle and in CloudWatch Logs. After each response it writes one `request completed` line (`src/http/request-logging.ts`):
+
+```json
+{"level":"info","time":"2026-12-03T12:00:00.000Z","requestId":"5c5896f6-7408-425f-b8f9-f03cd0333b97","apiGatewayRequestId":"abc=","lambdaRequestId":"6d9f…","method":"GET","route":"/health","status":200,"durationMs":0.685,"msg":"request completed"}
+```
+
+- `requestId` is the value of the `X-Request-ID` response header. Handlers can log through `c.get('logger')` to emit more lines bound to the same id.
+- `level` is `info` below 400, `warn` for 4xx and `error` for 5xx. The default level is `info`; set `LOG_LEVEL` (for example `silent` or `debug`) to change it.
+- `route` is the registered route pattern (`/items/:id`), or `unmatched` when no route matched, never the request path. Only the fields above are logged: never headers (`Authorization`, `Cookie`, `Set-Cookie`), the query string or the body.
+- In the Lambda adapter (`src/lambda.ts`), `apiGatewayRequestId` and `lambdaRequestId` carry the API Gateway request id and the Lambda invocation id when the event has them. Values with unexpected characters are dropped.
+- A thrown error becomes a `500` with the generic `internal_error` envelope. The log line adds only `errorType` (the error name), never the message or stack.
+
+Locally, the lines go to the terminal that runs `pnpm --filter @certlab/api dev`. In stage they go to the CloudWatch log group of the function. The tests keep them quiet with `LOG_LEVEL=silent`.
 
 ## Errors
 
@@ -49,7 +63,7 @@ Every error produced by the application uses one envelope, defined in `@certlab/
 { "error": { "code": "not_found", "message": "The requested resource was not found." } }
 ```
 
-- A path that matches no route answers `404` through the Hono not-found handler.
+- A path that matches no route answers `404` through the Hono not-found handler. An error thrown by a handler answers `500` with code `internal_error` and a generic, localized message.
 - `code` is stable and the same in every language. Clients branch on `code`, never on `message`.
 - `message` follows the `Accept-Language` request header (`en` or `pt-BR`) and `Content-Language` states the language delivered. A missing header, or one without a supported language, falls back to `en`. The wildcard `*` selects `en` unless an explicit supported language has a higher quality.
 
