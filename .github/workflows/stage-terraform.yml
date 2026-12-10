@@ -1,7 +1,8 @@
 name: Stage Terraform
 
-# Plans infra/envs/stage and, when asked, applies that same saved plan.
+# Builds the Lambda zip, plans infra/envs/stage and, when asked, applies that same saved plan.
 # Manual only, from main, in the `stage` environment, one run at a time.
+# The zip and the plan file stay on the runner. Neither is uploaded as an artifact.
 # Phase 1.3 replaces the manual trigger with a push to main (see docs/github-oidc-runbook.md).
 on:
   workflow_dispatch:
@@ -27,9 +28,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    defaults:
-      run:
-        working-directory: infra/envs/stage
     env:
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
@@ -39,7 +37,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup
       - uses: ./.github/actions/setup-terraform
+      - name: Build the Lambda zip
+        # Before the plan, so the plan hashes the zip that the apply uploads. Deterministic: the same
+        # commit yields the same zip, so a run without a code change plans no change for the function.
+        run: pnpm --filter @certlab/api package:lambda
       - name: Assume the CI role
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -49,11 +52,44 @@ jobs:
           mask-aws-account-id: true
           role-session-name: github-${{ github.run_id }}-${{ github.run_attempt }}
           role-duration-seconds: 3600
+      - name: Mask the API id
+        # Terraform prints the HTTP API id ("[id=...]") and the default URL is derived from it. The
+        # script looks the API up by name (read-only) and masks the id and the URL before any
+        # Terraform step runs. It prints nothing else and succeeds when the API does not exist yet.
+        # The very first apply still prints the new id once. See docs/stage-api-deploy.md.
+        env:
+          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+        run: scripts/mask-stage-api.sh stage-certlab-api "${AWS_DEFAULT_REGION}"
       - name: Terraform init
+        working-directory: infra/envs/stage
         run: terraform init -no-color -lockfile=readonly -backend-config="bucket=${TF_VAR_state_bucket_name}"
       - name: Terraform plan
-        run: terraform plan -no-color -out=tfplan
+        working-directory: infra/envs/stage
+        # The output goes through the redaction filter, so the HTTP API id never reaches the log, even
+        # on the first apply, when the mask step above cannot know it yet. pipefail keeps the exit
+        # status of Terraform and fails the step if the filter fails.
+        shell: bash
+        run: ${GITHUB_WORKSPACE}/scripts/run-redacted.sh "${RUNNER_TEMP}/terraform.log" terraform plan -no-color -out=tfplan
       - name: Terraform apply
         if: inputs.apply
+        working-directory: infra/envs/stage
         # Applies exactly the plan shown in the previous step. The plan file never leaves the runner.
-        run: terraform apply -no-color tfplan
+        # Redacted like the plan, also when the apply fails.
+        shell: bash
+        run: ${GITHUB_WORKSPACE}/scripts/run-redacted.sh "${RUNNER_TEMP}/terraform.log" terraform apply -no-color tfplan
+      - name: Check the log redaction
+        # Fails if the id or an execute-api host name is still in the redacted log. Runs after a
+        # failed apply as well. If it fails, delete the logs of the run (docs/stage-api-deploy.md).
+        if: always() && !cancelled()
+        env:
+          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+        run: scripts/check-terraform-log-redaction.sh stage-certlab-api "${AWS_DEFAULT_REGION}" "${RUNNER_TEMP}/terraform.log"
+      - name: Mask the API URL
+        if: inputs.apply
+        working-directory: infra/envs/stage
+        # The URL comes from the Terraform output, the single source (docs/stage-api-deploy.md).
+        # It is masked before any later step can use it and is never written to the job summary.
+        # No step uses the URL yet. It stays so the smoke test of LAB-34 starts with a masked value.
+        run: |
+          api_url="$(terraform output -raw api_url)"
+          echo "::add-mask::${api_url}"

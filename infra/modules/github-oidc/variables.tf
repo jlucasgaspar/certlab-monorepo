@@ -34,3 +34,13 @@ variable "max_session_duration" {
     error_message = "Keep the session at one hour, the IAM minimum. A longer session needs its own decision."
   }
 }
+
+variable "api_name" {
+  description = "Name shared by the stage API Lambda function, its execution role and its log group suffix, for example stage-certlab-api. The CI role gets access only to these exact resources."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]{3,64}$", var.api_name))
+    error_message = "The API name must be 3 to 64 lowercase letters, digits or hyphens, so it cannot widen an ARN with a wildcard or a path."
+  }
+}

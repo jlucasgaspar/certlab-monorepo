@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Deterministic Terraform checks: formatting, then init without a backend and validate for every root.
+# Deterministic Terraform checks: formatting, then init without a backend, validate and the offline
+# tests (mocked provider) for every root.
 # Needs the Terraform version pinned in infra/.terraform-version. It never contacts AWS.
 # Each root is initialized in a throwaway data directory, so a local, Git-ignored backend setup
 # (backend.tf and .terraform from a real `terraform init`) cannot make the check reach AWS.
@@ -27,6 +28,10 @@ for root in infra/bootstrap/*/ infra/envs/*/; do
   export TF_DATA_DIR="$data_dir/$(basename "$(dirname "$root")")-$(basename "$root")"
   terraform -chdir="$root" init -backend=false -input=false -lockfile=readonly
   terraform -chdir="$root" validate
+  # Offline tests with a mocked provider (no credentials), for roots that have them.
+  if [[ -d "$root/tests" ]]; then
+    terraform -chdir="$root" test
+  fi
 done
 
 printf 'Terraform validation passed.\n'

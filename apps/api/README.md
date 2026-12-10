@@ -14,6 +14,14 @@ pnpm --filter @certlab/api dev
 
 The server listens on `http://localhost:3000` and restarts on changes. Set `PORT` to use another port. If the port is taken, startup fails with the `EADDRINUSE` error instead of hanging.
 
+## Lambda package
+
+```sh
+pnpm --filter @certlab/api package:lambda
+```
+
+`scripts/package-lambda.mjs` bundles `src/lambda.ts` with esbuild (ESM, target `node26`, one file) into `dist/lambda-package/index.mjs` and writes `dist/lambda-package/lambda.zip`. The zip is deterministic: one stored entry, fixed timestamp and permissions, so the same commit and locked dependencies produce the same SHA-256, which the script prints. The `Stage Terraform` workflow builds it before the plan and Terraform uploads it with `filename` and `source_code_hash`. The zip is never committed. The Lambda handler is `index.handler`. See [docs/stage-api-deploy.md](../../docs/stage-api-deploy.md).
+
 ## `GET /health`
 
 Liveness check. It verifies that the process answers and nothing else; it checks no dependency and sits outside the `/v1` business routes.

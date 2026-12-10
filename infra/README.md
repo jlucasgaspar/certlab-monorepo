@@ -11,7 +11,7 @@ The repository is public. It contains no account IDs, bucket names, state or cre
 | `modules/state-backend/` | Private, versioned, encrypted S3 bucket for Terraform state, with native lock files. |
 | `bootstrap/stage/` | Creates the stage state bucket. First applied with local state, then migrated into the bucket. |
 | `modules/github-oidc/` | GitHub Actions OIDC provider and the CI role `stage-certlab-ci-deploy`, with a least-privilege inline policy. See [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md). |
-| `envs/stage/` | The stage environment. It stores state in the bucket from `bootstrap/stage` and holds the GitHub OIDC federation. It has no workload yet. |
+| `envs/stage/` | The stage environment. It stores state in the bucket from `bootstrap/stage` and holds the GitHub OIDC federation and the API (`api.tf`): Lambda function, log group, HTTP API with `GET /health`, and the execution role adopted by `import`. |
 
 `envs/prod/` arrives in phase 3.
 
@@ -27,7 +27,7 @@ The repository is public. It contains no account IDs, bucket names, state or cre
 scripts/validate-terraform.sh
 ```
 
-It runs `terraform fmt -check`, then `init -backend=false -lockfile=readonly` and `validate` for every root. It never contacts AWS and CI runs the same script in the `Terraform` job.
+It runs `terraform fmt -check`, then `init -backend=false -lockfile=readonly`, `validate` and, for roots that have a `tests/` directory, `terraform test` (mocked provider, no credentials) for every root. `envs/stage/tests/imports-known.tftest.hcl` fails if an imported resource would plan an in-place update, which CI could not apply. It never contacts AWS and CI runs the same script in the `Terraform` job.
 
 ## Private values
 
@@ -45,7 +45,7 @@ CI does not read these files. The `Stage Terraform` workflow receives the same v
 
 ## Plan and apply the stage environment
 
-`infra/envs/stage` is planned and applied only by the `Stage Terraform` workflow (`.github/workflows/stage-terraform.yml`), through the OIDC role. It runs manually from `main`, plans with `-out`, and applies that same plan only when the `apply` input is checked. Nobody applies `envs/stage` from a laptop. The procedure, including the first run that imports the console-created OIDC provider and role, is in [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md#adoption-and-smoke-test-maintainer).
+`infra/envs/stage` is planned and applied only by the `Stage Terraform` workflow (`.github/workflows/stage-terraform.yml`), through the OIDC role. It runs manually from `main`, plans with `-out`, and applies that same plan only when the `apply` input is checked. The workflow builds the Lambda zip before the plan; `terraform validate` does not need it (see [docs/stage-api-deploy.md](../docs/stage-api-deploy.md#artifact-change-detection-and-rollback)). Nobody applies `envs/stage` from a laptop. The procedure, including the first run that imports the console-created OIDC provider and role, is in [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md#adoption-and-smoke-test-maintainer).
 
 ## Bootstrap the stage state backend (maintainer, once)
 

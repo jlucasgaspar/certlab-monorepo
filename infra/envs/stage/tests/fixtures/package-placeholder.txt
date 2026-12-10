@@ -1,0 +1,1 @@
+Stands in for the Lambda zip so the offline test can hash a file. Not a real package.

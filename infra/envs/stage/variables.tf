@@ -24,3 +24,9 @@ variable "state_bucket_name" {
     error_message = "The bucket name must be stage-certlab-tfstate- followed by the private suffix."
   }
 }
+
+variable "lambda_package_path" {
+  description = "Path of the Lambda zip built by `pnpm --filter @certlab/api package:lambda`. It is a variable so that `terraform validate` works without the zip. The workflow builds it before the plan."
+  type        = string
+  default     = "../../../apps/api/dist/lambda-package/lambda.zip"
+}

@@ -16,9 +16,9 @@ CI is the definitive quality gate (see [ADR-0008](adr/0008-ai-first-guardrails.m
 | `Commit messages`     | commitlint over every commit of the pull request (pull requests only)     |
 | `Secret scan`         | gitleaks over the full history, from a pinned and checksum-verified build |
 | `Dependency audit`    | `pnpm audit --audit-level=high`                                           |
-| `Terraform`           | `scripts/validate-terraform.sh` with a pinned, checksum-verified Terraform |
+| `Terraform`           | `scripts/validate-terraform.sh` (format, validate and the offline mocked-provider tests) with a pinned, checksum-verified Terraform, and the tests of the mask and redaction scripts |
 
-All nine jobs are required status checks of `main`. The `Terraform` job validates the Terraform code without AWS credentials and never runs `plan` or `apply`. It installs Terraform with the `.github/actions/setup-terraform` composite action, which pins the version and checksum.
+All nine jobs are required status checks of `main`. The `Terraform` job validates and tests the Terraform code with a mocked provider, without AWS credentials, and never runs `plan` or `apply`. It installs Terraform with the `.github/actions/setup-terraform` composite action, which pins the version and checksum.
 
 The job names are the required status checks of `main`. Renaming a job requires updating the branch protection at the same time.
 
@@ -41,7 +41,7 @@ The `main` branch is protected with these rules. They are applied in the GitHub 
 Two workflows reach AWS through GitHub OIDC. They run only by manual dispatch from `main`, in the GitHub Environment `stage`, and are not required status checks. Pull requests never run them. Details, the CI role and the phase 1.3 deploy contract are in [github-oidc-runbook.md](github-oidc-runbook.md).
 
 - `aws-oidc-smoke.yml` assumes the CI role and checks the caller identity without printing it. It has no checkout.
-- `stage-terraform.yml` plans `infra/envs/stage` and applies that same saved plan when the `apply` input is checked. The concurrency group `stage-terraform` keeps runs from overlapping.
+- `stage-terraform.yml` installs the locked dependencies and builds the Lambda zip (`pnpm --filter @certlab/api package:lambda`) before it assumes the AWS role, then plans `infra/envs/stage` and applies that same saved plan, with the zip built in the same run, when the `apply` input is checked. Before `terraform init` it masks the HTTP API id and URL (`scripts/mask-stage-api.sh`), it runs `plan` and `apply` through a narrow redaction filter (`scripts/run-redacted.sh`) so the id never reaches the log, it checks the redacted log afterwards, and after an apply it masks `api_url` with `add-mask`; the URL never goes to the job summary. The concurrency group `stage-terraform` keeps runs from overlapping.
 
 ## CodeRabbit
 

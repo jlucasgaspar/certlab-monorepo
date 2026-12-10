@@ -1,0 +1,141 @@
+# The stage API: a Lambda function behind an HTTP API (API Gateway v2) with a single route.
+# The contract is in docs/stage-api-deploy.md and the IAM matrix in docs/github-oidc-runbook.md.
+
+data "aws_caller_identity" "current" {}
+
+data "aws_partition" "current" {}
+
+data "aws_region" "current" {}
+
+locals {
+  api_name = "stage-certlab-api"
+
+  # Built from names, not from aws_cloudwatch_log_group.api.arn. The execution role policy is
+  # imported, and CI cannot update it, so it must be known at the first plan, when the log group
+  # does not exist yet. infra/envs/stage/tests/imports-known.tftest.hcl guards this.
+  api_log_group_arn = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.api_name}"
+
+  # Built by `pnpm --filter @certlab/api package:lambda` in the same workflow run, before the plan.
+  # The zip is never committed. The path and its hash are not read when the configuration is only
+  # validated, because they come from a variable (see lambda_package_path in variables.tf).
+  lambda_package_hash = filebase64sha256(var.lambda_package_path)
+}
+
+# The execution role is created by the maintainer in the console and adopted by `import` blocks
+# (see imports.tf). CI can read it and pass it to Lambda, and cannot change it, so any difference
+# between this code and the console shows up as drift in the plan and must not be applied.
+
+data "aws_iam_policy_document" "api_execution_trust" {
+  # No Sid, to match the trust policy that the console creates for the Lambda use case.
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "api_execution" {
+  name               = local.api_name
+  description        = "Execution role of the stage Certlab API Lambda function."
+  assume_role_policy = data.aws_iam_policy_document.api_execution_trust.json
+
+  lifecycle {
+    # CI cannot delete IAM roles, and a replacement would need the console. See docs/stage-api-deploy.md.
+    prevent_destroy = true
+  }
+}
+
+# Writes only to the log group of this function. There is no logs:CreateLogGroup, so Lambda cannot
+# create an unmanaged log group without retention.
+data "aws_iam_policy_document" "api_execution" {
+  statement {
+    sid       = "WriteFunctionLogs"
+    effect    = "Allow"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.api_log_group_arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "api_execution" {
+  name   = local.api_name
+  role   = aws_iam_role.api_execution.name
+  policy = data.aws_iam_policy_document.api_execution.json
+}
+
+# Created here, before the function, so retention is set and Lambda never creates it on its own.
+resource "aws_cloudwatch_log_group" "api" {
+  name              = "/aws/lambda/${local.api_name}"
+  retention_in_days = 7
+}
+
+resource "aws_lambda_function" "api" {
+  function_name = local.api_name
+  description   = "Certlab API (Hono) behind the stage HTTP API."
+  role          = aws_iam_role.api_execution.arn
+
+  runtime       = "nodejs26.x"
+  architectures = ["arm64"]
+  handler       = "index.handler"
+  memory_size   = 256
+  timeout       = 10
+
+  filename         = var.lambda_package_path
+  source_code_hash = local.lambda_package_hash
+
+  # Lambda writes its own lines as text. The application writes JSON lines to stdout (pino),
+  # and Lambda forwards each one as is. No reserved concurrency.
+  logging_config {
+    log_format = "Text"
+    log_group  = aws_cloudwatch_log_group.api.name
+  }
+
+  # The log group must exist before the function, and the role must be able to write to it.
+  depends_on = [aws_cloudwatch_log_group.api, aws_iam_role_policy.api_execution]
+}
+
+resource "aws_apigatewayv2_api" "api" {
+  name          = local.api_name
+  description   = "Certlab API in stage."
+  protocol_type = "HTTP"
+}
+
+resource "aws_apigatewayv2_integration" "api" {
+  api_id                 = aws_apigatewayv2_api.api.id
+  integration_type       = "AWS_PROXY"
+  integration_method     = "POST"
+  integration_uri        = aws_lambda_function.api.invoke_arn
+  payload_format_version = "2.0"
+}
+
+# The only route. There is no catch-all, so any other request gets the API Gateway 404 and never
+# reaches the function.
+resource "aws_apigatewayv2_route" "health" {
+  api_id    = aws_apigatewayv2_api.api.id
+  route_key = "GET /health"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_apigatewayv2_stage" "default" {
+  api_id      = aws_apigatewayv2_api.api.id
+  name        = "$default"
+  auto_deploy = true
+
+  default_route_settings {
+    throttling_rate_limit  = 5
+    throttling_burst_limit = 10
+  }
+}
+
+# API Gateway may invoke the function only for GET /health of this API. IAM cannot enforce the
+# source ARN for the CI role, so this value is what limits the invocation.
+resource "aws_lambda_permission" "api_gateway_health" {
+  statement_id  = "AllowHttpApiGetHealth"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/GET/health"
+}

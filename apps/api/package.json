@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx watch src/node-entry.ts",
+    "package:lambda": "node scripts/package-lambda.mjs",
     "lint": "eslint src test",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -17,6 +18,7 @@
     "@certlab/config": "workspace:*",
     "@types/aws-lambda": "8.10.164",
     "@types/node": "catalog:",
+    "esbuild": "0.28.2",
     "eslint": "catalog:",
     "tsx": "4.23.15",
     "typescript": "catalog:",
