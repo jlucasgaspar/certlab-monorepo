@@ -3,7 +3,11 @@ import type { handler } from '../../src/lambda';
 export type HttpApiEvent = Parameters<typeof handler>[0];
 
 /** HTTP API payload format 2.0 event for a GET of `path`, with placeholder identifiers. */
-export function httpApiEvent(path: string, headers: Record<string, string> = {}): HttpApiEvent {
+export function httpApiEvent(
+  path: string,
+  headers: Record<string, string> = {},
+  apiGatewayRequestId = 'request-id',
+): HttpApiEvent {
   return {
     version: '2.0',
     routeKey: '$default',
@@ -24,7 +28,7 @@ export function httpApiEvent(path: string, headers: Record<string, string> = {})
         sourceIp: '192.0.2.1',
         userAgent: 'vitest',
       },
-      requestId: 'request-id',
+      requestId: apiGatewayRequestId,
       routeKey: '$default',
       stage: '$default',
       time: '03/Dec/2026:12:00:00 +0000',

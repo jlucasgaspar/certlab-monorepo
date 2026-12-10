@@ -29,6 +29,7 @@
     "@hono/swagger-ui": "0.6.2",
     "@hono/zod-openapi": "1.6.3",
     "hono": "catalog:",
+    "pino": "10.4.0",
     "zod": "catalog:"
   }
 }
