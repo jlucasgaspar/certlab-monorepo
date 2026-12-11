@@ -162,7 +162,7 @@ Cookies in phase 1.4 need the API and the future web UI of stage to share the sa
 
 The maintainer runs these steps in order, after the pull request of LAB-33 is merged. The workflow is `Stage Terraform`, by dispatch from `main`.
 
-**Hold: do not dispatch with `apply` until LAB-45 is merged and the prerequisite check below passes.** LAB-45 updates the OIDC subject of the CI role after the repository rename. Today `infra/envs/stage/main.tf` (`github_subject`) and the trust policy documented in [github-oidc-runbook.md](github-oidc-runbook.md) still carry the old repository slug, which is why the hold exists.
+**Hold: do not dispatch with `apply` until LAB-45 is merged and the prerequisite check below passes.** LAB-45 updates the OIDC subject of the CI role after the repository rename: `github_subject` in `infra/envs/stage/main.tf` and the trust policy documented in [github-oidc-runbook.md](github-oidc-runbook.md) carry the current repository name, and the maintainer replaces the `sub` value in the console before P1.
 
 **Prerequisite dispatches (LAB-45, not part of the LAB-33 sequence).** They are allowed during the hold, run on the `main` that contains the corrected subject, and come before step 4:
 

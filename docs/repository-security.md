@@ -54,7 +54,7 @@ Rules:
 ### Environment `stage`
 
 - Deployment branches: `main` only, with no administrator bypass of the protection rules.
-- Its immutable OIDC subject `repo:jlucasgaspar@40281568/certlab@1473495363:environment:stage` is the only one the AWS CI role trusts. The repository keeps `use_immutable_subject` enabled; turning it off changes the subject and breaks AWS access.
+- Its immutable OIDC subject `repo:jlucasgaspar@40281568/certlab-monorepo@1473495363:environment:stage` is the only one the AWS CI role trusts. The repository keeps `use_immutable_subject` enabled; turning it off changes the subject and breaks AWS access.
 - No pull request workflow declares it.
 
 ## Security features
