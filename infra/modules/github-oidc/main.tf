@@ -259,6 +259,15 @@ data "aws_iam_policy_document" "permissions" {
     actions   = ["apigateway:GET", "apigateway:POST", "apigateway:PUT"]
     resources = ["${local.api_gateway_arn_prefix}/tags/*"]
   }
+
+  # CreateStage with tags is also authorized as apigateway:TagResource, which the Service
+  # Authorization Reference does not list. See docs/github-oidc-runbook.md.
+  statement {
+    sid       = "TagHttpApiStageOnCreate"
+    effect    = "Allow"
+    actions   = ["apigateway:TagResource"]
+    resources = ["${local.api_gateway_arn_prefix}/apis/*/stages"]
+  }
 }
 
 resource "aws_iam_role_policy" "ci" {
