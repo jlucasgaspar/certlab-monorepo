@@ -20,18 +20,20 @@ The repository is public. This page uses placeholders such as `<account-id>` and
 The trust policy allows `sts:AssumeRoleWithWebIdentity` only when both conditions hold, with `StringEquals` and no wildcard:
 
 - `token.actions.githubusercontent.com:aud` is `sts.amazonaws.com`;
-- `token.actions.githubusercontent.com:sub` is `repo:jlucasgaspar@40281568/certlab@1473495363:environment:stage`.
+- `token.actions.githubusercontent.com:sub` is `repo:jlucasgaspar@40281568/certlab-monorepo@1473495363:environment:stage`.
 
-The repository uses GitHub's immutable subject format (`use_immutable_subject` in the repository OIDC settings). The subject carries the numeric IDs of the owner (`40281568`) and of the repository (`1473495363`) next to their names. If the account or the repository is deleted and someone recreates one with the same name, the IDs differ and its tokens do not match. The IDs are public in the GitHub API and are not private identifiers. Check the format with `gh api repos/jlucasgaspar/certlab/actions/oidc/customization/sub`.
+The repository uses GitHub's immutable subject format (`use_immutable_subject` in the repository OIDC settings). The subject carries the numeric IDs of the owner (`40281568`) and of the repository (`1473495363`) next to their names. If the account or the repository is deleted and someone recreates one with the same name, the IDs differ and its tokens do not match. The IDs are public in the GitHub API and are not private identifiers. Check the format with `gh api repos/jlucasgaspar/certlab-monorepo/actions/oidc/customization/sub`.
+
+Renaming the repository or the owner keeps the IDs but changes the names in the subject, so the role stops trusting the workflows until `github_subject` in `infra/envs/stage/main.tf`, the documents that quote it and the console `sub` value are updated, in the order of [Permission boundary](#permission-boundary).
 
 GitHub sets that subject only for a job that declares `environment: stage` in this repository. The environment accepts deployments only from `main`, so only reviewed code that went through a pull request can obtain the token. Every other context has a different subject and is denied by the trust policy:
 
 | Context | `sub` claim | Result |
 |---|---|---|
-| Job with `environment: stage` on `main` | `repo:jlucasgaspar@40281568/certlab@1473495363:environment:stage` | Allowed |
+| Job with `environment: stage` on `main` | `repo:jlucasgaspar@40281568/certlab-monorepo@1473495363:environment:stage` | Allowed |
 | Job with `environment: stage` on another branch | Never issued: the environment rejects the branch before the job starts | Blocked by GitHub |
-| Pull request job (including forks) | `repo:jlucasgaspar@40281568/certlab@1473495363:pull_request` | Denied by the trust policy |
-| Push to a branch without an environment | `repo:jlucasgaspar@40281568/certlab@1473495363:ref:refs/heads/<branch>` | Denied by the trust policy |
+| Pull request job (including forks) | `repo:jlucasgaspar@40281568/certlab-monorepo@1473495363:pull_request` | Denied by the trust policy |
+| Push to a branch without an environment | `repo:jlucasgaspar@40281568/certlab-monorepo@1473495363:ref:refs/heads/<branch>` | Denied by the trust policy |
 | Another repository, a fork's own workflows, or a recreated account or repository with the same name | `repo:<other-owner>@<other-id>/<other-repo>@<other-id>:...` | Denied by the trust policy |
 
 Pull request workflows also never request `id-token: write`, never declare `environment: stage` and never read the environment secrets. `ci.yml` keeps `contents: read`. No workflow uses `pull_request_target` with AWS.
@@ -200,7 +202,7 @@ Trust policy:
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:jlucasgaspar@40281568/certlab@1473495363:environment:stage"
+          "token.actions.githubusercontent.com:sub": "repo:jlucasgaspar@40281568/certlab-monorepo@1473495363:environment:stage"
         }
       }
     }

@@ -8,7 +8,7 @@ Certlab has no public release yet. Only the `main` branch is supported, and secu
 
 Do not open a public issue or pull request for a vulnerability.
 
-Report it privately with [GitHub private vulnerability reporting](https://github.com/jlucasgaspar/certlab/security/advisories/new): open the repository's **Security** tab and choose **Report a vulnerability**.
+Report it privately with [GitHub private vulnerability reporting](https://github.com/jlucasgaspar/certlab-monorepo/security/advisories/new): open the repository's **Security** tab and choose **Report a vulnerability**.
 
 Include what is affected, the steps to reproduce it, and the impact you expect. Never include real credentials or personal data.
 
