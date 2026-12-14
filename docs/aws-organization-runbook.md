@@ -203,8 +203,8 @@ done
 # Root posture of the management account: MFA on, zero access keys.
 aws iam get-account-summary --query 'SummaryMap.[AccountMFAEnabled,AccountAccessKeysPresent]' --output text
 
-# Centralized root access is enabled for the Organization.
-aws iam list-organizations-features
+# Centralized root access is enabled for the Organization (features only: the full output has the Organization ID).
+aws iam list-organizations-features --query 'EnabledFeatures' --output text
 
 # Budget: type, period, limit and number of cost filters (do not print subscribers).
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
