@@ -25,7 +25,7 @@ Private values the maintainer stores (never published):
 | Management account root MFA devices and recovery data | Step 4 |
 | `certlab-stage` account e-mail alias | Step 5 |
 | AWS access portal URL | Steps 3 and 7 |
-| Identity Center e-mails for `admin` and `joselucas` | Step 3 |
+| Identity Center e-mail for `admin` | Step 3 |
 | Budget alert recipient e-mail | Step 8 |
 
 ## Steps
@@ -51,21 +51,19 @@ Done when: the Organization shows one account (management) and one OU, `Workload
 ### 3. IAM Identity Center
 
 1. Switch the console to `us-east-1` and check that the page shows `US East (N. Virginia)` before you continue. The AWS onboarding may suggest another region (for example `us-east-2`). The primary region of the instance cannot be changed later. Enable IAM Identity Center as a **single-Region instance** tied to the Organization, with the default settings and permission sets enabled.
-2. Create two users and two groups in the Identity Center directory. Each group exists for a distinct responsibility:
-   - User `admin`, with the Certlab project e-mail, in group `Admins`.
-   - User `joselucas`, the tech lead, with the maintainer's personal e-mail, in group `TechLeads`.
-3. Require MFA at sign-in for all users (always-on, not context-aware), with an authenticator app or security key. Register a separate MFA device entry for each user.
-4. Create the permission sets:
-   - `CertlabReadOnly`: AWS managed policy `ReadOnlyAccess`. Everyday inspection, the only level used from the terminal.
-   - `CertlabTechLead`: AWS managed policy `PowerUserAccess`. Operating stage resources through the console only, never from the terminal. It cannot manage IAM users, roles or policies, Organizations or account settings, but AWS allows it to create and delete service-linked roles, and it does not deny budgets or Savings Plans in `certlab-stage`.
-   - `CertlabAdministrator`: AWS managed policy `AdministratorAccess`. Administrative changes and the exceptional bootstrap, used only through the console.
-5. Keep the session duration short: 1 hour for `CertlabAdministrator`, 4 hours for `CertlabTechLead` and up to 8 hours for `CertlabReadOnly`.
+2. Create one user and one group in the Identity Center directory: user `admin`, with the Certlab project e-mail, in group `Admins`. It is the only human identity with access to the Organization. No personal identity of the maintainer exists in the directory.
+3. Require MFA at sign-in for all users (always-on, not context-aware), with an authenticator app or security key.
+4. Create the permission sets. Each one is named after the account it is assigned to, and its name is what the AWS access portal shows as the role:
+   - `certlab-admin-read-write`: AWS managed policy `AdministratorAccess`. Governance of the management account (Organizations, Identity Center, billing and budgets), used only through the console.
+   - `certlab-stage-read-write`: AWS managed policy `AdministratorAccess`. Administrative changes in stage and the exceptional bootstrap, used through the console or, in the two cases in [stage-bootstrap.md](stage-bootstrap.md#human-access-and-root), through a temporary profile.
+   - `certlab-stage-read`: AWS managed policy `ReadOnlyAccess`. Everyday inspection of stage, the only level used from the terminal and by agents.
+5. Keep the session duration short: 1 hour for both `read-write` permission sets and up to 8 hours for `certlab-stage-read`.
 
-6. Assign group `Admins` to `certlab-admin` with `CertlabAdministrator` only. Sign in to the AWS access portal as `admin` (the portal URL is in the Identity Center dashboard). From here on, use this session for every step except step 4, because the root user cannot use features such as root sessions.
+6. Assign group `Admins` to `certlab-admin` with `certlab-admin-read-write` only. Sign in to the AWS access portal as `admin` (the portal URL is in the Identity Center dashboard). From here on, use this session for every step except step 4, because the root user cannot use features such as root sessions.
 
-Done when: both users and both groups exist, MFA is required, the three permission sets exist and `admin` can open `certlab-admin` from the portal.
+Done when: the user and the group exist, MFA is required, the three permission sets exist and `admin` can open `certlab-admin` from the portal.
 
-> The first run of these steps (2026-11-27) named the administrator group `Owners` with user `certlab-owner`, and gave it `CertlabReadOnly` as well. LAB-27 replaced them and removed the extra assignments; see the [verification record](#verification-record).
+> The first run of these steps (2026-11-27) named the administrator group `Owners` with user `certlab-owner`, and gave it `CertlabReadOnly` as well. LAB-27 replaced them with `admin` and `Admins` and removed the extra assignments. LAB-47 then removed the tech lead identity (group `TechLeads` and its user) and the `CertlabTechLead` permission set, and replaced `CertlabAdministrator` and `CertlabReadOnly` with the per-account permission sets above; see [Migration to the single Certlab identity](#migration-to-the-single-certlab-identity-lab-47) and the [verification record](#verification-record).
 
 ### 4. Management account root
 
@@ -86,7 +84,7 @@ Done when: `certlab-stage` is `ACTIVE` inside `Workloads` and is the only member
 
 ### 6. Centralized root access
 
-Do this as `admin` with `CertlabAdministrator`. The root user of the management account gets "RootSession may not be assumed by root accounts".
+Do this as `admin` with `certlab-admin-read-write`. The root user of the management account gets "RootSession may not be assumed by root accounts".
 
 1. In IAM, under Root access management, enable **root credentials management** and **privileged root actions in member accounts** for the Organization.
 2. Delete the persistent root credentials of `certlab-stage` (password, access keys, MFA, signing certificates) through centralized root access.
@@ -96,14 +94,12 @@ Done when: centralized root access is enabled and `certlab-stage` has no persist
 
 ### 7. Assign access and test sign-in
 
-1. Assign group `Admins` to `certlab-stage` with `CertlabAdministrator` only. It is used through the console for the exceptional bootstrap (the OIDC provider and CI role that CI cannot create for itself) and for recovery. The assignment to `certlab-admin` was made in step 3.
-2. Assign group `TechLeads` to `certlab-stage` with `CertlabReadOnly` and `CertlabTechLead`. Do not assign it to `certlab-admin`.
-3. Sign in to the AWS access portal with MFA as `admin`. Confirm it lists `certlab-admin` and `certlab-stage`, and that `certlab-admin` opens Organizations, Billing and Budgets. If Billing or Budgets does not open in an Identity Center session, sign in as root and enable **IAM user and role access to Billing information** in the account settings, then sign in again.
-4. Confirm the portal shows only `CertlabAdministrator` for each account the group has.
-5. Sign in as `joselucas`. Confirm the portal lists only `certlab-stage`, with `CertlabReadOnly` and `CertlabTechLead`.
-6. As `joselucas`, open `certlab-stage` with `CertlabTechLead` and confirm it can create a resource but cannot change IAM.
-7. As `joselucas`, open `certlab-stage` with `CertlabReadOnly` and confirm it can read but not change a resource.
-8. Share only the sanitized result ("each permission set issued temporary credentials and the separation held"), never screenshots with IDs.
+1. Assign group `Admins` to `certlab-stage` with `certlab-stage-read-write` and `certlab-stage-read`. `certlab-stage-read-write` is used through the console for the exceptional bootstrap (the OIDC provider and CI role that CI cannot create for itself), administrative changes and recovery. `certlab-stage-read` is the terminal identity. The assignment to `certlab-admin` was made in step 3.
+2. Open the AWS access portal in the dedicated Certlab browser profile and sign in with MFA as `admin`. The browser profile keeps the Certlab session apart from personal accounts; it is not an access control, and authorization comes only from the Identity Center assignments. Never sign in to the portal from a personal browser profile or identity.
+3. Confirm the portal lists `certlab-admin` with only `certlab-admin-read-write`, and `certlab-stage` with only `certlab-stage-read-write` and `certlab-stage-read`.
+4. Confirm that `certlab-admin` opens Organizations, Billing and Budgets. If Billing or Budgets does not open in an Identity Center session, sign in as root and enable **IAM user and role access to Billing information** in the account settings, then sign in again.
+5. Open `certlab-stage` with `certlab-stage-read` and confirm it can read but not change a resource.
+6. Share only the sanitized result ("each permission set issued temporary credentials and the separation held"), never screenshots with IDs.
 
 Done when: every assignment in the table in [Read-only verification](#read-only-verification) works and shows the documented separation.
 
@@ -121,7 +117,7 @@ Done when: the budget shows the four alerts and the recipient is active.
 
 ## Read-only verification
 
-Only read-only calls run here. The Organization and Identity Center can be read only from the management account, and no local profile exists for it. The maintainer runs this block in AWS CloudShell, opened in the console as `admin` on `certlab-admin`, and shares a pass or fail line for each check. An agent never runs it. Do not commit or paste account IDs or raw output.
+Only read-only calls run here. The Organization and Identity Center can be read only from the management account, and no local profile exists for it. The maintainer runs this block in AWS CloudShell, opened in the console as `admin` with `certlab-admin-read-write`, and shares a pass or fail line for each check. An agent never runs it. Do not commit or paste account IDs or raw output.
 
 ```sh
 # CloudShell already carries the console session credentials, so no profile is needed.
@@ -150,6 +146,13 @@ aws organizations list-accounts-for-parent --parent-id "$ROOT_ID" --query 'Accou
 # Identity Center: one instance.
 aws sso-admin list-instances --query 'length(Instances)'
 
+# Directory: user names, and groups with their member count. Never print user or group IDs or e-mails.
+STORE="$(aws sso-admin list-instances --query 'Instances[0].IdentityStoreId' --output text)"
+aws identitystore list-users --identity-store-id "$STORE" --query 'Users[].UserName' --output text
+for group_id in $(aws identitystore list-groups --identity-store-id "$STORE" --query 'Groups[].GroupId' --output text); do
+  echo "$(aws identitystore describe-group --identity-store-id "$STORE" --group-id "$group_id" --query DisplayName --output text) | $(aws identitystore list-group-memberships --identity-store-id "$STORE" --group-id "$group_id" --query 'length(GroupMemberships)' --output text)"
+done
+
 # Permission sets: name, session duration and every attached policy type.
 INSTANCE="$(aws sso-admin list-instances --query 'Instances[0].InstanceArn' --output text)"
 for arn in $(aws sso-admin list-permission-sets --instance-arn "$INSTANCE" --query 'PermissionSets[]' --output text); do
@@ -164,7 +167,6 @@ for arn in $(aws sso-admin list-permission-sets --instance-arn "$INSTANCE" --que
 done
 
 # Assignments: account, permission set and group name. Never print principal IDs.
-STORE="$(aws sso-admin list-instances --query 'Instances[0].IdentityStoreId' --output text)"
 for acc in $(aws organizations list-accounts --query 'Accounts[].Id' --output text); do
   acc_name="$(aws organizations describe-account --account-id "$acc" --query 'Account.Name' --output text)"
   for arn in $(aws sso-admin list-permission-sets-provisioned-to-account --instance-arn "$INSTANCE" \
@@ -206,14 +208,32 @@ Expected result:
 | Accounts | `certlab-admin` (management) and `certlab-stage`, both `ACTIVE`, nothing else |
 | Account parents | `certlab-stage` in `Workloads`; only `certlab-admin` directly in the root |
 | Identity Center instances | 1 |
-| Permission sets | `CertlabReadOnly` (`PT8H`, `ReadOnlyAccess`), `CertlabTechLead` (`PT4H`, `PowerUserAccess`) and `CertlabAdministrator` (`PT1H`, `AdministratorAccess`), each with 0 customer-managed policies and 0 inline policy characters |
-| Assignments | Group `Admins`: `CertlabAdministrator` only, on `certlab-admin` and `certlab-stage`. Group `TechLeads`: `CertlabReadOnly` and `CertlabTechLead`, on `certlab-stage` only, nothing on `certlab-admin`. No direct user assignment (the user count is 0 on every line) |
+| Directory | One user, `admin`. One group, `Admins`, with 1 member. No `TechLeads` group |
+| Permission sets | Exactly `certlab-admin-read-write` (`PT1H`, `AdministratorAccess`), `certlab-stage-read-write` (`PT1H`, `AdministratorAccess`) and `certlab-stage-read` (`PT8H`, `ReadOnlyAccess`), each with 0 customer-managed policies and 0 inline policy characters. No `CertlabAdministrator`, `CertlabReadOnly` or `CertlabTechLead` |
+| Assignments | Group `Admins` only: `certlab-admin-read-write` on `certlab-admin`, and `certlab-stage-read-write` and `certlab-stage-read` on `certlab-stage`. No other group. No direct user assignment (the user count is 0 on every line) |
 | Root MFA / access keys | MFA enabled (`1`), 0 keys |
 | Organizations features | `RootCredentialsManagement` and `RootSessions` |
 | Budget | `certlab-stage-monthly`, `COST`, `MONTHLY`, 10 USD |
 | Budget alerts | `ACTUAL` `GREATER_THAN` 50, 80 and 100; `FORECASTED` `GREATER_THAN` 100. The threshold type is `PERCENTAGE` or empty, which is the API default |
 
 The calls cannot prove everything. The maintainer confirms by console or by a received alert: the active state of the budget recipient, the tested root MFA sign-in, the absence of persistent root credentials in `certlab-stage` and the sign-in with each permission set. Any divergence blocks closing the issue.
+
+## Migration to the single Certlab identity (LAB-47)
+
+LAB-47 (decided by the maintainer on 2026-12-11) replaces the LAB-27 model, where the maintainer's personal tech lead user in `TechLeads` held `CertlabReadOnly` and `CertlabTechLead` on `certlab-stage`, and `Admins` held `CertlabAdministrator` on both accounts. All human access now goes through `admin`, with the per-account permission sets of step 3. The tech lead role and its `PowerUserAccess` console role go away: console work in stage uses `certlab-stage-read-write`.
+
+The maintainer runs these steps in the console as `admin`, in this order, so that access is never lost. Agents do not run any of them.
+
+1. With `CertlabAdministrator` on `certlab-admin`, open IAM Identity Center and create `certlab-admin-read-write`, `certlab-stage-read-write` and `certlab-stage-read` exactly as in step 3.
+2. Assign group `Admins` to `certlab-admin` with `certlab-admin-read-write`, and to `certlab-stage` with `certlab-stage-read-write` and `certlab-stage-read`.
+3. Sign out, sign in again as `admin` in the Certlab browser profile, and confirm the portal shows the three new permission sets on the right accounts. Open `certlab-admin` with `certlab-admin-read-write` and confirm that Identity Center opens.
+4. Reconfigure the local profile `certlab-stage-read` to sign in as `admin` with the `certlab-stage-read` permission set (see [maintainer-local-setup.md](maintainer-local-setup.md#aws-cli-profile)) and run its checks. Agents read stage through this profile, and the old one signs in as the tech lead user, so do not start steps 5 to 7 before this check passes.
+5. Remove the old assignments: `CertlabAdministrator` from `Admins` on both accounts, and `CertlabReadOnly` and `CertlabTechLead` from `TechLeads` on `certlab-stage`.
+6. Delete the tech lead user from the directory, then the empty group `TechLeads`.
+7. Delete the permission sets `CertlabTechLead`, `CertlabReadOnly` and `CertlabAdministrator`. Identity Center refuses to delete a permission set that is still provisioned to an account; remove its assignments first.
+8. Run [Read-only verification](#read-only-verification) in CloudShell as `admin` with `certlab-admin-read-write`, and share a pass or fail line for each check.
+
+From the stage side, an agent can confirm with `certlab-stage-read` that only the `AWSReservedSSO_` roles of the two stage permission sets remain in `certlab-stage`, and that the profile resolves to `certlab-stage-read`.
 
 ## Recovery
 
@@ -234,8 +254,8 @@ When a member account task needs root credentials and no centralized privileged 
 
 Review quarterly and after any access change:
 
-- Identity Center users and assignments match the people who need access, and `CertlabAdministrator` is assigned only to group `Admins`, and `CertlabReadOnly` and `CertlabTechLead` only to group `TechLeads` on `certlab-stage`.
-- The only Certlab AWS CLI profile on the maintainer machine is `certlab-stage-read`, and `~/.aws/credentials` holds no Certlab credentials.
+- Identity Center has only the user `admin` in group `Admins`, no personal identity, and the assignments match the expected result in [Read-only verification](#read-only-verification).
+- The only Certlab AWS CLI profile on the maintainer machine is `certlab-stage-read`, signed in as `admin` with the `certlab-stage-read` permission set, and `~/.aws/credentials` holds no Certlab credentials.
 - Root MFA devices work, and there are still zero root access keys.
 - `certlab-stage` has no persistent root credentials.
 - The budget exists with the approved values and the recipient is active.

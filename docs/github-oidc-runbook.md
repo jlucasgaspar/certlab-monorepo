@@ -55,7 +55,7 @@ Beyond the phase 1.3 matrix it grants nothing else: no access to the bootstrap s
 **The role cannot change its own trust or permissions.** It has no IAM write action. A role that could rewrite its own policy could grant itself administrator access from any workflow that reaches it. So every change to the trust policy, the inline policy, the tags or the provider follows this order:
 
 1. A pull request changes `infra/modules/github-oidc`. Its description lists the new actions and resources and why the issue needs them.
-2. After the review, and before the CI apply, the administrator applies the same document in the console with `CertlabAdministrator` (see [Console creation](#console-creation-administrator-once)).
+2. After the review, and before the CI apply, the administrator applies the same document in the console with `certlab-stage-read-write` (see [Console creation](#console-creation-administrator-once)).
 3. The `Stage Terraform` workflow plans with no change for the federation resources, then applies the rest.
 
 A plan that wants to update the role, its policy or the provider means the console and the code differ. Do not apply it. Fix the console or the code first.
@@ -179,7 +179,7 @@ The workflows also set `mask-aws-account-id`, never print the caller identity, a
 
 ## Console creation (administrator, once)
 
-CI cannot create the identity it runs as, so the administrator creates the provider and the role once in the console with `CertlabAdministrator` on `certlab-stage`, as `admin` (the exception in [stage-bootstrap.md](stage-bootstrap.md#human-access-and-root)). No CLI profile is used. Terraform then adopts both through `import` blocks in `infra/envs/stage/imports.tf`.
+CI cannot create the identity it runs as, so the administrator creates the provider and the role once in the console with `certlab-stage-read-write` on `certlab-stage`, as `admin` (the exception in [stage-bootstrap.md](stage-bootstrap.md#human-access-and-root)). No CLI profile is used. Terraform then adopts both through `import` blocks in `infra/envs/stage/imports.tf`.
 
 Every value must match the Terraform code exactly, because the role cannot correct a difference later.
 
