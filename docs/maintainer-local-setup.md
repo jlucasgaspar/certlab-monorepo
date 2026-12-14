@@ -44,21 +44,31 @@ On a new machine, recreate the ignored configuration locally and complete each c
 
 ## AWS CLI profile
 
-The only AWS CLI profile for Certlab is `certlab-stage-read`. It signs in through IAM Identity Center as the Certlab user `admin` with the `certlab-stage-read` permission set on `certlab-stage`. Since LAB-47 no personal identity of the maintainer exists in Identity Center; open the AWS access portal in the dedicated Certlab browser profile. Future accounts follow the same convention: `certlab-<account>-read`.
+The only AWS CLI profile for Certlab is `certlab-stage-read`. It signs in through IAM Identity Center as the Certlab user `admin` with the `certlab-stage-read` permission set on `certlab-stage`. Future accounts follow the same convention: `certlab-<account>-read`.
 
 No permanent local profile exists for a `read-write` permission set, the management account or root. The only exception is a temporary `certlab-stage-read-write` profile for the state backend bootstrap or state recovery in `infra/README.md`: create it with `aws configure sso`, and when the procedure ends run `aws sso logout` first, then delete the profile and unset `AWS_PROFILE`. Never let an agent use it. See the exception in `docs/stage-bootstrap.md`. Workload changes run as Terraform in CI through GitHub OIDC. Billing, Organizations and Identity Center tasks run manually in the console with the appropriate identity. Root is used in the console only for tasks that AWS requires root to do. Never create access keys or IAM users for Certlab.
 
-The portal also lists `certlab-stage-read-write` for the same account. It is for console use only: never configure a permanent profile for it, and choose the `certlab-stage-read` role in `aws configure sso`.
+The profile uses one `sso-session` named `certlab`, in `us-east-1`, defined in the private `~/.aws/config`. Create it with `aws configure sso --no-browser`, open the printed URL in the dedicated Certlab browser profile, sign in as `admin` and choose the `certlab-stage-read` role. Use `aws sso login --profile certlab-stage-read` to sign in, `aws sso logout` to sign out, and the same login command to renew an expired session.
 
-The profile uses one `sso-session` named `certlab`, in `us-east-1`, defined in the private `~/.aws/config`. Create it with `aws configure sso`, sign in as `admin` and choose the `certlab-stage-read` role. A profile created before LAB-47 points to the tech lead user and the removed `CertlabReadOnly` role: delete it and create it again, keeping the name. Use `aws sso login --profile certlab-stage-read` to sign in, `aws sso logout` to sign out, and the same login command to renew an expired session.
+If the profile signs in as any identity other than `admin` (for example one created before LAB-47 with the tech lead user and `CertlabReadOnly`), recreate it, keeping the name, from a clean session:
 
-Check the setup:
+1. Run `aws sso logout`. It signs out every SSO profile on the machine, not only this one, and the cached token of the old user would otherwise be reused by the shared `certlab` session.
+2. Delete the old `certlab-stage-read` profile from `~/.aws/config` and run `aws configure sso --no-browser` with the `certlab` session. Open the printed URL in the dedicated Certlab browser profile, so the authorization uses `admin`.
+3. Run the checks below with that new session.
+
+Check the setup. Each line prints only `pass` or `FAIL`, and a failed call prints `FAIL`:
 
 ```sh
-aws configure list-profiles | grep certlab        # prints only certlab-stage-read
-aws sts get-caller-identity --profile certlab-stage-read --query Arn --output text   # role name contains certlab-stage-read, session name is admin
-aws s3 ls --profile certlab-stage-read            # a read-only listing works
+[ "$(aws configure list-profiles | grep '^certlab')" = certlab-stage-read ] &&
+  echo "only certlab-stage-read: pass" || echo "only certlab-stage-read: FAIL"
+case "$(aws sts get-caller-identity --profile certlab-stage-read --query Arn --output text)" in
+  */AWSReservedSSO_certlab-stage-read_*/admin) echo "admin with certlab-stage-read: pass" ;;
+  *) echo "admin with certlab-stage-read: FAIL" ;;
+esac
+aws s3 ls --profile certlab-stage-read >/dev/null && echo "read-only listing: pass" || echo "read-only listing: FAIL"
 ```
+
+The role `AWSReservedSSO_certlab-stage-read_*` exists only in `certlab-stage`, because that is the only account with the `certlab-stage-read` assignment, so the role check also proves the account.
 
 If login fails, run `aws sso logout`, remove stale files from `~/.aws/sso/cache`, check that `AWS_ACCESS_KEY_ID` and `AWS_SESSION_TOKEN` are not set in the shell, and log in again. A `403` or `AccessDenied` on a change is expected: the profile is read-only.
 
