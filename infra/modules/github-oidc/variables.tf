@@ -44,3 +44,13 @@ variable "api_name" {
     error_message = "The API name must be 3 to 64 lowercase letters, digits or hyphens, so it cannot widen an ARN with a wildcard or a path."
   }
 }
+
+variable "api_domain_name" {
+  description = "Custom domain of the stage API, for example api.stage.certlab.app. The CI role may request an ACM certificate only for this exact name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.api_domain_name))
+    error_message = "The domain must be a lowercase host name with no wildcard."
+  }
+}

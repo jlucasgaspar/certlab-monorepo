@@ -184,8 +184,7 @@ See [ADR-0006](adr/0006-infrastructure-aws-terraform.md).
 ### 6.1 Domain
 
 - **Registration:** the project domain is `certlab.app`, registered at the Cloudflare Registrar.
-- **Root DNS:** the authoritative DNS of the root zone `certlab.app` stays on Cloudflare.
-- **Stage delegation:** NS records in the Cloudflare zone delegate `stage.certlab.app` to a public Route 53 hosted zone in `certlab-stage`, managed by Terraform. The delegation is DNS only. CI manages only the AWS side and needs no Cloudflare credentials.
+- **DNS:** all DNS of `certlab.app` stays on Cloudflare, including the stage records. There is no Route 53 hosted zone, so the domain adds no fixed monthly cost (decided on 2026-12-14). The maintainer creates the records by hand, DNS only (not proxied). CI manages only the AWS side and needs no Cloudflare credentials.
 - **HTTPS:** `.app` is on the HSTS preload list, so every web host uses HTTPS.
 
 Hosts per phase:

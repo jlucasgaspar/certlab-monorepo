@@ -4,7 +4,7 @@ This is the single source of the contract for the first deployment of the API to
 
 Related pages: the CI identity, its trust policy and the IAM permission matrix are in [github-oidc-runbook.md](github-oidc-runbook.md#expanding-the-permissions); the pull request checks are in [ci.md](ci.md); naming, tags and private identifiers are in [stage-bootstrap.md](stage-bootstrap.md); the decisions behind this page are [ADR-0003](adr/0003-backend-typescript-hono.md) and [ADR-0006](adr/0006-infrastructure-aws-terraform.md).
 
-The repository is public. This page uses placeholders such as `<account-id>` and `<domain>`. Never replace them in the repository, in an issue or in a pull request.
+The repository is public. This page uses placeholders such as `<account-id>`. Never replace them in the repository, in an issue or in a pull request. The domain `certlab.app` is public and is written out ([design.md, Domain](design.md#61-domain)).
 
 ## Summary of decisions
 
@@ -19,7 +19,7 @@ The repository is public. This page uses placeholders such as `<account-id>` and
 | Logs | Log group `/aws/lambda/stage-certlab-api` created by Terraform before the function, 7-day retention. Lambda log format `Text`, with pino writing JSON to stdout. |
 | Throttling | Rate 5 requests/s and burst 10 on the `$default` stage. No reserved concurrency. |
 | Routes | Only `GET /health`. No catch-all `$default` route. |
-| Domain | Own domain, chosen and bought in LAB-36, wired by LAB-37 as `api.stage.<domain>`. |
+| Domain | `certlab.app`, bought in LAB-36, with all DNS on Cloudflare. LAB-37 wires `api.stage.certlab.app`, one pull request per step ([Domain sequence](#domain-sequence)). |
 | Alarms | CloudWatch error alarms move to phase 1.4. |
 
 ## Runtime, architecture and build target
@@ -140,16 +140,43 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
 
   After the apply, the step `Check the log redaction` runs `scripts/check-terraform-log-redaction.sh`, also after a failed apply. It looks up the API id and fails the job if the id or an unredacted `execute-api` host name is in the redacted log. Deleting the logs of the run is therefore a **fallback**, only when that step fails (see the [first deploy sequence](#first-deploy-sequence)).
 - **Before the domain.** `api_url` is the default `execute-api` URL. The output is sensitive, the workflow masks the value with `add-mask` before using it, and it never goes to the job summary. Evidence in issues and pull requests records only the status code and the date. The account ID and the state bucket name stay out of logs and evidence as well.
-- **After the domain.** LAB-37 changes the output to point to `api.stage.<domain>`, and the API sets `disable_execute_api_endpoint` so the default endpoint stops answering. From then on the smoke test uses the domain.
+- **After the domain.** LAB-37 changes the output to point to `https://api.stage.certlab.app`, and the API sets `disable_execute_api_endpoint` so the default endpoint stops answering. From then on the smoke test uses the domain.
 
 ## Domain sequence
 
 Cookies in phase 1.4 need the API and the future web UI of stage to share the same site over HTTPS, so the domain is part of 1.3.
 
-1. **LAB-36** (parallel to LAB-33): the maintainer chooses and buys the domain and records the chosen name.
+1. **LAB-36** (parallel to LAB-33): the maintainer bought `certlab.app` at the Cloudflare Registrar.
 2. **LAB-33**: first deploy of the API with the `execute-api` URL.
-3. **LAB-37**: with LAB-33 and LAB-36 both done, wires `api.stage.<domain>` to the API. The IAM permissions for the domain (ACM, Route 53, API Gateway domain name and API mapping) are specified and justified in LAB-37, not here. This page and the matrix only point to it.
+3. **LAB-37**: with LAB-33 and LAB-36 both done, wires `api.stage.certlab.app` to the API, in the steps below.
 4. **LAB-35**: the phase wrap-up runs after LAB-37.
+
+### LAB-37 steps
+
+All DNS of `certlab.app` stays on Cloudflare, with no Route 53 hosted zone (decided by the maintainer on 2026-12-14, so stage adds no fixed monthly cost). CI manages only the AWS side and needs no Cloudflare credentials; the maintainer creates the two stage records by hand.
+
+Every merge to `main` applies (see [Triggers](#triggers)), so each AWS step is its own pull request, merged only when the step before it is done. Every widening of the CI policy follows the same order as before: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
+
+| Step | Who | What | Done when |
+|---|---|---|---|
+| 1. Certificate | Pull request, then CI | `aws_acm_certificate.api` for `api.stage.certlab.app` in `us-east-1`, DNS validation, and the output `api_certificate_validation_records`. The CI policy gains `RequestApiCertificate` and `ManageApiCertificate` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). The push run plans `1 to add` and no other change, and the smoke test still uses the `execute-api` URL. | The next plan shows no change. |
+| 2. Validation record | Maintainer, Cloudflare | One `CNAME` in the `certlab.app` zone with the name and value of the output. DNS only (not proxied), kept for as long as the certificate exists, so ACM can renew it. | ACM shows the certificate as `ISSUED`. |
+| 3. Custom domain | Pull request, then CI | Wait for the issued certificate, the regional API Gateway domain name, the mapping of the root to `$default`, and an output with the target host name of the domain. The pull request adds and justifies the API Gateway domain name and mapping permissions. Merge only after step 2. | The apply passes. |
+| 4. API record | Maintainer, Cloudflare | `CNAME` `api.stage` to the target host name of step 3, DNS only (not proxied). | `https://api.stage.certlab.app/health` answers 200, `{"status":"ok"}` and `X-Request-ID`. |
+| 5. Cutover | Pull request, then CI | `api_url` points to `https://api.stage.certlab.app` and the HTTP API sets `disable_execute_api_endpoint`. The smoke test of the push run uses the domain. | The default endpoint rejects `/health` and the next plan shows no change. |
+
+**Validation record.** The apply log of step 1 prints `api_certificate_validation_records` under `Outputs:` (public values: the record becomes public DNS anyway). The maintainer can also read it, and later the status, with the read-only profile:
+
+```sh
+export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
+CERT_ARN="$(aws acm list-certificates \
+  --query "CertificateSummaryList[?DomainName=='api.stage.certlab.app'].CertificateArn | [0]" --output text)"
+aws acm describe-certificate --certificate-arn "$CERT_ARN" \
+  --query 'Certificate.{status:Status,renewal:RenewalEligibility,record:DomainValidationOptions[0].ResourceRecord}'
+dig CNAME <record name from the output> +short
+```
+
+Keep `CERT_ARN` in the shell: it contains the account ID. The status must be `ISSUED` before the pull request of step 3 is merged. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
 
 ## Technical defaults and cost
 
@@ -157,7 +184,7 @@ Cookies in phase 1.4 need the API and the future web UI of stage to share the sa
 - HTTP API with payload format 2.0 and the `$default` stage with `auto_deploy`.
 - The Lambda invoke permission is limited to the route `GET /health` through the `source_arn` of the permission.
 - No NAT Gateway, ALB, VPC, reserved or provisioned concurrency.
-- **Cost.** The API in stage is expected to cost close to USD 0 at the expected volume. The domain adds the annual registration and USD 0.50 per month for the Route 53 hosted zone; the non-exportable public ACM certificate and the custom domain of the HTTP API have no charge of their own. [ADR-0006](adr/0006-infrastructure-aws-terraform.md) requires each pull request that adds a paid resource to include its monthly estimate, so each implementing pull request carries its own estimate.
+- **Cost.** The API in stage is expected to cost close to USD 0 at the expected volume. The domain adds only the annual registration: its DNS stays on Cloudflare, with no Route 53 hosted zone (which would cost USD 0.50 per month), and the non-exportable public ACM certificate and the custom domain of the HTTP API have no charge of their own. [ADR-0006](adr/0006-infrastructure-aws-terraform.md) requires each pull request that adds a paid resource to include its monthly estimate, so each implementing pull request carries its own estimate.
 - Every `Resource: "*"` in an IAM statement is justified in the pull request that adds it. The ones of this contract are in the [matrix](github-oidc-runbook.md#phase-13-permission-matrix).
 
 ## First deploy sequence
@@ -422,5 +449,5 @@ These rules were already recorded in the OIDC runbook and remain in force for th
 | LAB-33 | Lambda, HTTP API and permissions in Terraform, the build step in the manual `Stage Terraform` dispatch, first apply, verification of `nodejs26.x` and its fallback. |
 | LAB-34 | Deploy by GitHub Actions on push to `main` (build, OIDC, saved plan, apply, smoke), including the deletion guard. |
 | LAB-36 | Choose and buy the domain. |
-| LAB-37 | Wire `api.stage.<domain>`, the domain IAM permissions, `disable_execute_api_endpoint`. |
+| LAB-37 | The certificate and custom domain `api.stage.certlab.app`, with its records on Cloudflare, the domain IAM permissions, `disable_execute_api_endpoint`. |
 | LAB-35 | Phase wrap-up: evidence, alarms deferral, alignment of `docs/design.md`. |
