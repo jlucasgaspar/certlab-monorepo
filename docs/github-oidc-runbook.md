@@ -13,7 +13,7 @@ The repository is public. This page uses placeholders such as `<account-id>` and
 | Inline policy `stage-certlab-ci-deploy` | On that role | The permission boundary described below. |
 | GitHub Environment `stage` | Repository settings | Holds the role ARN, account ID, state bucket name and region. Deploys only from `main`. |
 | `.github/workflows/aws-oidc-smoke.yml` | Repository | Manual smoke test: assumes the role with a session policy that allows only `sts:GetCallerIdentity`, and checks the caller identity. |
-| `.github/workflows/stage-terraform.yml` | Repository | Manual `plan` of `infra/envs/stage`, and `apply` of that same plan when asked. |
+| `.github/workflows/stage-terraform.yml` | Repository | `plan` of `infra/envs/stage`, the deletion guard, `apply` of that same plan and a smoke test: on every push to `main`, or by manual dispatch, which applies only when asked. |
 
 ## Trust
 
@@ -173,6 +173,7 @@ All of them live in the `stage` environment, never at repository level and never
 | `AWS_ROLE_ARN` | Environment secret | ARN of `stage-certlab-ci-deploy`. |
 | `AWS_ACCOUNT_ID` | Environment secret | The `certlab-stage` account ID. Being a secret, GitHub masks it in every log line, including inside ARNs printed by Terraform. |
 | `TF_STATE_BUCKET` | Environment secret | Name of the state bucket (`stage-certlab-tfstate-` plus the private suffix). |
+| `STAGE_PLAN_DIGEST_KEY` | Environment secret | Random key of the reviewed plan digest that a manual apply must match ([stage-api-deploy.md](stage-api-deploy.md#reviewed-plan-digest)). |
 | `AWS_REGION` | Environment variable | `us-east-1`. Not private. |
 
 The workflows also set `mask-aws-account-id`, never print the caller identity, and keep the Terraform plan file on the runner. Terraform marks the bucket name and the role ARN as sensitive.
@@ -448,7 +449,7 @@ removed {
 }
 ```
 
-The next `Stage Terraform` apply then drops them from the state and leaves them in AWS. Deleting them for real is a separate decision: the administrator removes them in the console, and every workflow loses AWS access.
+The push run of that merge fails at the deletion guard, because `forget` is allowed only on manual dispatch. A `Stage Terraform` dispatch without apply shows the plan for review, and the next dispatch with apply drops them from the state and leaves them in AWS (see [Forget a resource](stage-api-deploy.md#forget-a-resource)). Deleting them for real is a separate decision: the administrator removes them in the console, and every workflow loses AWS access.
 
 ## Phase 1.3 deploy contract
 

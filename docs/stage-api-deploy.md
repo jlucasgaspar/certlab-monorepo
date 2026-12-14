@@ -15,7 +15,7 @@ The repository is public. This page uses placeholders such as `<account-id>` and
 | Artifact | One ESM bundle and a deterministic zip, referenced by Terraform with `filename` and `source_code_hash`. No `archive` provider, artifact bucket or `update-function-code`. |
 | Rollback | `git revert` on `main`, then the pipeline deploys again. No published versions or aliases in 1.3. |
 | Execution role | `stage-certlab-api`, created by the maintainer in the console, adopted by Terraform with `import`. CI only reads it and passes it. |
-| Deletion | The CI role has no delete action. From LAB-34 on, a plan with `delete` is blocked before any apply, also on manual dispatch. The first deploy, in LAB-33, is the accepted exception: the maintainer checks `0 to destroy`. |
+| Deletion | The CI role has no delete action. From LAB-34 on, a plan with `delete` is blocked before any apply, also on manual dispatch, and a plan with `forget` is blocked on the push to `main`. The first deploy, in LAB-33, is the accepted exception: the maintainer checks `0 to destroy`. |
 | Logs | Log group `/aws/lambda/stage-certlab-api` created by Terraform before the function, 7-day retention. Lambda log format `Text`, with pino writing JSON to stdout. |
 | Throttling | Rate 5 requests/s and burst 10 on the `$default` stage. No reserved concurrency. |
 | Routes | Only `GET /health`. No catch-all `$default` route. |
@@ -115,10 +115,12 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
 ## Deletion guard
 
 - The CI role has no delete action for any resource of this contract, including sub-resources such as the Lambda invoke permission and the log group. The only delete action it keeps is `s3:DeleteObject` on the native lock file of the state, which Terraform needs to release the lock.
-- Mechanism: after `terraform plan -out=tfplan`, the workflow runs `terraform show -json tfplan` and fails if any `resource_changes[].change.actions` contains `"delete"`. This covers `["delete"]`, `["delete","create"]` and `["create","delete"]`, so replacements are blocked too.
-- The guard runs before `terraform apply`, on the push to `main` and on manual dispatch.
-- `"forget"` (a `removed` block with `destroy = false`, as in the [rollback and removal](github-oidc-runbook.md#rollback-and-removal) procedure) is accepted only on manual dispatch with a reviewed plan.
-- LAB-34 implements the guard and documents the flow in which the maintainer deletes the resource in the console and the next plan creates it again. The guard applies from LAB-34 on. The first deploy, in LAB-33, is an exception accepted by the maintainer on 2026-12-03: it has no automatic guard, and relies on the maintainer reading `0 to destroy` in the plan and on the CI role having no delete action (see [First deploy sequence](#first-deploy-sequence)).
+- Mechanism: after `terraform plan -out=tfplan`, the step `Plan guard` runs `terraform show -json tfplan` and `scripts/check-stage-plan.sh`, which fails if any `resource_changes[].change.actions` contains `"delete"`. This covers `["delete"]`, `["delete","create"]` and `["create","delete"]`, so replacements are blocked too, in the root module and in child modules, and also a deposed object left by an earlier replacement. On the push to `main` it also fails on `["forget"]`. The check is an allowlist: each change must be exactly `["no-op"]`, `["create"]`, `["read"]`, `["update"]` or, on manual dispatch only, `["forget"]`, so an action that Terraform adds later fails until this page and the script accept it. A plan that is errored, incomplete, has deferred changes or is not the expected JSON fails too.
+- The guard runs before `terraform apply`, on the push to `main` and on manual dispatch, also on a dispatch without apply, so a plan-only run shows the same verdict as the apply run.
+- `"forget"` (a `removed` block with `destroy = false`, as in the [rollback and removal](github-oidc-runbook.md#rollback-and-removal) procedure) is accepted only on manual dispatch with a reviewed plan. On the push to `main` the guard fails it, so the run of the merge that adds the `removed` block fails at the guard by design. See [Forget a resource](#forget-a-resource).
+- **Drift of the console-managed IAM resources.** The guard also fails, in both modes, when the CI federation (`module.github_oidc`) or the execution role of the API (`aws_iam_role.api_execution`, `aws_iam_role_policy.api_execution`) has any change other than `["no-op"]` or a `["forget"]` on manual dispatch. Such a plan means the console and the code differ (see [Drift](#failure-drift-and-rollback-limits)), and the CI role has no IAM write action to apply it, so without this check the apply would fail midway after changing other resources.
+- It prints only resource addresses and actions, never planned values. The JSON of the plan stays in `RUNNER_TEMP`, is removed at the end of the step and is never uploaded. `scripts/test-check-stage-plan.sh` tests the guard offline with real plans from a throwaway configuration (`terraform_data` and a local state, planned and never applied against stage) and with edge cases of the JSON; the `Terraform` CI job runs it.
+- LAB-34 implements the guard and documents the flow in which the maintainer deletes the resource in the console and the next plan creates it again ([Delete and recreate a resource](#delete-and-recreate-a-resource)). The guard applies from LAB-34 on. The first deploy, in LAB-33, is an exception accepted by the maintainer on 2026-12-03: it has no automatic guard, and relies on the maintainer reading `0 to destroy` in the plan and on the CI role having no delete action (see [First deploy sequence](#first-deploy-sequence)).
 
 ## Logs, throttling and routes
 
@@ -191,14 +193,117 @@ The residual risk is a divergence between the two plans that is only noticed aft
 
 After the first deploy, a push to `main` runs the pipeline in [Rules preserved](#rules-preserved-from-the-existing-pipeline) with the guard of LAB-34 instead of a manual review.
 
+## Automatic deploy runbook
+
+From LAB-34 on, `Stage Terraform` (`.github/workflows/stage-terraform.yml`) deploys stage after every merge to `main`, in the order and under the rules of [Rules preserved from the existing pipeline](#rules-preserved-from-the-existing-pipeline).
+
+### Triggers
+
+| Trigger | Plan and guard | Apply and smoke |
+|---|---|---|
+| Push to `main` (a merged pull request, also one that changes only docs) | ✓ | ✓ |
+| Manual dispatch from `main`, `apply` unchecked | ✓ | — |
+| Manual dispatch from `main`, `apply` checked and the [reviewed plan digest](#reviewed-plan-digest) | ✓ | ✓ |
+| Pull request, fork or any other branch | — | — |
+
+- **Pull requests and forks** never run this workflow (see [Rules preserved](#rules-preserved-from-the-existing-pipeline)). The job also checks `github.ref`.
+- **Order of runs.** The concurrency group `stage-terraform` runs one at a time, never cancels a running one, and, with `queue: max`, keeps every waiting run (up to 100) in the order in which each started waiting, so a dispatch or a re-run never replaces a waiting push run. That order is not the order of the pushes, so a re-run of an older run, or a run that planned while a newer commit was merged, could still apply older code over a newer deploy. Right before the apply, the step `Check that the revision is still the tip of main` reads the tip of `main`. When it is not the commit of the run, a push run skips the apply and the smoke test with a warning and `Not applied: superseded by <commit>` in the summary; confirm that the run of that newer commit deployed it. A manual dispatch fails. When the tip of `main` cannot be read, the run fails on any event. The check and the apply happen back to back in the same run, and no other run can apply in between.
+- **Re-runs.** A re-run builds and plans the commit of that run, so it applies only while that commit is still the tip of `main`. To deploy again without a new commit, dispatch from `main`: first without apply, then with apply and the digest of that plan. A commit pushed with `[skip ci]` starts no run, so it is deployed only by the next push or by a dispatch.
+- **Which revision is live.** The run name and the job summary show the commit (`Revision`), the event and whether the run applied. The summary never contains the URL. After a passing smoke test, the summary adds `Smoke test: pass`.
+
+### Reviewed plan digest
+
+A manual apply must apply the plan that the maintainer reviewed, not a newer one that a second run computes. A plan without apply cannot be carried to a later run, because the plan file never leaves the runner, so the second run plans again and compares:
+
+1. Every manual dispatch prints `Plan digest: <digest>` in the `Plan guard` step and in the job summary. `scripts/stage-plan-digest.sh` computes it as an HMAC-SHA256 of the commit of the run and of the plan changes: every resource change other than no-op, every pending move (`moved`) and import even when its action is no-op, with addresses, actions and values, and the output changes. Two plans of the same commit with the same changes have the same digest; any difference, also in a value or in the commit, changes it.
+2. The maintainer reviews the plan of a dispatch without apply and copies its digest.
+3. The dispatch with apply takes that digest in the `plan_digest` input. Its `Plan guard` step fails before the apply when its own plan has a different digest, or when the input is empty. If stage drifted or `main` moved between the two runs, start again from step 2.
+
+The key is the secret `STAGE_PLAN_DIGEST_KEY` of the GitHub Environment `stage`. A plain hash of the plan, printed in a public log, could be brute-forced to recover private values such as the account ID; the key prevents that, and the digest is safe to print. Without the secret, every manual dispatch fails at `Plan guard`; a push to `main` does not use it, because it applies the reviewed code of the merge. The maintainer creates the secret once, with a random value that nobody needs to read:
+
+```sh
+openssl rand -hex 32 | gh secret set STAGE_PLAN_DIGEST_KEY --env stage --repo jlucasgaspar/certlab-monorepo
+```
+
+To rotate it, run the same command; digests printed before the rotation stop matching. `scripts/test-check-stage-plan.sh` tests the digest offline with real plans.
+
+### Smoke test
+
+`scripts/smoke-stage-api.sh` calls `GET /health` on the URL read from `terraform output -raw api_url`, which the step masks with `add-mask` first. It passes only on status 200, a body that is exactly one JSON document equal to `{"status":"ok"}`, and an `X-Request-ID` header. A failed attempt is retried 6 times in total, waiting 5, 10, 20, 30 and 30 seconds, then the step fails. Each failed attempt prints only its reason (`no response`, `status <code>`, `unexpected body`, `missing or invalid X-Request-ID`), never the URL or the body. A passing attempt prints the request id. The smoke test makes one `GET` per attempt and needs no AWS access. `scripts/test-smoke-stage-api.sh` tests the script offline against a local server, including every failure, so the failure cases are exercised without touching stage; the `Terraform` CI job runs it.
+
+### Diagnosis
+
+Open the failed run and read the first failed step. Before the apply, nothing changed in AWS.
+
+| Failed step | Meaning | What to do |
+|---|---|---|
+| Build the Lambda zip | The code or the lock file does not build. | Fix it in a pull request. |
+| Assume the CI role | The trust, the environment or its secrets do not match. | See [github-oidc-runbook.md](github-oidc-runbook.md). |
+| Terraform init or plan | Backend access, a provider error or AWS denied a read. | Read the redacted log. If a lock is left behind, follow the Recovery section of [infra/README.md](../infra/README.md#recovery). |
+| Plan guard | The plan has a blocked change. The step lists each address and its actions. On a manual apply, the plan may also differ from the reviewed one. | `delete` or a replace: [Delete and recreate a resource](#delete-and-recreate-a-resource). `forget` on a push: [Forget a resource](#forget-a-resource). A change of a console-managed IAM resource: fix the console or the code ([Drift](#failure-drift-and-rollback-limits)). An invalid plan: read the plan log. `differs from the reviewed plan` or a missing key: see [Reviewed plan digest](#reviewed-plan-digest). |
+| Check that the revision is still the tip of main, warning `Not applied: superseded` | A push run whose commit is no longer the tip of `main`. The run passes and nothing was applied. | Confirm that the run of the newer commit in the summary deployed it (its apply and smoke test passed). If it has no run, for example after `[skip ci]`, dispatch from `main`. |
+| Check that the revision is still the tip of main, failed | On any event, the tip of `main` could not be read; or a manual dispatch whose commit is no longer the tip. Nothing was applied. | Read the step log. Dispatch again from `main`, first without apply. |
+| Terraform apply | AWS denied a change or the apply stopped midway. Some resources may already have changed. | Read the redacted log and check the state lock. `AccessDenied` on a tag or on the retention: see [Failure, drift and rollback limits](#failure-drift-and-rollback-limits). A resource left `tainted`: the next plan replaces it and the guard blocks it, so delete and recreate it. |
+| Check the log redaction | The API id or an `execute-api` host is in the log. | Delete the logs of the run (see [First deploy sequence](#first-deploy-sequence)). |
+| Smoke test | The apply finished, but stage does not answer the contract. Stage now runs the revision of this run. | `no response` or `status 5xx`: read the function logs with the read-only profile (see [Correlate a call](#correlate-a-call-in-cloudwatch-logs)). `status 404`: check the route and the stage. `unexpected body` or a missing header: a contract regression. In each case, roll back if the previous revision answered. |
+
+### Roll back
+
+1. Open a pull request with `git revert` of the merge that broke stage. It goes through the same checks and the Code Owner approval.
+2. After the merge, the push run builds the previous source. The plan shows an in-place update of the function and the guard passes.
+3. The smoke test must pass. The job summary shows the revision now live.
+
+The limits of this rollback (in-place changes only, no emergency shutdown) are in [Failure, drift and rollback limits](#failure-drift-and-rollback-limits). A revert that would replace a resource follows [Delete and recreate a resource](#delete-and-recreate-a-resource).
+
+### Delete and recreate a resource
+
+A change that forces a replacement, a `tainted` resource or a revert of such a change can only reach stage this way, because the CI role cannot delete. The maintainer does the deletion in the console; agents never change AWS.
+
+1. The run of the merge fails at `Plan guard`, and nothing is applied. Read the blocked addresses in its output and the full plan in the log.
+2. Hold merges to `main` and manual dispatches until step 5 ends. Then wait until every `Stage Terraform` run is completed, including runs that are `pending` in the concurrency group, `queued` or `waiting`: a run that has not started yet could plan and apply right after the deletion, and recreate the resource before the review. This command reads every page of runs, so an old re-run is not missed, and prints the id and status of each run that is not completed. Continue only when it succeeds and prints nothing; on an error, check again. It has no pipe, so it works the same in bash and fish:
+
+   ```sh
+   gh api --method GET --paginate \
+     'repos/jlucasgaspar/certlab-monorepo/actions/workflows/stage-terraform.yml/runs?per_page=100' \
+     --jq '.workflow_runs[] | select(.status != "completed") | "\(.id) \(.status)"'
+   ```
+3. The maintainer signs in to `certlab-stage` with the `certlab-stage-read-write` permission set and deletes, in the console, each blocked resource and each dependent resource that the plan replaces with it (for example the `aws_lambda_permission`, whose `source_arn` contains the HTTP API `execution_arn`). The federation resources and the execution role follow their own procedures in [github-oidc-runbook.md](github-oidc-runbook.md) and the [execution role section](#execution-role-and-bootstrap), never this one. Stage may stop answering until step 5.
+4. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: it creates the deleted resources, has no other change you cannot explain, shows `0 to destroy`, and the guard passes. Copy its plan digest.
+5. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)). The smoke test must pass.
+
+### Forget a resource
+
+`forget` removes a resource from the state and leaves it in AWS (a `removed` block with `destroy = false`). It is allowed only on manual dispatch, with the plan reviewed first:
+
+1. A pull request adds the `removed` block, as in [rollback and removal](github-oidc-runbook.md#rollback-and-removal), and is reviewed and merged.
+2. The push run of that merge fails at `Plan guard` with `forget is allowed only on manual dispatch`. This is expected, and nothing is applied. Hold other merges to `main` until step 4 ends: each of their runs would fail the same way. Before step 3, wait until every `Stage Terraform` run is completed (the command in step 2 of [Delete and recreate a resource](#delete-and-recreate-a-resource) succeeds and prints nothing).
+3. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: only the expected `forget` changes, `0 to destroy` and nothing else you cannot explain. Copy its plan digest.
+4. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)).
+
+### Correlate a call in CloudWatch Logs
+
+The smoke test prints the `X-Request-ID` of the passing call. The application logs the same value as `requestId` in its pino line. Find it with the read-only profile, in bash (from fish, run `bash` first and `exit` at the end):
+
+```sh
+export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
+REQUEST_ID='<request id printed by the smoke test>'
+aws logs filter-log-events --log-group-name /aws/lambda/stage-certlab-api \
+  --start-time "$(( ($(date +%s) - 3600) * 1000 ))" \
+  --filter-pattern "\"${REQUEST_ID}\"" \
+  --query 'events[].message' --output text |
+  jq -c '{requestId, method, route, status}'
+```
+
+Expect one line with the same `requestId`, `GET`, `/health` and `200`. Adjust `--start-time` for an older run (the retention is 7 days). As sanitized evidence, record only that line and the date: never the URL, the API id or the account ID.
+
 ## Failure, drift and rollback limits
 
 - **Failure in the middle of an apply.** A resource that Terraform created but could not finish is left `tainted` in the state, and the next plan proposes a replacement. The deletion guard blocks it and the CI role could not execute it. The way out is that the maintainer deletes the resource in the console, and also each dependent resource that the plan replaces with it, such as the `aws_lambda_permission` whose `source_arn` contains the HTTP API `execution_arn`. The next plan creates them again.
 - **Reverting the whole first deployment is not an emergency shutdown.** After the first apply, a public endpoint, the invoke permission and the widened CI policy exist. A `git revert` of the code does not remove those AWS resources and does not restore the old CI policy, because the CI role cannot delete and the policy is applied in the console. Stopping the API means the maintainer decides and acts. First stop new deploys: disable the workflow in GitHub, then wait for every running and pending `Stage Terraform` run to finish (the concurrency group serializes runs, not console changes, disabling does not cancel a run that already started, and a later dispatch would create the resources again). Then, for example, delete the resources in the console, then remove them from the state with a reviewed `removed` block, and restore the previous CI policy in the console.
-- **Revert of a change that forces replacement.** The same applies to a `git revert` that would make Terraform replace a resource: the guard blocks it. Rollback by `git revert` works only for in-place changes (code, memory, timeout, throttling, tags). For a change that forces replacement, delete in the console first, together with each dependent resource that the plan also replaces, and plan again.
+- **Revert of a change that forces replacement.** The same applies to a `git revert` that would make Terraform replace a resource: the guard blocks it. Rollback by `git revert` works only for in-place changes (code, memory, timeout, throttling, tags). For a change that forces replacement, follow [Delete and recreate a resource](#delete-and-recreate-a-resource).
 - **Removing a setting that needs a delete action.** The CI role has no `logs:DeleteRetentionPolicy`, so removing the retention of the log group would be an in-place update that fails with `AccessDenied`, the same case as the tag below. The guard does not catch it either.
 - **Tag removal on API Gateway.** Removing a tag from an API Gateway resource appears in the plan as an in-place update (`["update"]`), not as a delete, so the deletion guard does not catch it. The apply would fail with `AccessDenied`, because the CI role has no `apigateway:DELETE`, and that permission is not granted, not even limited to `/tags/*`. When a plan removes a tag from an API Gateway resource, the maintainer removes that tag in the console before the apply, and the next plan shows no change for it. From LAB-34 on, the automatic apply does not pause, so the tag must be removed in the console before the merge of the pull request that removes it from the code. Between the console removal and that merge, no other merge enters `main`, because the code still declares the tag and an unrelated pipeline run would plan it as an update and add it back. A plan that puts the tag back is the same situation, not drift: remove the tag in the console again before the apply. The drift rule below does not cover API Gateway tags.
-- **Drift.** A plan that proposes an update to the federation resources or to the execution role means the console and the code differ. Do not apply it. Fix one of them and plan again. The CI role has no permission to correct them.
+- **Drift.** A plan that proposes an update to the federation resources or to the execution role means the console and the code differ. Do not apply it. Fix one of them and plan again. The CI role has no permission to correct them. From LAB-34 on, the [deletion guard](#deletion-guard) fails such a plan before the apply.
 - **Redaction filter failure.** `plan` and `apply` run through the redaction filter (see [Stage URL](#stage-url-before-and-after-the-domain)). If the filter dies, Terraform gets `SIGPIPE` and stops. A failed Terraform step whose log ends abruptly therefore means checking the state lock first (see the Recovery section of [infra/README.md](../infra/README.md#recovery)), then the log.
 - **State lock.** A run that dies leaves the native lock file; the concurrency group and the S3 lock prevent overlap, and a stuck lock is handled as described in the Recovery section of [infra/README.md](../infra/README.md#recovery).
 
@@ -302,7 +407,7 @@ These rules were already recorded in the OIDC runbook and remain in force for th
 
 - **Pull requests** run only the checks in [ci.md](ci.md), including `scripts/validate-terraform.sh`, with no AWS credentials and no `environment: stage`.
 - **After a merge to `main`** one workflow, in the `stage` environment, runs in order: build, OIDC role assumption, `terraform plan -out=tfplan`, the deletion guard, `terraform apply tfplan` (the same saved plan, never a fresh apply), then a smoke test of the deployed stage.
-- **Mutual exclusion.** Every workflow that writes stage state uses the concurrency group `stage-terraform` with `cancel-in-progress: false`, so applies never overlap and none is cancelled midway. The native S3 lock file is the second barrier.
+- **Mutual exclusion.** Every workflow that writes stage state uses the concurrency group `stage-terraform` with `cancel-in-progress: false`, so applies never overlap and none is cancelled midway. `Stage Terraform` also sets `queue: max`, so no waiting run is replaced (see [Triggers](#triggers)). The native S3 lock file is the second barrier.
 - **Plan retention.** The plan file stays on the runner. It is never uploaded as an artifact, because it can hold sensitive values.
 - **Identity.** The role is assumed only by a job with `environment: stage` on `main`, and the CI role cannot change its own trust or permissions.
 - Importing other manual resources and widening the CI role follow their own issue, with the plan reviewed first.

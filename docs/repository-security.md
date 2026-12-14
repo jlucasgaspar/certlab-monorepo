@@ -49,7 +49,7 @@ Rules:
 - Third-party actions are allowed only from an explicit list (`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`, `aws-actions/configure-aws-credentials`) and must be pinned to a full commit SHA. GitHub enforces the SHA pinning.
 - Workflows from forks wait for maintainer approval when the author is a first-time contributor. Fork pull requests handled by `pull_request` workflows (CI) receive no secrets and a read-only token. The only exception is the Discord workflow: `pull_request_target` runs the workflow file from `main` with the secret available, which is safe only because it never runs pull request code.
 - `discord-pr-notifications.yml` uses `pull_request_target` and reads a repository secret. It never checks out or runs code from the pull request. No workflow may combine a secret with code from an untrusted pull request.
-- `aws-oidc-smoke.yml` and `stage-terraform.yml` are the only workflows that reach AWS. They run only by manual dispatch from `main`, in the GitHub Environment `stage`, and they read only that environment's secrets. See [github-oidc-runbook.md](github-oidc-runbook.md).
+- `aws-oidc-smoke.yml` and `stage-terraform.yml` are the only workflows that reach AWS. They run only from `main` (`stage-terraform.yml` on every push to `main` and by manual dispatch, `aws-oidc-smoke.yml` by manual dispatch), in the GitHub Environment `stage`, and they read only that environment's secrets. See [github-oidc-runbook.md](github-oidc-runbook.md).
 
 ### Environment `stage`
 
@@ -80,6 +80,7 @@ Record the name, purpose, scope, consumer, owner and rotation procedure. Never r
 | `AWS_ROLE_ARN` | Secret | ARN of the CI role assumed through OIDC | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 | `AWS_ACCOUNT_ID` | Secret | `certlab-stage` account ID, masked in logs and checked by the credentials action | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 | `TF_STATE_BUCKET` | Secret | Name of the Terraform state bucket | Environment `stage` | `stage-terraform.yml` | `@jlucasgaspar` |
+| `STAGE_PLAN_DIGEST_KEY` | Secret | Random key of the reviewed plan digest of a manual apply ([stage-api-deploy.md](stage-api-deploy.md#reviewed-plan-digest)) | Environment `stage` | `stage-terraform.yml` | `@jlucasgaspar` |
 | `AWS_REGION` | Variable | AWS region of stage (`us-east-1`), not private | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 
 None of these is a credential: AWS access uses temporary OIDC credentials, and no AWS access key exists in GitHub. The role ARN, account ID and bucket name are private identifiers, so they are secrets to keep them masked. Rotate them only when the underlying resource changes.
