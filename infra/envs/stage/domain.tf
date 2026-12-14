@@ -7,9 +7,14 @@ locals {
   api_domain_name = "api.stage.certlab.app"
 }
 
-# Public, non-exportable (the default), validated by DNS. ACM renews it automatically while the
-# validation CNAME stays in place and the certificate is in use.
+# Public, validated by DNS. ACM renews it automatically while the validation CNAME stays in place
+# and the certificate is in use. Export is disabled explicitly, so the CI policy can require
+# acm:Export = DISABLED: an exportable public certificate has a charge.
 resource "aws_acm_certificate" "api" {
   domain_name       = local.api_domain_name
   validation_method = "DNS"
+
+  options {
+    export = "DISABLED"
+  }
 }

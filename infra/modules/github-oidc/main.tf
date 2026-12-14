@@ -271,8 +271,9 @@ data "aws_iam_policy_document" "permissions" {
   }
 
   # LAB-37, step 1. ACM defines no resource type for RequestCertificate, so the request keys limit
-  # it instead: only the API domain, and only DNS validation. The Null check makes the domain key
-  # required, because ForAllValues alone also matches a request without it.
+  # it instead: only the API domain, only DNS validation, only a non-exportable certificate, and
+  # only in the stage Region. The Null check makes the domain key required, because ForAllValues
+  # alone also matches a request without it.
   statement {
     sid       = "RequestApiCertificate"
     effect    = "Allow"
@@ -295,6 +296,18 @@ data "aws_iam_policy_document" "permissions" {
       test     = "StringEquals"
       variable = "acm:ValidationMethod"
       values   = ["DNS"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "acm:Export"
+      values   = ["DISABLED"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [local.region]
     }
   }
 

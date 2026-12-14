@@ -160,7 +160,7 @@ Every merge to `main` applies (see [Triggers](#triggers)), so each AWS step is i
 | Step | Who | What | Done when |
 |---|---|---|---|
 | 1. Certificate | Pull request, then CI | `aws_acm_certificate.api` for `api.stage.certlab.app` in `us-east-1`, DNS validation, and the output `api_certificate_validation_records`. The CI policy gains `RequestApiCertificate` and `ManageApiCertificate` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). The push run plans `1 to add` and no other change, and the smoke test still uses the `execute-api` URL. | The next plan shows no change. |
-| 2. Validation record | Maintainer, Cloudflare | One `CNAME` in the `certlab.app` zone with the name and value of the output. DNS only (not proxied), kept for as long as the certificate exists, so ACM can renew it. | ACM shows the certificate as `ISSUED`. |
+| 2. Validation record | Maintainer, Cloudflare | One `CNAME` in the `certlab.app` zone with the name and value of the output. DNS only (not proxied), kept for as long as the certificate exists, so ACM can renew it. | `dig CNAME` of the record name returns the value of the output, and ACM shows the certificate as `ISSUED`. |
 | 3. Custom domain | Pull request, then CI | Wait for the issued certificate, the regional API Gateway domain name, the mapping of the root to `$default`, and an output with the target host name of the domain. The pull request adds and justifies the API Gateway domain name and mapping permissions. Merge only after step 2. | The apply passes. |
 | 4. API record | Maintainer, Cloudflare | `CNAME` `api.stage` to the target host name of step 3, DNS only (not proxied). | `https://api.stage.certlab.app/health` answers 200, `{"status":"ok"}` and `X-Request-ID`. |
 | 5. Cutover | Pull request, then CI | `api_url` points to `https://api.stage.certlab.app` and the HTTP API sets `disable_execute_api_endpoint`. The smoke test of the push run uses the domain. | The default endpoint rejects `/health` and the next plan shows no change. |
@@ -173,10 +173,11 @@ CERT_ARN="$(aws acm list-certificates \
   --query "CertificateSummaryList[?DomainName=='api.stage.certlab.app'].CertificateArn | [0]" --output text)"
 aws acm describe-certificate --certificate-arn "$CERT_ARN" \
   --query 'Certificate.{status:Status,renewal:RenewalEligibility,record:DomainValidationOptions[0].ResourceRecord}'
-dig CNAME <record name from the output> +short
+RECORD_NAME='paste the name from the output'
+dig CNAME "$RECORD_NAME" +short
 ```
 
-Keep `CERT_ARN` in the shell: it contains the account ID. The status must be `ISSUED` before the pull request of step 3 is merged. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
+Keep `CERT_ARN` in the shell: it contains the account ID. `dig` must return the value of the output, and the status must be `ISSUED`, before the pull request of step 3 is merged. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
 
 ## Technical defaults and cost
 
@@ -184,7 +185,7 @@ Keep `CERT_ARN` in the shell: it contains the account ID. The status must be `IS
 - HTTP API with payload format 2.0 and the `$default` stage with `auto_deploy`.
 - The Lambda invoke permission is limited to the route `GET /health` through the `source_arn` of the permission.
 - No NAT Gateway, ALB, VPC, reserved or provisioned concurrency.
-- **Cost.** The API in stage is expected to cost close to USD 0 at the expected volume. The domain adds only the annual registration: its DNS stays on Cloudflare, with no Route 53 hosted zone (which would cost USD 0.50 per month), and the non-exportable public ACM certificate and the custom domain of the HTTP API have no charge of their own. [ADR-0006](adr/0006-infrastructure-aws-terraform.md) requires each pull request that adds a paid resource to include its monthly estimate, so each implementing pull request carries its own estimate.
+- **Cost.** The API in stage is expected to cost close to USD 0 at the expected volume. The domain adds only the annual registration: its DNS stays on Cloudflare, with no Route 53 hosted zone (which would cost USD 0.50 per month), and the non-exportable public ACM certificate and the custom domain of the HTTP API have no charge of their own. Cloudflare does not charge for DNS queries on the Free, Pro and Business plans; on Enterprise, queries are part of a custom quote ([Cloudflare DNS FAQ](https://developers.cloudflare.com/dns/faq/#does-cloudflare-charge-for-or-limit-dns-queries)). [ADR-0006](adr/0006-infrastructure-aws-terraform.md) requires each pull request that adds a paid resource to include its monthly estimate, so each implementing pull request carries its own estimate.
 - Every `Resource: "*"` in an IAM statement is justified in the pull request that adds it. The ones of this contract are in the [matrix](github-oidc-runbook.md#phase-13-permission-matrix).
 
 ## First deploy sequence
