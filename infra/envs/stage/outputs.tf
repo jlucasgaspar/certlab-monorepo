@@ -9,3 +9,8 @@ output "api_url" {
   value       = aws_apigatewayv2_stage.default.invoke_url
   sensitive   = true
 }
+
+output "stage_zone_name_servers" {
+  description = "The four Route 53 name servers of stage.certlab.app. The maintainer publishes them as the NS records of stage in the certlab.app zone on Cloudflare. Public values, not sensitive."
+  value       = aws_route53_zone.stage.name_servers
+}
