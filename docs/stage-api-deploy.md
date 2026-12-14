@@ -260,11 +260,12 @@ The limits of this rollback (in-place changes only, no emergency shutdown) are i
 A change that forces a replacement, a `tainted` resource or a revert of such a change can only reach stage this way, because the CI role cannot delete. The maintainer does the deletion in the console; agents never change AWS.
 
 1. The run of the merge fails at `Plan guard`, and nothing is applied. Read the blocked addresses in its output and the full plan in the log.
-2. Hold merges to `main` and manual dispatches until step 5 ends. Then wait until every `Stage Terraform` run is completed, including runs that are `pending` in the concurrency group, `queued` or `waiting`: a run that has not started yet could plan and apply right after the deletion, and recreate the resource before the review. This command must print `0`:
+2. Hold merges to `main` and manual dispatches until step 5 ends. Then wait until every `Stage Terraform` run is completed, including runs that are `pending` in the concurrency group, `queued` or `waiting`: a run that has not started yet could plan and apply right after the deletion, and recreate the resource before the review. This command reads every page of runs, so an old re-run is not missed, and prints the id and status of each run that is not completed. Continue only when it succeeds and prints nothing; on an error, check again. It has no pipe, so it works the same in bash and fish:
 
    ```sh
-   gh run list --repo jlucasgaspar/certlab-monorepo --workflow stage-terraform.yml --limit 100 \
-     --json status --jq '[.[] | select(.status != "completed")] | length'
+   gh api --method GET --paginate \
+     'repos/jlucasgaspar/certlab-monorepo/actions/workflows/stage-terraform.yml/runs?per_page=100' \
+     --jq '.workflow_runs[] | select(.status != "completed") | "\(.id) \(.status)"'
    ```
 3. The maintainer signs in to `certlab-stage` with the `certlab-stage-read-write` permission set and deletes, in the console, each blocked resource and each dependent resource that the plan replaces with it (for example the `aws_lambda_permission`, whose `source_arn` contains the HTTP API `execution_arn`). The federation resources and the execution role follow their own procedures in [github-oidc-runbook.md](github-oidc-runbook.md) and the [execution role section](#execution-role-and-bootstrap), never this one. Stage may stop answering until step 5.
 4. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: it creates the deleted resources, has no other change you cannot explain, shows `0 to destroy`, and the guard passes. Copy its plan digest.
@@ -275,7 +276,7 @@ A change that forces a replacement, a `tainted` resource or a revert of such a c
 `forget` removes a resource from the state and leaves it in AWS (a `removed` block with `destroy = false`). It is allowed only on manual dispatch, with the plan reviewed first:
 
 1. A pull request adds the `removed` block, as in [rollback and removal](github-oidc-runbook.md#rollback-and-removal), and is reviewed and merged.
-2. The push run of that merge fails at `Plan guard` with `forget is allowed only on manual dispatch`. This is expected, and nothing is applied. Hold other merges to `main` until step 4 ends: each of their runs would fail the same way. Before step 3, wait until every `Stage Terraform` run is completed (the command in step 2 of [Delete and recreate a resource](#delete-and-recreate-a-resource) prints `0`).
+2. The push run of that merge fails at `Plan guard` with `forget is allowed only on manual dispatch`. This is expected, and nothing is applied. Hold other merges to `main` until step 4 ends: each of their runs would fail the same way. Before step 3, wait until every `Stage Terraform` run is completed (the command in step 2 of [Delete and recreate a resource](#delete-and-recreate-a-resource) succeeds and prints nothing).
 3. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: only the expected `forget` changes, `0 to destroy` and nothing else you cannot explain. Copy its plan digest.
 4. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)).
 
