@@ -153,7 +153,7 @@ Cookies in phase 1.4 need the API and the future web UI of stage to share the sa
 
 ### LAB-37 steps
 
-All DNS of `certlab.app` stays on Cloudflare, with no Route 53 hosted zone (decided by the maintainer on 2026-12-14, so stage adds no fixed monthly cost). CI manages only the AWS side and needs no Cloudflare credentials; the maintainer creates the two stage records by hand.
+All DNS stays on Cloudflare, with no Route 53 hosted zone ([design.md, Domain](design.md#61-domain)). The maintainer creates the two stage records by hand, and CI needs no Cloudflare credentials.
 
 Every merge to `main` applies (see [Triggers](#triggers)), so each AWS step is its own pull request, merged only when the step before it is done. Every widening of the CI policy follows the same order as before: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
 

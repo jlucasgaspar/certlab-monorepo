@@ -7,8 +7,7 @@
 #
 # Phase 1.3 adds the permissions that Terraform needs for the stage API (Lambda function, HTTP API,
 # log group, and read access plus iam:PassRole for the execution role). They name exact resources
-# and include no delete action. LAB-37 adds the ACM certificate of the API domain, also without a
-# delete action.
+# and include no delete action. LAB-37 adds the ACM certificate of the API domain.
 
 locals {
   github_oidc_host = "token.actions.githubusercontent.com"
@@ -85,6 +84,7 @@ locals {
   api_function_arn       = "arn:${local.partition}:lambda:${local.region}:${local.account_id}:function:${var.api_name}"
   api_log_group_arn      = "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/${var.api_name}"
   api_gateway_arn_prefix = "arn:${local.partition}:apigateway:${local.region}::"
+  certificate_arn_prefix = "arn:${local.partition}:acm:${local.region}:${local.account_id}:certificate"
 }
 
 data "aws_iam_policy_document" "permissions" {
@@ -322,7 +322,7 @@ data "aws_iam_policy_document" "permissions" {
       "acm:ListTagsForCertificate",
       "acm:AddTagsToCertificate",
     ]
-    resources = ["arn:${local.partition}:acm:${local.region}:${local.account_id}:certificate/*"]
+    resources = ["${local.certificate_arn_prefix}/*"]
   }
 }
 
