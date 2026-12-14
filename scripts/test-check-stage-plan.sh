@@ -148,26 +148,46 @@ grep -q '^resource "aws_iam_role_policy" "api_execution" {' infra/envs/stage/api
 
 # 7. The digest of the reviewed plan (scripts/stage-plan-digest.sh).
 digest="$PWD/scripts/stage-plan-digest.sh"
+rev=0123456789abcdef0123456789abcdef01234567
+other_rev=fedcba9876543210fedcba9876543210fedcba98
 export STAGE_PLAN_DIGEST_KEY=test-key
 base '' 'resource "terraform_data" "added" { input = "y" }'
 plan_json reviewed -var keep=z
 plan_json reviewed_again -var keep=z
 plan_json drifted -var keep=w
-reviewed_digest="$("$digest" "$workdir/reviewed.json")" || fail 'digest of the reviewed plan'
+reviewed_digest="$("$digest" "$rev" "$workdir/reviewed.json")" || fail 'digest of the reviewed plan'
 [[ "$reviewed_digest" =~ ^[0-9a-f]{64}$ ]] || fail "not a digest: $reviewed_digest"
-[[ "$("$digest" "$workdir/reviewed_again.json")" == "$reviewed_digest" ]] || fail 'the same plan has another digest'
-[[ "$("$digest" "$workdir/drifted.json")" != "$reviewed_digest" ]] || fail 'a different value has the same digest'
-[[ "$(STAGE_PLAN_DIGEST_KEY=other "$digest" "$workdir/reviewed.json")" != "$reviewed_digest" ]] || fail 'the key does not change the digest'
-"$digest" "$workdir/reviewed_again.json" "$reviewed_digest" >/dev/null 2>&1 || fail 'the reviewed plan was refused'
-if "$digest" "$workdir/drifted.json" "$reviewed_digest" >/dev/null 2>"$workdir/err"; then fail 'a drifted plan was accepted'; fi
+[[ "$("$digest" "$rev" "$workdir/reviewed_again.json")" == "$reviewed_digest" ]] || fail 'the same plan has another digest'
+[[ "$("$digest" "$rev" "$workdir/drifted.json")" != "$reviewed_digest" ]] || fail 'a different value has the same digest'
+[[ "$("$digest" "$other_rev" "$workdir/reviewed.json")" != "$reviewed_digest" ]] || fail 'another revision has the same digest'
+[[ "$(STAGE_PLAN_DIGEST_KEY=other "$digest" "$rev" "$workdir/reviewed.json")" != "$reviewed_digest" ]] || fail 'the key does not change the digest'
+"$digest" "$rev" "$workdir/reviewed_again.json" "$reviewed_digest" >/dev/null 2>&1 || fail 'the reviewed plan was refused'
+if "$digest" "$rev" "$workdir/drifted.json" "$reviewed_digest" >/dev/null 2>"$workdir/err"; then fail 'a drifted plan was accepted'; fi
 grep -qF 'differs from the reviewed plan' "$workdir/err" || fail "no mismatch message: $(cat "$workdir/err")"
-if "$digest" "$workdir/reviewed.json" '' >/dev/null 2>&1; then fail 'an empty expected digest was accepted'; fi
-if STAGE_PLAN_DIGEST_KEY='' "$digest" "$workdir/reviewed.json" >/dev/null 2>&1; then fail 'ran without a key'; fi
-if "$digest" "$workdir/garbage-missing.json" >/dev/null 2>&1; then fail 'accepted a missing file'; fi
-# The digest does not depend on no-op changes or on the plan timestamp.
+if "$digest" "$other_rev" "$workdir/reviewed.json" "$reviewed_digest" >/dev/null 2>&1; then fail 'a plan of another revision was accepted'; fi
+if "$digest" "$rev" "$workdir/reviewed.json" '' >/dev/null 2>&1; then fail 'an empty expected digest was accepted'; fi
+if STAGE_PLAN_DIGEST_KEY='' "$digest" "$rev" "$workdir/reviewed.json" >/dev/null 2>&1; then fail 'ran without a key'; fi
+if "$digest" "$rev" "$workdir/missing.json" >/dev/null 2>&1; then fail 'accepted a missing file'; fi
+if "$digest" main "$workdir/reviewed.json" >/dev/null 2>&1; then fail 'accepted a revision that is not a SHA'; fi
+if "$digest" "$workdir/reviewed.json" >/dev/null 2>&1; then fail 'accepted a missing revision'; fi
+# A pending move has the action no-op but changes the state: it must change the digest.
+base keep 'resource "terraform_data" "kept" { input = var.keep }
+moved {
+  from = terraform_data.keep
+  to   = terraform_data.kept
+}'
+plan_json moved
+jq -e '.resource_changes[] | select(.address == "terraform_data.kept") | .change.actions == ["no-op"] and .previous_address == "terraform_data.keep"' \
+  "$workdir/moved.json" >/dev/null || fail 'the moved plan does not have a no-op move'
+passes push "$workdir/moved.json" 'a move'
+[[ "$("$digest" "$rev" "$workdir/moved.json")" != "$("$digest" "$rev" "$clean")" ]] || fail 'a pending move does not change the digest'
+# A pending import with the action no-op also changes the digest.
+edit importing '.resource_changes[0].change.importing = {"id": "abc"}'
+[[ "$("$digest" "$rev" "$workdir/importing.json")" != "$("$digest" "$rev" "$clean")" ]] || fail 'a pending import does not change the digest'
+# The digest does not depend on other no-op changes or on the plan timestamp.
 jq '.timestamp = "2000-01-01T00:00:00Z" | .resource_changes += [{"address": "x.y", "change": {"actions": ["no-op"]}}]' \
   "$workdir/reviewed.json" >"$workdir/reviewed_noise.json"
-[[ "$("$digest" "$workdir/reviewed_noise.json")" == "$reviewed_digest" ]] || fail 'no-op changes or the timestamp change the digest'
+[[ "$("$digest" "$rev" "$workdir/reviewed_noise.json")" == "$reviewed_digest" ]] || fail 'no-op changes or the timestamp change the digest'
 unset STAGE_PLAN_DIGEST_KEY
 
 # --- Edge cases of the JSON ------------------------------------------------------------------

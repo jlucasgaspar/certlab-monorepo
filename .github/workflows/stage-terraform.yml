@@ -23,10 +23,12 @@ on:
 
 permissions: {}
 
-# Runs never overlap and a running apply is never cancelled (docs/stage-api-deploy.md#triggers).
+# Runs never overlap and a running apply is never cancelled. `queue: max` keeps every waiting run,
+# in order, instead of letting a newer run replace the waiting one (docs/stage-api-deploy.md#triggers).
 concurrency:
   group: stage-terraform
   cancel-in-progress: false
+  queue: max
 
 jobs:
   terraform:
@@ -105,7 +107,7 @@ jobs:
           # A manual dispatch prints the digest of its plan. With apply, it applies only the plan whose
           # digest the maintainer copied from the reviewed run (docs/stage-api-deploy.md#reviewed-plan-digest).
           if [[ "${GITHUB_EVENT_NAME}" == workflow_dispatch ]]; then
-            digest_args=("${plan_json}")
+            digest_args=("${GITHUB_SHA}" "${plan_json}")
             if [[ "${APPLY}" == true ]]; then digest_args+=("${REVIEWED_PLAN_DIGEST}"); fi
             digest="$("${GITHUB_WORKSPACE}/scripts/stage-plan-digest.sh" "${digest_args[@]}")"
             echo "Plan digest: ${digest}"
@@ -115,18 +117,31 @@ jobs:
           STAGE_PLAN_DIGEST_KEY: ${{ secrets.STAGE_PLAN_DIGEST_KEY }}
           REVIEWED_PLAN_DIGEST: ${{ inputs.plan_digest }}
       - name: Check that the revision is still the tip of main
+        id: tip
         if: env.APPLY == 'true'
-        # Runs queue in order of start, not of push: a re-run, or a run that planned while a newer
-        # commit was merged, must not apply older code over a newer deploy. The newer run deploys it.
-        # The repository is public, so this read needs no token.
+        # A re-run, or a run that planned while a newer commit was merged, must not apply older code
+        # over a newer deploy. A push run then skips the apply and the smoke test, and the run of the
+        # newer commit, already queued, deploys it. A manual dispatch fails. The repository is public,
+        # so this read needs no token. See docs/stage-api-deploy.md#triggers.
+        shell: bash
         run: |
           tip="$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
-          if [[ "${tip}" != "${GITHUB_SHA}" ]]; then
-            echo "::error::main is at ${tip}, not at ${GITHUB_SHA}, the revision of this run. Not applying it (docs/stage-api-deploy.md#triggers)."
+          if [[ ! "${tip}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not read the tip of main."
             exit 1
           fi
+          if [[ "${tip}" == "${GITHUB_SHA}" ]]; then
+            echo "current=true" >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [[ "${GITHUB_EVENT_NAME}" != push ]]; then
+            echo "::error::main is at ${tip}, not at ${GITHUB_SHA}, the revision of this run. Not applying it."
+            exit 1
+          fi
+          echo "::warning::main is at ${tip}, not at ${GITHUB_SHA}. Not applied; the run of the newer commit deploys it."
+          echo "- Not applied: superseded by \`${tip}\`" >>"${GITHUB_STEP_SUMMARY}"
       - name: Terraform apply
-        if: env.APPLY == 'true'
+        if: steps.tip.outputs.current == 'true'
         working-directory: infra/envs/stage
         # Applies exactly the plan shown in the previous step. The plan file never leaves the runner.
         # Redacted like the plan, also when the apply fails.
@@ -140,7 +155,7 @@ jobs:
           AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
         run: scripts/check-terraform-log-redaction.sh stage-certlab-api "${AWS_DEFAULT_REGION}" "${RUNNER_TEMP}/terraform.log"
       - name: Smoke test
-        if: env.APPLY == 'true'
+        if: steps.tip.outputs.current == 'true'
         working-directory: infra/envs/stage
         # The URL comes from the Terraform output, the single source, and is masked before any use.
         # It never goes to the job summary. Contract: docs/stage-api-deploy.md#smoke-test.
