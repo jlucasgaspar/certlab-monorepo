@@ -13,7 +13,7 @@ The repository is public. This page uses placeholders such as `<account-id>` and
 | Inline policy `stage-certlab-ci-deploy` | On that role | The permission boundary described below. |
 | GitHub Environment `stage` | Repository settings | Holds the role ARN, account ID, state bucket name and region. Deploys only from `main`. |
 | `.github/workflows/aws-oidc-smoke.yml` | Repository | Manual smoke test: assumes the role with a session policy that allows only `sts:GetCallerIdentity`, and checks the caller identity. |
-| `.github/workflows/stage-terraform.yml` | Repository | Manual `plan` of `infra/envs/stage`, and `apply` of that same plan when asked. |
+| `.github/workflows/stage-terraform.yml` | Repository | `plan` of `infra/envs/stage`, the deletion guard, `apply` of that same plan and a smoke test: on every push to `main`, or by manual dispatch, which applies only when asked. |
 
 ## Trust
 
@@ -448,7 +448,7 @@ removed {
 }
 ```
 
-The next `Stage Terraform` apply then drops them from the state and leaves them in AWS. Deleting them for real is a separate decision: the administrator removes them in the console, and every workflow loses AWS access.
+The push run of that merge fails at the deletion guard, because `forget` is allowed only on manual dispatch. A `Stage Terraform` dispatch without apply shows the plan for review, and the next dispatch with apply drops them from the state and leaves them in AWS (see [Forget a resource](stage-api-deploy.md#forget-a-resource)). Deleting them for real is a separate decision: the administrator removes them in the console, and every workflow loses AWS access.
 
 ## Phase 1.3 deploy contract
 
