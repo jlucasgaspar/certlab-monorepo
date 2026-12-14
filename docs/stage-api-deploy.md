@@ -148,7 +148,7 @@ Cookies in phase 1.4 need the API and the future web UI of stage to share the sa
 
 1. **LAB-36** (parallel to LAB-33): the maintainer chooses and buys the domain and records the chosen name.
 2. **LAB-33**: first deploy of the API with the `execute-api` URL.
-3. **LAB-37**: with LAB-33 and LAB-36 both done, wires `api.stage.certlab.app` to the API (see [design.md, Domain](design.md#61-domain)). The IAM permissions for the domain (ACM, Route 53, API Gateway domain name and API mapping) are specified and justified in LAB-37, not here. This page and the matrix only point to it.
+3. **LAB-37**: with LAB-33 and LAB-36 both done, wires `api.stage.<domain>` to the API. The IAM permissions for the domain (ACM, Route 53, API Gateway domain name and API mapping) are specified and justified in LAB-37, not here. This page and the matrix only point to it.
 4. **LAB-35**: the phase wrap-up runs after LAB-37.
 
 ## Technical defaults and cost
