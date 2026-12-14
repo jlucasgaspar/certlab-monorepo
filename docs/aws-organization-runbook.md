@@ -143,17 +143,25 @@ OU_ID="$(aws organizations list-organizational-units-for-parent --parent-id "$RO
 aws organizations list-accounts-for-parent --parent-id "$OU_ID" --query 'Accounts[].Name' --output text
 aws organizations list-accounts-for-parent --parent-id "$ROOT_ID" --query 'Accounts[].Name' --output text
 
-# Identity Center: one instance.
-aws sso-admin list-instances --query 'length(Instances)'
+# Pass or FAIL checks below: exit statuses are checked, stderr is dropped (errors can quote IDs),
+# JSON applies the query across all pages, and nothing prints names, e-mails or IDs.
 
-# Directory: prints only pass or FAIL; never names, e-mails or IDs.
-# Exit statuses are checked, stderr is dropped (errors can quote IDs), and JSON applies the query across all pages.
-INSTANCE="$(aws sso-admin list-instances --query 'Instances[0].InstanceArn' --output text)"
-STORE="$(aws sso-admin list-instances --query 'Instances[0].IdentityStoreId' --output text)"
-users="$(aws identitystore list-users --identity-store-id "$STORE" \
+# Identity Center: exactly one instance. On FAIL, INSTANCE and STORE stay empty, so dependent checks FAIL or skip.
+INSTANCE= STORE=
+count="$(aws sso-admin list-instances --query 'length(Instances)' --output json 2>/dev/null)" &&
+  [ "$count" = 1 ] &&
+  instance="$(aws sso-admin list-instances --query 'Instances[0].InstanceArn' --output text 2>/dev/null)" &&
+  store="$(aws sso-admin list-instances --query 'Instances[0].IdentityStoreId' --output text 2>/dev/null)" &&
+  [ -n "$instance" ] && [ -n "$store" ] && INSTANCE="$instance" STORE="$store" &&
+  echo "identity center instance: pass" || echo "identity center instance: FAIL"
+
+# Directory: one user named admin; one group, Admins, with 1 member.
+[ -n "$STORE" ] &&
+  users="$(aws identitystore list-users --identity-store-id "$STORE" \
     --query 'join(`,`, Users[].UserName)' --output json 2>/dev/null)" &&
   [ "$users" = '"admin"' ] && echo "directory users: pass" || echo "directory users: FAIL"
-groups="$(aws identitystore list-groups --identity-store-id "$STORE" \
+[ -n "$STORE" ] &&
+  groups="$(aws identitystore list-groups --identity-store-id "$STORE" \
     --query 'join(`,`, Groups[].DisplayName)' --output json 2>/dev/null)" &&
   [ "$groups" = '"Admins"' ] &&
   admins_id="$(aws identitystore list-groups --identity-store-id "$STORE" \
@@ -163,7 +171,8 @@ groups="$(aws identitystore list-groups --identity-store-id "$STORE" \
   [ "$members" = 1 ] && echo "directory groups: pass" || echo "directory groups: FAIL"
 
 # Permission sets: name, session duration and every attached policy type.
-for arn in $(aws sso-admin list-permission-sets --instance-arn "$INSTANCE" --query 'PermissionSets[]' --output text); do
+for arn in $([ -n "$INSTANCE" ] && aws sso-admin list-permission-sets --instance-arn "$INSTANCE" \
+    --query 'PermissionSets[]' --output text); do
   aws sso-admin describe-permission-set --instance-arn "$INSTANCE" --permission-set-arn "$arn" \
     --query 'PermissionSet.[Name,SessionDuration]' --output text
   aws sso-admin list-managed-policies-in-permission-set --instance-arn "$INSTANCE" --permission-set-arn "$arn" \
@@ -175,7 +184,7 @@ for arn in $(aws sso-admin list-permission-sets --instance-arn "$INSTANCE" --que
 done
 
 # Assignments: account, permission set and group name. Never print principal IDs.
-for acc in $(aws organizations list-accounts --query 'Accounts[].Id' --output text); do
+for acc in $([ -n "$INSTANCE" ] && aws organizations list-accounts --query 'Accounts[].Id' --output text); do
   acc_name="$(aws organizations describe-account --account-id "$acc" --query 'Account.Name' --output text)"
   for arn in $(aws sso-admin list-permission-sets-provisioned-to-account --instance-arn "$INSTANCE" \
       --account-id "$acc" --query 'PermissionSets[]' --output text); do
@@ -215,7 +224,7 @@ Expected result:
 | OUs under root | `Workloads` only |
 | Accounts | `certlab-admin` (management) and `certlab-stage`, both `ACTIVE`, nothing else |
 | Account parents | `certlab-stage` in `Workloads`; only `certlab-admin` directly in the root |
-| Identity Center instances | 1 |
+| Identity Center instance | `identity center instance: pass`. On `FAIL`, stop: the directory, permission set and assignment checks depend on it |
 | Directory | `directory users: pass` (one user, named `admin`) and `directory groups: pass` (one group, `Admins`, with 1 member). Any `FAIL`, including a failed call, blocks closing the issue |
 | Permission sets | Exactly `certlab-admin-read-write` (`PT1H`, `AdministratorAccess`), `certlab-stage-read-write` (`PT1H`, `AdministratorAccess`) and `certlab-stage-read` (`PT8H`, `ReadOnlyAccess`), each with 0 customer-managed policies and 0 inline policy characters. No `CertlabAdministrator`, `CertlabReadOnly` or `CertlabTechLead` |
 | Assignments | Group `Admins` only: `certlab-admin-read-write` on `certlab-admin`, and `certlab-stage-read-write` and `certlab-stage-read` on `certlab-stage`. No other group. No direct user assignment (the user count is 0 on every line) |
