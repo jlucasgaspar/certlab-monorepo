@@ -146,16 +146,21 @@ aws organizations list-accounts-for-parent --parent-id "$ROOT_ID" --query 'Accou
 # Identity Center: one instance.
 aws sso-admin list-instances --query 'length(Instances)'
 
-# Directory: prints only pass or FAIL (a failed call is FAIL); never names, e-mails or IDs.
+# Directory: prints only pass or FAIL; never names, e-mails or IDs.
+# Exit statuses are checked, stderr is dropped (errors can quote IDs), and JSON applies the query across all pages.
 INSTANCE="$(aws sso-admin list-instances --query 'Instances[0].InstanceArn' --output text)"
 STORE="$(aws sso-admin list-instances --query 'Instances[0].IdentityStoreId' --output text)"
-[ "$(aws identitystore list-users --identity-store-id "$STORE" --query 'Users[].UserName' --output text)" = admin ] &&
-  echo "directory users: pass" || echo "directory users: FAIL"
-[ "$(aws identitystore list-groups --identity-store-id "$STORE" --query 'Groups[].DisplayName' --output text)" = Admins ] &&
-  admins_id="$(aws identitystore list-groups --identity-store-id "$STORE" --query 'Groups[0].GroupId' --output text)" &&
-  [ "$(aws identitystore list-group-memberships --identity-store-id "$STORE" --group-id "$admins_id" \
-    --query 'length(GroupMemberships)' --output text)" = 1 ] &&
-  echo "directory groups: pass" || echo "directory groups: FAIL"
+users="$(aws identitystore list-users --identity-store-id "$STORE" \
+    --query 'join(`,`, Users[].UserName)' --output json 2>/dev/null)" &&
+  [ "$users" = '"admin"' ] && echo "directory users: pass" || echo "directory users: FAIL"
+groups="$(aws identitystore list-groups --identity-store-id "$STORE" \
+    --query 'join(`,`, Groups[].DisplayName)' --output json 2>/dev/null)" &&
+  [ "$groups" = '"Admins"' ] &&
+  admins_id="$(aws identitystore list-groups --identity-store-id "$STORE" \
+    --query 'Groups[0].GroupId' --output text 2>/dev/null)" &&
+  members="$(aws identitystore list-group-memberships --identity-store-id "$STORE" --group-id "$admins_id" \
+    --query 'length(GroupMemberships)' --output json 2>/dev/null)" &&
+  [ "$members" = 1 ] && echo "directory groups: pass" || echo "directory groups: FAIL"
 
 # Permission sets: name, session duration and every attached policy type.
 for arn in $(aws sso-admin list-permission-sets --instance-arn "$INSTANCE" --query 'PermissionSets[]' --output text); do
