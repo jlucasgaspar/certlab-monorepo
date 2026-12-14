@@ -203,8 +203,8 @@ done
 # Root posture of the management account: MFA on, zero access keys.
 aws iam get-account-summary --query 'SummaryMap.[AccountMFAEnabled,AccountAccessKeysPresent]' --output text
 
-# Centralized root access is enabled for the Organization.
-aws iam list-organizations-features
+# Centralized root access is enabled (the query omits the Organization ID).
+aws iam list-organizations-features --query 'EnabledFeatures' --output text
 
 # Budget: type, period, limit and number of cost filters (do not print subscribers).
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
@@ -291,3 +291,4 @@ Record the date and the outcome of each review here or in the issue that perform
 |---|---|
 | 2026-11-27 | The maintainer ran steps 1 to 8. The read-only verification passed: Organization, OU, accounts, Identity Center, permission sets, root MFA and access keys, centralized root access, and the budget with its four alerts. The maintainer confirmed in the console that `certlab-stage` has no root credentials and that both users sign in with the expected access. The budget recipient state is not exposed by the API, so the maintainer confirmed in the console that no recipient shows a pending state. |
 | 2026-11-30 | LAB-27 consolidated access. The maintainer replaced group `Owners` and user `certlab-owner` with group `Admins` and user `admin`, removed the redundant read-only assignments of the administrator group, and recreated `CertlabTechLead` for the console only. A read-only listing from CloudShell showed exactly the documented assignments, with no orphaned assignment. The `admin` and `joselucas` users signed in to the access portal and saw the expected accounts and permission sets. On the maintainer machine, `certlab-stage-read` is the only Certlab profile: it resolves to `CertlabReadOnly`, lists the state bucket and is denied a mutating call. |
+| 2026-12-14 | LAB-47 migration. The maintainer ran [migration](#migration-to-the-single-certlab-identity-lab-47) steps 1 to 7 in the console, then signed in to the access portal as `admin` in the Certlab browser profile and opened a session with `certlab-admin-read-write`, `certlab-stage-read-write` and `certlab-stage-read`. The read-only verification from CloudShell passed: Organization, OU and accounts; one Identity Center instance; directory users and groups; exactly the three new permission sets, with no customer-managed or inline policy (`certlab-stage-read` corrected from `PT1H` to `PT8H`); only `Admins` assigned, no direct user assignments; root MFA and zero access keys; centralized root access; the budget and its four alerts. `certlab-stage-read` showed only the two stage `AWSReservedSSO_` roles, and the recreated local profile passed all four checks. No agent changed AWS. |

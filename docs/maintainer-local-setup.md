@@ -56,7 +56,7 @@ If the profile signs in as any identity other than `admin` (for example one crea
 2. Delete the old `certlab-stage-read` profile from `~/.aws/config` and run `aws configure sso --no-browser` with the `certlab` session. Open the printed URL in the dedicated Certlab browser profile, so the authorization uses `admin`.
 3. Run the checks below with that new session.
 
-Check the setup in bash or zsh. Each line prints only `pass` or `FAIL`; a failed call is `FAIL`, and stderr is dropped because AWS errors can quote identifiers:
+Check the setup in bash or zsh; from fish, run `bash` first and `exit` at the end. Each line prints only `pass` or `FAIL`; a failed call is `FAIL`, and stderr is dropped because AWS errors can quote identifiers:
 
 ```bash
 profiles="$(aws configure list-profiles 2>/dev/null)" &&
@@ -68,7 +68,7 @@ arn="$(aws sts get-caller-identity --profile certlab-stage-read --query Arn --ou
 aws s3 ls --profile certlab-stage-read >/dev/null 2>&1 && echo "read-only listing: pass" || echo "read-only listing: FAIL"
 ```
 
-The maintainer also checks the account. Paste the `certlab-stage` account ID from the password manager at the silent prompt, so the expected value does not come from the profile under test. Agents cannot read the password manager and skip this check:
+The maintainer also checks the account. Copy the 12-digit ID shown under `certlab-stage` in the AWS access portal in the Certlab browser profile and paste it at the silent prompt, so the expected value does not come from the profile under test. Never paste the ID in chat, issues or pull requests. Agents cannot open the portal and skip this check:
 
 ```bash
 printf 'certlab-stage account ID: '; read -rs STAGE_ACCOUNT_ID; echo
