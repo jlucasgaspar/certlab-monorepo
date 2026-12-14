@@ -120,9 +120,10 @@ jobs:
         id: tip
         if: env.APPLY == 'true'
         # A re-run, or a run that planned while a newer commit was merged, must not apply older code
-        # over a newer deploy. A push run then skips the apply and the smoke test, and the run of the
-        # newer commit, already queued, deploys it. A manual dispatch fails. The repository is public,
-        # so this read needs no token. See docs/stage-api-deploy.md#triggers.
+        # over a newer deploy. A push run then skips the apply and the smoke test with a warning (the
+        # run of the newer commit deploys it); a manual dispatch fails, and so does any event when the
+        # tip cannot be read. The repository is public, so this read needs no token.
+        # See docs/stage-api-deploy.md#triggers.
         shell: bash
         run: |
           tip="$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
@@ -138,7 +139,7 @@ jobs:
             echo "::error::main is at ${tip}, not at ${GITHUB_SHA}, the revision of this run. Not applying it."
             exit 1
           fi
-          echo "::warning::main is at ${tip}, not at ${GITHUB_SHA}. Not applied; the run of the newer commit deploys it."
+          echo "::warning::main is at ${tip}, not at ${GITHUB_SHA}. Not applied; confirm that the run of ${tip} deploys it."
           echo "- Not applied: superseded by \`${tip}\`" >>"${GITHUB_STEP_SUMMARY}"
       - name: Terraform apply
         if: steps.tip.outputs.current == 'true'
