@@ -64,6 +64,8 @@ RESPONSES = {
     "bad-body": (200, '{"status":"degraded"}', RID),
     "extra-field": (200, '{"status":"ok","debug":true}', RID),
     "not-json": (200, "ok", RID),
+    "two-docs": (200, '{"status":"degraded"}\n{"status":"ok"}', RID),
+    "ok-twice": (200, '{"status":"ok"}{"status":"ok"}', RID),
     "no-header": (200, OK, []),
     "bad-header": (200, OK, [("X-Request-Id", "bad id; with spaces")]),
     "redirect": (302, "", [("Location", "/ok/health")]),
@@ -117,6 +119,8 @@ fails nope 'status 404'
 fails bad-body 'unexpected body'
 fails extra-field 'unexpected body'
 fails not-json 'unexpected body'
+fails two-docs 'unexpected body'
+fails ok-twice 'unexpected body'
 fails no-header 'missing or invalid X-Request-ID'
 fails bad-header 'missing or invalid X-Request-ID'
 fails redirect 'status 302'

@@ -203,17 +203,33 @@ From LAB-34 on, `Stage Terraform` (`.github/workflows/stage-terraform.yml`) depl
 |---|---|---|
 | Push to `main` (a merged pull request, also one that changes only docs) | ✓ | ✓ |
 | Manual dispatch from `main`, `apply` unchecked | ✓ | — |
-| Manual dispatch from `main`, `apply` checked | ✓ | ✓ |
+| Manual dispatch from `main`, `apply` checked and the [reviewed plan digest](#reviewed-plan-digest) | ✓ | ✓ |
 | Pull request, fork or any other branch | — | — |
 
 - **Pull requests and forks** never run this workflow (see [Rules preserved](#rules-preserved-from-the-existing-pipeline)). The job also checks `github.ref`.
-- **Waiting runs.** GitHub keeps at most one run waiting in the concurrency group `stage-terraform`: when another merge arrives, the newer run replaces the waiting one, and it deploys the newer `main`, which contains the replaced commit.
-- **Re-run only the latest run.** A re-run builds and plans the commit of that run. Re-running an older run after a newer one applied deploys the older code. To deploy again without a new commit, dispatch from `main` with `apply` checked.
+- **Order of runs.** The concurrency group `stage-terraform` runs one at a time and keeps at most one run waiting: when another merge arrives, the newer run replaces the waiting one. It does not order runs by push, so a re-run of an older run, or a run that planned while a newer commit was merged, could otherwise apply older code over a newer deploy. Right before the apply, the step `Check that the revision is still the tip of main` reads the tip of `main` and fails the run, with nothing applied, when it is not the commit of the run. The run of the newer commit deploys it. A check and an apply in the same run happen back to back, and no other run can apply in between.
+- **Re-runs.** A re-run builds and plans the commit of that run, so it applies only while that commit is still the tip of `main`. To deploy again without a new commit, dispatch from `main`: first without apply, then with apply and the digest of that plan.
 - **Which revision is live.** The run name and the job summary show the commit (`Revision`), the event and whether the run applied. The summary never contains the URL. After a passing smoke test, the summary adds `Smoke test: pass`.
+
+### Reviewed plan digest
+
+A manual apply must apply the plan that the maintainer reviewed, not a newer one that a second run computes. A plan without apply cannot be carried to a later run, because the plan file never leaves the runner, so the second run plans again and compares:
+
+1. Every manual dispatch prints `Plan digest: <digest>` in the `Plan guard` step and in the job summary. `scripts/stage-plan-digest.sh` computes it as an HMAC-SHA256 of the plan changes: every resource change other than no-op, with addresses, actions and values, and the output changes. Two plans with the same changes have the same digest; any difference, also in a value, changes it.
+2. The maintainer reviews the plan of a dispatch without apply and copies its digest.
+3. The dispatch with apply takes that digest in the `plan_digest` input. Its `Plan guard` step fails before the apply when its own plan has a different digest, or when the input is empty. If stage drifted between the two runs, start again from step 2.
+
+The key is the secret `STAGE_PLAN_DIGEST_KEY` of the GitHub Environment `stage`. A plain hash of the plan, printed in a public log, could be brute-forced to recover private values such as the account ID; the key prevents that, and the digest is safe to print. Without the secret, every manual dispatch fails at `Plan guard`; a push to `main` does not use it, because it applies the reviewed code of the merge. The maintainer creates the secret once, with a random value that nobody needs to read:
+
+```sh
+openssl rand -hex 32 | gh secret set STAGE_PLAN_DIGEST_KEY --env stage --repo jlucasgaspar/certlab-monorepo
+```
+
+To rotate it, run the same command; digests printed before the rotation stop matching. `scripts/test-check-stage-plan.sh` tests the digest offline with real plans.
 
 ### Smoke test
 
-`scripts/smoke-stage-api.sh` calls `GET /health` on the URL read from `terraform output -raw api_url`, which the step masks with `add-mask` first. It passes only on status 200, the JSON body `{"status":"ok"}` and an `X-Request-ID` header. A failed attempt is retried 6 times in total, waiting 5, 10, 20, 30 and 30 seconds, then the step fails. Each failed attempt prints only its reason (`no response`, `status <code>`, `unexpected body`, `missing or invalid X-Request-ID`), never the URL or the body. A passing attempt prints the request id. The smoke test makes one `GET` per attempt and needs no AWS access. `scripts/test-smoke-stage-api.sh` tests the script offline against a local server, including every failure, so the failure cases are exercised without touching stage; the `Terraform` CI job runs it.
+`scripts/smoke-stage-api.sh` calls `GET /health` on the URL read from `terraform output -raw api_url`, which the step masks with `add-mask` first. It passes only on status 200, a body that is exactly one JSON document equal to `{"status":"ok"}`, and an `X-Request-ID` header. A failed attempt is retried 6 times in total, waiting 5, 10, 20, 30 and 30 seconds, then the step fails. Each failed attempt prints only its reason (`no response`, `status <code>`, `unexpected body`, `missing or invalid X-Request-ID`), never the URL or the body. A passing attempt prints the request id. The smoke test makes one `GET` per attempt and needs no AWS access. `scripts/test-smoke-stage-api.sh` tests the script offline against a local server, including every failure, so the failure cases are exercised without touching stage; the `Terraform` CI job runs it.
 
 ### Diagnosis
 
@@ -224,7 +240,8 @@ Open the failed run and read the first failed step. Before the apply, nothing ch
 | Build the Lambda zip | The code or the lock file does not build. | Fix it in a pull request. |
 | Assume the CI role | The trust, the environment or its secrets do not match. | See [github-oidc-runbook.md](github-oidc-runbook.md). |
 | Terraform init or plan | Backend access, a provider error or AWS denied a read. | Read the redacted log. If a lock is left behind, follow the Recovery section of [infra/README.md](../infra/README.md#recovery). |
-| Plan guard | The plan has a blocked change. The step lists each address and its actions. | `delete` or a replace: [Delete and recreate a resource](#delete-and-recreate-a-resource). `forget` on a push: [Forget a resource](#forget-a-resource). A change of a console-managed IAM resource: fix the console or the code ([Drift](#failure-drift-and-rollback-limits)). An invalid plan: read the plan log. |
+| Plan guard | The plan has a blocked change. The step lists each address and its actions. On a manual apply, the plan may also differ from the reviewed one. | `delete` or a replace: [Delete and recreate a resource](#delete-and-recreate-a-resource). `forget` on a push: [Forget a resource](#forget-a-resource). A change of a console-managed IAM resource: fix the console or the code ([Drift](#failure-drift-and-rollback-limits)). An invalid plan: read the plan log. `differs from the reviewed plan` or a missing key: see [Reviewed plan digest](#reviewed-plan-digest). |
+| Check that the revision is still the tip of main | A newer commit is on `main`. Nothing was applied. | Nothing: the run of the newer commit deploys it. Do not re-run this run. |
 | Terraform apply | AWS denied a change or the apply stopped midway. Some resources may already have changed. | Read the redacted log and check the state lock. `AccessDenied` on a tag or on the retention: see [Failure, drift and rollback limits](#failure-drift-and-rollback-limits). A resource left `tainted`: the next plan replaces it and the guard blocks it, so delete and recreate it. |
 | Check the log redaction | The API id or an `execute-api` host is in the log. | Delete the logs of the run (see [First deploy sequence](#first-deploy-sequence)). |
 | Smoke test | The apply finished, but stage does not answer the contract. Stage now runs the revision of this run. | `no response` or `status 5xx`: read the function logs with the read-only profile (see [Correlate a call](#correlate-a-call-in-cloudwatch-logs)). `status 404`: check the route and the stage. `unexpected body` or a missing header: a contract regression. In each case, roll back if the previous revision answered. |
@@ -244,8 +261,8 @@ A change that forces a replacement, a `tainted` resource or a revert of such a c
 1. The run of the merge fails at `Plan guard`, and nothing is applied. Read the blocked addresses in its output and the full plan in the log.
 2. Hold other merges to `main` until step 5 ends, so no run plans in between.
 3. The maintainer signs in to `certlab-stage` with the `certlab-stage-read-write` permission set and deletes, in the console, each blocked resource and each dependent resource that the plan replaces with it (for example the `aws_lambda_permission`, whose `source_arn` contains the HTTP API `execution_arn`). The federation resources and the execution role follow their own procedures in [github-oidc-runbook.md](github-oidc-runbook.md) and the [execution role section](#execution-role-and-bootstrap), never this one. Stage may stop answering until step 5.
-4. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: it creates the deleted resources, has no other change you cannot explain, shows `0 to destroy`, and the guard passes.
-5. Dispatch with `apply` checked. Its plan must match the one reviewed in step 4. The smoke test must pass.
+4. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: it creates the deleted resources, has no other change you cannot explain, shows `0 to destroy`, and the guard passes. Copy its plan digest.
+5. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)). The smoke test must pass.
 
 ### Forget a resource
 
@@ -253,8 +270,8 @@ A change that forces a replacement, a `tainted` resource or a revert of such a c
 
 1. A pull request adds the `removed` block, as in [rollback and removal](github-oidc-runbook.md#rollback-and-removal), and is reviewed and merged.
 2. The push run of that merge fails at `Plan guard` with `forget is allowed only on manual dispatch`. This is expected, and nothing is applied. Hold other merges to `main` until step 4 ends: each of their runs would fail the same way.
-3. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: only the expected `forget` changes, `0 to destroy` and nothing else you cannot explain.
-4. Dispatch with `apply` checked. Its plan must match the one reviewed in step 3.
+3. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: only the expected `forget` changes, `0 to destroy` and nothing else you cannot explain. Copy its plan digest.
+4. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)).
 
 ### Correlate a call in CloudWatch Logs
 

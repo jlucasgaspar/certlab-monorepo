@@ -80,6 +80,7 @@ Record the name, purpose, scope, consumer, owner and rotation procedure. Never r
 | `AWS_ROLE_ARN` | Secret | ARN of the CI role assumed through OIDC | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 | `AWS_ACCOUNT_ID` | Secret | `certlab-stage` account ID, masked in logs and checked by the credentials action | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 | `TF_STATE_BUCKET` | Secret | Name of the Terraform state bucket | Environment `stage` | `stage-terraform.yml` | `@jlucasgaspar` |
+| `STAGE_PLAN_DIGEST_KEY` | Secret | Random key of the reviewed plan digest of a manual apply ([stage-api-deploy.md](stage-api-deploy.md#reviewed-plan-digest)) | Environment `stage` | `stage-terraform.yml` | `@jlucasgaspar` |
 | `AWS_REGION` | Variable | AWS region of stage (`us-east-1`), not private | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 
 None of these is a credential: AWS access uses temporary OIDC credentials, and no AWS access key exists in GitHub. The role ARN, account ID and bucket name are private identifiers, so they are secrets to keep them masked. Rotate them only when the underlying resource changes.

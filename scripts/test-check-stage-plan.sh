@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline test of scripts/check-stage-plan.sh. It needs terraform and jq, but no credentials and no
+# Offline test of scripts/check-stage-plan.sh and scripts/stage-plan-digest.sh. It needs terraform and jq, but no credentials and no
 # network: the plans come from a throwaway configuration in a temporary directory that uses only the
 # built-in terraform_data resource and a local state. Nothing here touches stage. The destructive
 # plans are only planned, never applied.
@@ -145,6 +145,30 @@ grep -q '^module "github_oidc" {' infra/envs/stage/main.tf || fail 'module.githu
 grep -q '^resource "aws_iam_role" "api_execution" {' infra/envs/stage/api.tf || fail 'aws_iam_role.api_execution is not in infra/envs/stage'
 grep -q '^resource "aws_iam_role_policy" "api_execution" {' infra/envs/stage/api.tf ||
   fail 'aws_iam_role_policy.api_execution is not in infra/envs/stage'
+
+# 7. The digest of the reviewed plan (scripts/stage-plan-digest.sh).
+digest="$PWD/scripts/stage-plan-digest.sh"
+export STAGE_PLAN_DIGEST_KEY=test-key
+base '' 'resource "terraform_data" "added" { input = "y" }'
+plan_json reviewed -var keep=z
+plan_json reviewed_again -var keep=z
+plan_json drifted -var keep=w
+reviewed_digest="$("$digest" "$workdir/reviewed.json")" || fail 'digest of the reviewed plan'
+[[ "$reviewed_digest" =~ ^[0-9a-f]{64}$ ]] || fail "not a digest: $reviewed_digest"
+[[ "$("$digest" "$workdir/reviewed_again.json")" == "$reviewed_digest" ]] || fail 'the same plan has another digest'
+[[ "$("$digest" "$workdir/drifted.json")" != "$reviewed_digest" ]] || fail 'a different value has the same digest'
+[[ "$(STAGE_PLAN_DIGEST_KEY=other "$digest" "$workdir/reviewed.json")" != "$reviewed_digest" ]] || fail 'the key does not change the digest'
+"$digest" "$workdir/reviewed_again.json" "$reviewed_digest" >/dev/null 2>&1 || fail 'the reviewed plan was refused'
+if "$digest" "$workdir/drifted.json" "$reviewed_digest" >/dev/null 2>"$workdir/err"; then fail 'a drifted plan was accepted'; fi
+grep -qF 'differs from the reviewed plan' "$workdir/err" || fail "no mismatch message: $(cat "$workdir/err")"
+if "$digest" "$workdir/reviewed.json" '' >/dev/null 2>&1; then fail 'an empty expected digest was accepted'; fi
+if STAGE_PLAN_DIGEST_KEY='' "$digest" "$workdir/reviewed.json" >/dev/null 2>&1; then fail 'ran without a key'; fi
+if "$digest" "$workdir/garbage-missing.json" >/dev/null 2>&1; then fail 'accepted a missing file'; fi
+# The digest does not depend on no-op changes or on the plan timestamp.
+jq '.timestamp = "2000-01-01T00:00:00Z" | .resource_changes += [{"address": "x.y", "change": {"actions": ["no-op"]}}]' \
+  "$workdir/reviewed.json" >"$workdir/reviewed_noise.json"
+[[ "$("$digest" "$workdir/reviewed_noise.json")" == "$reviewed_digest" ]] || fail 'no-op changes or the timestamp change the digest'
+unset STAGE_PLAN_DIGEST_KEY
 
 # --- Edge cases of the JSON ------------------------------------------------------------------
 

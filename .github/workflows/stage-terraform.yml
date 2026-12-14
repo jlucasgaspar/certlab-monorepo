@@ -16,6 +16,10 @@ on:
         description: Apply the plan produced by this run
         type: boolean
         default: false
+      plan_digest:
+        description: With apply, the plan digest of the reviewed run without apply
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -98,6 +102,29 @@ jobs:
           "${GITHUB_WORKSPACE}/scripts/run-redacted.sh" "${RUNNER_TEMP}/terraform.log" \
             bash -c 'terraform show -no-color -json tfplan >"$1"' _ "${plan_json}"
           "${GITHUB_WORKSPACE}/scripts/check-stage-plan.sh" "${GITHUB_EVENT_NAME}" "${plan_json}"
+          # A manual dispatch prints the digest of its plan. With apply, it applies only the plan whose
+          # digest the maintainer copied from the reviewed run (docs/stage-api-deploy.md#reviewed-plan-digest).
+          if [[ "${GITHUB_EVENT_NAME}" == workflow_dispatch ]]; then
+            digest_args=("${plan_json}")
+            if [[ "${APPLY}" == true ]]; then digest_args+=("${REVIEWED_PLAN_DIGEST}"); fi
+            digest="$("${GITHUB_WORKSPACE}/scripts/stage-plan-digest.sh" "${digest_args[@]}")"
+            echo "Plan digest: ${digest}"
+            echo "- Plan digest: \`${digest}\`" >>"${GITHUB_STEP_SUMMARY}"
+          fi
+        env:
+          STAGE_PLAN_DIGEST_KEY: ${{ secrets.STAGE_PLAN_DIGEST_KEY }}
+          REVIEWED_PLAN_DIGEST: ${{ inputs.plan_digest }}
+      - name: Check that the revision is still the tip of main
+        if: env.APPLY == 'true'
+        # Runs queue in order of start, not of push: a re-run, or a run that planned while a newer
+        # commit was merged, must not apply older code over a newer deploy. The newer run deploys it.
+        # The repository is public, so this read needs no token.
+        run: |
+          tip="$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
+          if [[ "${tip}" != "${GITHUB_SHA}" ]]; then
+            echo "::error::main is at ${tip}, not at ${GITHUB_SHA}, the revision of this run. Not applying it (docs/stage-api-deploy.md#triggers)."
+            exit 1
+          fi
       - name: Terraform apply
         if: env.APPLY == 'true'
         working-directory: infra/envs/stage

@@ -49,7 +49,8 @@ check() {
     echo "status ${status}"
     return 1
   fi
-  if ! jq -e '. == {"status": "ok"}' "$workdir/body" >/dev/null 2>&1; then
+  # Exactly one JSON document, equal to the expected object.
+  if ! jq -e -s '. == [{"status": "ok"}]' "$workdir/body" >/dev/null 2>&1; then
     echo 'unexpected body'
     return 1
   fi

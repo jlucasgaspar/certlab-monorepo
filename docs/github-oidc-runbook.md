@@ -173,6 +173,7 @@ All of them live in the `stage` environment, never at repository level and never
 | `AWS_ROLE_ARN` | Environment secret | ARN of `stage-certlab-ci-deploy`. |
 | `AWS_ACCOUNT_ID` | Environment secret | The `certlab-stage` account ID. Being a secret, GitHub masks it in every log line, including inside ARNs printed by Terraform. |
 | `TF_STATE_BUCKET` | Environment secret | Name of the state bucket (`stage-certlab-tfstate-` plus the private suffix). |
+| `STAGE_PLAN_DIGEST_KEY` | Environment secret | Random key of the reviewed plan digest that a manual apply must match ([stage-api-deploy.md](stage-api-deploy.md#reviewed-plan-digest)). |
 | `AWS_REGION` | Environment variable | `us-east-1`. Not private. |
 
 The workflows also set `mask-aws-account-id`, never print the caller identity, and keep the Terraform plan file on the runner. Terraform marks the bucket name and the role ARN as sensitive.
