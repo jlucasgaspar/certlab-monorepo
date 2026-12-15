@@ -19,7 +19,7 @@ The repository is public. This page uses placeholders such as `<account-id>`. Ne
 | Logs | Log group `/aws/lambda/stage-certlab-api` created by Terraform before the function, 7-day retention. Lambda log format `Text`, with pino writing JSON to stdout. |
 | Throttling | Rate 5 requests/s and burst 10 on the `$default` stage. No reserved concurrency. |
 | Routes | Only `GET /health`. No catch-all `$default` route. |
-| Domain | `certlab.app`, bought in LAB-36, with all DNS on Cloudflare. LAB-37 wires `api.stage.certlab.app`, one pull request per step ([Domain sequence](#domain-sequence)). |
+| Domain | `certlab.app`, bought in LAB-36, with all DNS on Cloudflare. LAB-37 wires `api.stage.certlab.app`, one pull request per step ([Domain sequence](#domain-sequence)), and the default `execute-api` endpoint is disabled. |
 | Alarms | CloudWatch error alarms move to phase 1.4. |
 
 ## Runtime, architecture and build target
@@ -139,8 +139,8 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
   Scope and limits of the redaction. In scope, each with an offline test: the id known from the start (when the API already exists, `scripts/mask-stage-api.sh` passes it to the filter through `STAGE_API_IDS` in `GITHUB_ENV`, never to the log), case-insensitive matching in the filter and in the check, `execute-api-fips` hosts, the `[id=..., 10s elapsed]` form, provider errors that quote the id in parentheses (`reading API Gateway v2 API (<id>)`), execute-api ARNs, `/apis/<id>` paths and the `%2Fapis%2F<id>` form that an SDK URL for a tags call would contain. Diagnostic messages of the filter and the check never contain the id. Documented limits: an id printed on its own before anything identifies it on the very first apply (when no id is known yet), and URL-encoded forms that this flow does not produce, cannot be recognized by a filter; the post-run check is the safety net for them. The filter uses `index()` and a bounded walk instead of open-ended regular expressions, so long lines stay linear (a 200 KB line is tested).
 
   After the apply, the step `Check the log redaction` runs `scripts/check-terraform-log-redaction.sh`, also after a failed apply. It looks up the API id and fails the job if the id or an unredacted `execute-api` host name is in the redacted log. Deleting the logs of the run is therefore a **fallback**, only when that step fails (see the [first deploy sequence](#first-deploy-sequence)).
-- **Before the domain.** `api_url` is the default `execute-api` URL. The output is sensitive, the workflow masks the value with `add-mask` before using it, and it never goes to the job summary. Evidence in issues and pull requests records only the status code and the date. The account ID and the state bucket name stay out of logs and evidence as well.
-- **After the domain.** LAB-37 changes the output to point to `https://api.stage.certlab.app`, and the API sets `disable_execute_api_endpoint` so the default endpoint stops answering. From then on the smoke test uses the domain.
+- **Before the domain (until LAB-37, step 5).** `api_url` was the default `execute-api` URL. The output is sensitive, the workflow masks the value with `add-mask` before using it, and it never goes to the job summary. Evidence in issues and pull requests records only the status code and the date. The account ID and the state bucket name stay out of logs and evidence as well.
+- **After the domain.** From LAB-37, step 5, the output is `https://api.stage.certlab.app`, built from the API mapping, and the API sets `disable_execute_api_endpoint` so the default endpoint rejects every call. The output stays sensitive, so the workflow masks it exactly as before. From then on the smoke test uses the domain.
 
 ## Domain sequence
 
@@ -163,7 +163,15 @@ Every merge to `main` applies (see [Triggers](#triggers)), so each AWS step is i
 | 2. Validation record | Maintainer, Cloudflare | One `CNAME` in the `certlab.app` zone with the name and value of the output. DNS only (not proxied), kept for as long as the certificate exists, so ACM can renew it. | `dig CNAME` of the record name returns the value of the output, and ACM shows the certificate as `ISSUED`. |
 | 3. Custom domain | Pull request, then CI | `aws_acm_certificate_validation.api` (waits up to 10 minutes for `ISSUED`), the regional domain name `api.stage.certlab.app` with `TLS_1_2`, the mapping of the root to `$default`, and the sensitive output `api_domain_target`. The CI policy gains `ManageApiDomain`, `CreateApiMapping`, `CreateApiDomain` and `CreateApiDomainWithCertificateAndTags` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). The push run plans `3 to add` and no other change, and the smoke test still uses the `execute-api` URL. Merge only after step 2. | The apply passes and the next plan shows no change. |
 | 4. API record | Maintainer, Cloudflare | `CNAME` `api.stage` to the target host name of step 3 ([Custom domain target](#custom-domain-target)), DNS only (not proxied). | `https://api.stage.certlab.app/health` answers 200, `{"status":"ok"}` and `X-Request-ID`. |
-| 5. Cutover | Pull request, then CI | `api_url` points to `https://api.stage.certlab.app` and the HTTP API sets `disable_execute_api_endpoint`. The smoke test of the push run uses the domain. | The default endpoint rejects `/health` and the next plan shows no change. |
+| 5. Cutover | Pull request, then CI | `api_url` points to `https://api.stage.certlab.app` and the HTTP API sets `disable_execute_api_endpoint`. No new CI permission: the update is a `PATCH` on the API, already in `WriteHttpApi`. The push run plans `1 to change` (the HTTP API, in place) and the output change, and its smoke test uses the domain. | The default endpoint rejects `/health` and the next plan shows no change. |
+
+**Service-linked role.** The first `CreateDomainName` in an account needs the API Gateway service-linked role `AWSServiceRoleForAPIGateway`. The CI role cannot create IAM roles, so the first apply of step 3 failed with `Caller does not have permissions to create a Service Linked Role`, before the domain existed. The maintainer created the role once, in CloudShell on `certlab-stage` with `certlab-stage-read-write`, and re-ran the job:
+
+```sh
+aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
+```
+
+The production account of phase 3 needs the same step before its first custom domain.
 
 **Validation record.** The apply log of step 1 prints `api_certificate_validation_records` under `Outputs:` (public values: the record becomes public DNS anyway). The maintainer can also read it, and later the status, with the read-only profile:
 
@@ -357,12 +365,31 @@ Expect one line with the same `requestId`, `GET`, `/health` and `200`. Adjust `-
 
 ## Read-only evidence
 
-Run after the first apply, with the read-only profile, and paste into the issue only sanitized output: never the account ID, the API ID or the URL. The `API_ID`, `API_URL` and `START` variables stay in the shell. Use a private shell and do not enable `set -x`.
+Run after the first apply, with the read-only profile, and paste into the issue only sanitized output: never the account ID, the API ID or the `execute-api` URL. The `API_ID`, `API_URL`, `EXEC_URL` and `START` variables stay in the shell. Use a private shell and do not enable `set -x`.
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
 API_ID="$(aws apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiId | [0]" --output text)"
-API_URL="$(aws apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiEndpoint | [0]" --output text)"
+# From LAB-37, step 5, the API answers only on its domain. EXEC_URL is the disabled default endpoint.
+API_URL=https://api.stage.certlab.app
+EXEC_URL="$(aws apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --output text)"
+```
+
+The default endpoint is disabled. The check below fails unless the API reports `DisableExecuteApiEndpoint` as `True`, `EXEC_URL` is an `execute-api` HTTPS URL (the CLI prints `None` for a missing field), and the probe gets an HTTP answer of `404`. A disabled default endpoint of an HTTP API answers `404 Not Found` (REST APIs answer `403`), per [AWS re:Post](https://repost.aws/knowledge-center/api-gateway-disable-endpoint); record the observed code after the first run. The `True` flag tells this `404` apart from a missing route. A transport error or any other code, `200` above all, fails the check. It prints neither the URL nor the API ID:
+
+```sh
+(
+  disabled="$(aws apigatewayv2 get-api --api-id "$API_ID" --query DisableExecuteApiEndpoint --output text)"
+  [ "$disabled" = True ] || { echo "DisableExecuteApiEndpoint is ${disabled:-empty}, expected True"; exit 1; }
+  case "$EXEC_URL" in
+    https://*.execute-api.us-east-1.amazonaws.com) ;;
+    *) echo 'EXEC_URL is not an execute-api HTTPS URL'; exit 1 ;;
+  esac
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$EXEC_URL/health" 2>/dev/null)" ||
+    { echo "default endpoint /health: transport error (${code:-no code})"; exit 1; }
+  [ "$code" = 404 ] || { echo "default endpoint /health: $code, expected 404"; exit 1; }
+  echo 'default endpoint /health: 404, disabled'
+)
 ```
 
 Routes, integration and throttling. Expect the only route `GET /health`, payload `2.0`, `AutoDeploy` true, rate 5 and burst 10:
