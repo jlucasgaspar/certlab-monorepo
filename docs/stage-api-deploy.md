@@ -179,7 +179,9 @@ dig CNAME "$RECORD_NAME" +short
 
 Keep `CERT_ARN` in the shell: it contains the account ID. `dig` must return the value of the output, and the status must be `ISSUED`, before the pull request of step 3 is merged. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
 
-**Custom domain target.** The target of the `api.stage` CNAME is the API Gateway domain name of the custom domain, `d-<id>.execute-api.us-east-1.amazonaws.com`. The output `api_domain_target` is sensitive, because the log redaction rewrites every `execute-api` host name, so the apply log does not show it. Read it in the console (**API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → API Gateway domain name**, in `us-east-1`) or with the read-only profile:
+#### Custom domain target
+
+The target of the `api.stage` CNAME is the API Gateway domain name of the custom domain, `d-<id>.execute-api.us-east-1.amazonaws.com`. The output `api_domain_target` is sensitive, so the apply log prints `<sensitive>`; the log redaction would also rewrite the `execute-api` host name. Read it in the console (**API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → API Gateway domain name**, in `us-east-1`) or with the read-only profile:
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1

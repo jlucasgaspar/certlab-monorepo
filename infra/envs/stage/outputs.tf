@@ -5,7 +5,7 @@ output "ci_role_arn" {
 }
 
 output "api_url" {
-  description = "Default execute-api URL of the stage API. Sensitive: CI masks it and keeps it out of the job summary. Single source of the URL until the custom domain (LAB-37)."
+  description = "Default execute-api URL of the stage API. Sensitive: CI masks it and keeps it out of the job summary. Single source of the URL until the cutover (LAB-37, step 5)."
   value       = aws_apigatewayv2_stage.default.invoke_url
   sensitive   = true
 }
@@ -22,7 +22,7 @@ output "api_certificate_validation_records" {
 }
 
 output "api_domain_target" {
-  description = "Target host name of the stage API custom domain (d-<id>.execute-api.<region>.amazonaws.com), for the api.stage CNAME on Cloudflare. Sensitive: the log redaction rewrites execute-api host names, so the maintainer reads it in the API Gateway console or with the read-only profile (docs/stage-api-deploy.md#domain-sequence)."
+  description = "Target host name of the stage API custom domain, for the api.stage CNAME on Cloudflare. Sensitive, so it stays out of the log; see docs/stage-api-deploy.md#custom-domain-target."
   value       = aws_apigatewayv2_domain_name.api.domain_name_configuration[0].target_domain_name
   sensitive   = true
 }

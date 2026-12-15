@@ -50,7 +50,7 @@ The inline policy grants only what Terraform needs to run `infra/envs/stage` tod
 - `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on `envs/stage/terraform.tfstate.tflock`, the native lock file.
 - Read-only IAM actions on the role itself and on the OIDC provider (`iam:GetRole`, `iam:GetRolePolicy`, `iam:ListRolePolicies`, `iam:ListAttachedRolePolicies`, `iam:ListRoleTags`, `iam:GetOpenIDConnectProvider`, `iam:ListOpenIDConnectProviderTags`), so Terraform can import and refresh them.
 
-Beyond the phase 1.3 matrix it grants nothing else: no access to the bootstrap state, no IAM write, no delete action on any API resource, and no CloudFront, application bucket, Route 53 or SSM permission. ACM is limited to the API certificate statements of LAB-37.
+Beyond the phase 1.3 matrix it grants nothing else: no access to the bootstrap state, no IAM write, no delete action on any API resource, and no CloudFront, application bucket, Route 53 or SSM permission. ACM and the API Gateway custom domain are limited to the LAB-37 statements for `api.stage.certlab.app`.
 
 **The role cannot change its own trust or permissions.** It has no IAM write action. A role that could rewrite its own policy could grant itself administrator access from any workflow that reaches it. So every change to the trust policy, the inline policy, the tags or the provider follows this order:
 
@@ -71,7 +71,7 @@ Each issue that introduces an AWS resource also widens this policy, in the same 
 
 ### Phase 1.3 permission matrix
 
-This is the permission contract of phase 1.3 for the API in stage. The deploy sequence, the deletion guard and the rest of the contract are in [stage-api-deploy.md](stage-api-deploy.md). The matrix names actions and ARN scopes; the JSON policy in [Console creation](#console-creation-administrator-once) is the one rendered by `infra/modules/github-oidc` after LAB-33, and the maintainer applies it in the console before the first CI dispatch. LAB-37 adds the domain permissions in steps, one pull request per step ([domain sequence](stage-api-deploy.md#domain-sequence)). Step 1 (the ACM certificate) and step 3 (the API Gateway custom domain and its API mapping) are in the matrix. There is no Route 53 permission: all DNS stays on Cloudflare.
+This is the permission contract of phase 1.3 for the API in stage. The deploy sequence, the deletion guard and the rest of the contract are in [stage-api-deploy.md](stage-api-deploy.md). The matrix names actions and ARN scopes; the JSON policy in [Console creation](#console-creation-administrator-once) is the one rendered by `infra/modules/github-oidc` after LAB-33 and LAB-37, and the maintainer applies it in the console before the first CI dispatch. LAB-37 adds the domain permissions in steps, one pull request per step ([domain sequence](stage-api-deploy.md#domain-sequence)). Step 1 (the ACM certificate) and step 3 (the API Gateway custom domain and its API mapping) are in the matrix. There is no Route 53 permission: all DNS stays on Cloudflare.
 
 Rules for every statement:
 
@@ -142,7 +142,7 @@ Source: [Service Authorization Reference](https://docs.aws.amazon.com/service-au
 | `acm:DescribeCertificate`, `acm:ListTagsForCertificate` | certificate | Listed | Not listed | None | `certificate/*`. |
 | `acm:AddTagsToCertificate` | certificate | Listed | Listed | `acm:CertificateKeyPairOrigin` | `certificate/*`. |
 | `apigateway:GET`, `POST`, `PUT`, `PATCH` on domain names and API mappings | DomainName, DomainNames, ApiMapping, ApiMappings | Listed | Listed on ApiMapping and ApiMappings | `apigateway:Request/EndpointType`, `apigateway:Request/SecurityPolicy` and others on DomainName | Path scope only: the exact domain and its mappings. |
-| `apigateway:AddCertificateToDomain` | DomainName | Not stated | Not stated | `apigateway:Request/EndpointType`, `apigateway:Request/SecurityPolicy`, mTLS keys | Exact domain and the `/domainnames` collection. The page describes it as an extra control for mTLS certificates; the operation table of API Gateway V2 lists it for `CreateDomainName` and `UpdateDomainName`. |
+| `apigateway:AddCertificateToDomain` | DomainName | Not stated | Not stated | `apigateway:Request/EndpointType`, `apigateway:Request/SecurityPolicy`, mTLS keys | Exact domain and the `/domainnames` collection. See [Custom domain on create](#custom-domain-on-create). |
 | `apigateway:UpdateDomainNamePolicy` | DomainNames, PrivateDomainName | | | | Not granted. It sets the invoke policy of private custom domains, and this domain is regional. |
 
 For API Gateway, no statement uses a tag condition, for these reasons:
@@ -165,8 +165,8 @@ The first apply of LAB-33 (2026-12-11) failed on `aws_apigatewayv2_stage.default
 
 Granted in advance for step 3 of LAB-37, because each failed apply costs a pull request, a console change and a merge:
 
-- **`apigateway:AddCertificateToDomain`.** The operation table of API Gateway V2 lists it for `CreateDomainName` and `UpdateDomainName`. The page describes it as an extra control for mTLS certificates, and this domain uses no mTLS, so the call may not evaluate it. Scoped to this domain only.
-- **`apigateway:TagResource`.** The provider sends its default tags with `CreateDomainName`. In LAB-33, `CreateStage` with tags was authorized as this named action, which the reference does not list (see [Stage tags on create](#stage-tags-on-create)). The same may apply here. Scoped to this domain only, and with no `UntagResource`.
+- **`apigateway:AddCertificateToDomain`.** The operation table of API Gateway V2 lists it for `CreateDomainName` and `UpdateDomainName`. The page describes it as an extra control for mTLS certificates, and this domain uses no mTLS, so the call may not evaluate it. Scoped to this domain and the `/domainnames` collection.
+- **`apigateway:TagResource`.** The provider sends its default tags with `CreateDomainName`. In LAB-33, `CreateStage` with tags was authorized as this named action, which the reference does not list (see [Stage tags on create](#stage-tags-on-create)). The same may apply here. Scoped to this domain and the `/domainnames` collection, with no `UntagResource`.
 - If an apply is still denied, the rule for an `AccessDenied` during the apply applies: stop, open a pull request with that one action, and check the next plan.
 
 #### Wildcard and path-scope justification

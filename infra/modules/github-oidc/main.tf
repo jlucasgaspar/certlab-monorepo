@@ -343,7 +343,7 @@ data "aws_iam_policy_document" "permissions" {
 
   # CreateDomainName is also authorized as apigateway:AddCertificateToDomain, a named action of the
   # Service Authorization Reference, and creating with the provider default tags may be authorized
-  # as apigateway:TagResource, as for the stage in LAB-33. Both only on this domain.
+  # as apigateway:TagResource, as for the stage in LAB-33. Both only on this domain and the collection.
   statement {
     sid       = "CreateApiDomainWithCertificateAndTags"
     effect    = "Allow"
