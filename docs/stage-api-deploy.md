@@ -375,7 +375,7 @@ API_URL=https://api.stage.certlab.app
 EXEC_URL="$(aws apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --output text)"
 ```
 
-The default endpoint is disabled. The check below fails unless the API reports `DisableExecuteApiEndpoint` as `True`, `EXEC_URL` is an `execute-api` HTTPS URL (the CLI prints `None` for a missing field), and the probe gets an HTTP answer of `403`. `403` is the expected answer of a disabled endpoint until the first run after the cutover confirms it; record the observed code. A transport error or any other code, `200` above all, fails the check. It prints neither the URL nor the API ID:
+The default endpoint is disabled. The check below fails unless the API reports `DisableExecuteApiEndpoint` as `True`, `EXEC_URL` is an `execute-api` HTTPS URL (the CLI prints `None` for a missing field), and the probe gets an HTTP answer of `404`. A disabled default endpoint of an HTTP API answers `404 Not Found` (REST APIs answer `403`), per [AWS re:Post](https://repost.aws/knowledge-center/api-gateway-disable-endpoint); record the observed code after the first run. The `True` flag tells this `404` apart from a missing route. A transport error or any other code, `200` above all, fails the check. It prints neither the URL nor the API ID:
 
 ```sh
 (
@@ -387,8 +387,8 @@ The default endpoint is disabled. The check below fails unless the API reports `
   esac
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$EXEC_URL/health" 2>/dev/null)" ||
     { echo "default endpoint /health: transport error (${code:-no code})"; exit 1; }
-  [ "$code" = 403 ] || { echo "default endpoint /health: $code, expected 403"; exit 1; }
-  echo 'default endpoint /health: 403, disabled'
+  [ "$code" = 404 ] || { echo "default endpoint /health: $code, expected 404"; exit 1; }
+  echo 'default endpoint /health: 404, disabled'
 )
 ```
 
