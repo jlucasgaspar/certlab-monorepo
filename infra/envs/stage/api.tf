@@ -101,6 +101,10 @@ resource "aws_apigatewayv2_api" "api" {
   name          = local.api_name
   description   = "Certlab API in stage."
   protocol_type = "HTTP"
+
+  # LAB-37, step 5: the API answers only on its custom domain (domain.tf). The default execute-api
+  # endpoint rejects every call.
+  disable_execute_api_endpoint = true
 }
 
 resource "aws_apigatewayv2_integration" "api" {
