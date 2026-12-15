@@ -161,8 +161,8 @@ Every merge to `main` applies (see [Triggers](#triggers)), so each AWS step is i
 |---|---|---|---|
 | 1. Certificate | Pull request, then CI | `aws_acm_certificate.api` for `api.stage.certlab.app` in `us-east-1`, DNS validation, and the output `api_certificate_validation_records`. The CI policy gains `RequestApiCertificate` and `ManageApiCertificate` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). The push run plans `1 to add` and no other change, and the smoke test still uses the `execute-api` URL. | The next plan shows no change. |
 | 2. Validation record | Maintainer, Cloudflare | One `CNAME` in the `certlab.app` zone with the name and value of the output. DNS only (not proxied), kept for as long as the certificate exists, so ACM can renew it. | `dig CNAME` of the record name returns the value of the output, and ACM shows the certificate as `ISSUED`. |
-| 3. Custom domain | Pull request, then CI | Wait for the issued certificate, the regional API Gateway domain name, the mapping of the root to `$default`, and an output with the target host name of the domain. The pull request adds and justifies the API Gateway domain name and mapping permissions. Merge only after step 2. | The apply passes. |
-| 4. API record | Maintainer, Cloudflare | `CNAME` `api.stage` to the target host name of step 3, DNS only (not proxied). | `https://api.stage.certlab.app/health` answers 200, `{"status":"ok"}` and `X-Request-ID`. |
+| 3. Custom domain | Pull request, then CI | `aws_acm_certificate_validation.api` (waits up to 10 minutes for `ISSUED`), the regional domain name `api.stage.certlab.app` with `TLS_1_2`, the mapping of the root to `$default`, and the sensitive output `api_domain_target`. The CI policy gains `ManageApiDomain`, `CreateApiMapping`, `CreateApiDomain` and `CreateApiDomainWithCertificateAndTags` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). The push run plans `3 to add` and no other change, and the smoke test still uses the `execute-api` URL. Merge only after step 2. | The apply passes and the next plan shows no change. |
+| 4. API record | Maintainer, Cloudflare | `CNAME` `api.stage` to the target host name of step 3 ([Custom domain target](#custom-domain-target)), DNS only (not proxied). | `https://api.stage.certlab.app/health` answers 200, `{"status":"ok"}` and `X-Request-ID`. |
 | 5. Cutover | Pull request, then CI | `api_url` points to `https://api.stage.certlab.app` and the HTTP API sets `disable_execute_api_endpoint`. The smoke test of the push run uses the domain. | The default endpoint rejects `/health` and the next plan shows no change. |
 
 **Validation record.** The apply log of step 1 prints `api_certificate_validation_records` under `Outputs:` (public values: the record becomes public DNS anyway). The maintainer can also read it, and later the status, with the read-only profile:
@@ -178,6 +178,26 @@ dig CNAME "$RECORD_NAME" +short
 ```
 
 Keep `CERT_ARN` in the shell: it contains the account ID. `dig` must return the value of the output, and the status must be `ISSUED`, before the pull request of step 3 is merged. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
+
+#### Custom domain target
+
+The target of the `api.stage` CNAME is the API Gateway domain name of the custom domain, `d-<id>.execute-api.us-east-1.amazonaws.com`. The output `api_domain_target` is sensitive, so the apply log prints `<sensitive>`; the log redaction would also rewrite the `execute-api` host name. Read it in the console (**API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → API Gateway domain name**, in `us-east-1`) or with the read-only profile:
+
+```sh
+export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
+aws apigatewayv2 get-domain-name --domain-name api.stage.certlab.app \
+  --query '{target:DomainNameConfigurations[0].ApiGatewayDomainName,status:DomainNameConfigurations[0].DomainNameStatus}'
+aws apigatewayv2 get-api-mappings --domain-name api.stage.certlab.app --query 'Items[].{key:ApiMappingKey,stage:Stage}'
+```
+
+Expect the status `AVAILABLE` and one mapping with an empty key and the stage `$default`. The target becomes public DNS with the CNAME and is not the HTTP API id, which still stays out of issues and pull requests. After step 4, check the record and the API through the domain:
+
+```sh
+dig CNAME api.stage.certlab.app +short
+curl -s -i https://api.stage.certlab.app/health 2>/dev/null
+```
+
+`dig` must return the target, and `curl` must show `HTTP/2 200`, an `X-Request-ID` header and `{"status":"ok"}`.
 
 ## Technical defaults and cost
 
