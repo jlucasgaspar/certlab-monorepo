@@ -81,9 +81,13 @@ There are no deployed environments yet. Everything runs locally for now. A **sta
 
 ## Project history and archived records
 
-This repository is enough to build, deploy, operate and recover the system. It keeps only the procedures and contracts in force. The history behind them is archived in Linear, the project's issue tracker: completed setup steps, sanitized evidence, dated research, past decisions and the original research backlog. Reading it needs access to the Certlab Linear workspace.
+Use the repository to work with the current system. Use Linear → CertLab → Documents to understand its history, including past decisions, completed research and archived evidence.
+
+- **Repository:** everything needed to build, validate, deploy, diagnose and recover the current version: the procedures and contracts in force. A step that needs internal access says which access and where its setup is described.
+- **Linear issue:** the scope, acceptance criteria and delivery evidence of one piece of work, while it is open and after it closes.
+- **Linear → CertLab → Documents:** consolidated history by theme, such as completed setup steps, sanitized evidence, dated research, past decisions and the original research backlog. Reading it needs access to the Certlab Linear workspace.
 
 - **Where:** Linear → **CertLab** team → **Documents**. Pages are grouped by theme, not by issue: `Infraestrutura e operação` (AWS, Neon, the stage API deploy and domain, GitHub OIDC), `Processo de engenharia` (how issues and pull requests are linked, where new documents go) and `Produto e pesquisa` (the original research backlog).
-- **How to find a page:** search Documents by theme, for example "deploy", "OIDC" or "Neon". Each page ends with an origin section that lists the issues and pull requests it comes from.
+- **How to find a page:** search Documents by theme, for example "deploy", "OIDC" or "Neon". Each page ends with an origin section that lists the source references available for it, such as issues, pull requests or runbooks.
 - **Index:** issue LAB-48 lists each archived section, with its source file and section in this repository.
 - **References from the docs:** when a document here says that a record or a piece of research is archived, it names the source issue (for example LAB-33). Search for that ID in Linear, or open Documents by theme.

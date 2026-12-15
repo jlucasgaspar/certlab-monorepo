@@ -53,7 +53,8 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 
 ## Project history in Linear
 
-- The public clone is enough to operate the system. History, past decisions, dated research and archived evidence live in Linear, not in the repository. See [README.md, Project history and archived records](README.md#project-history-and-archived-records).
+- The repository holds what is needed to work with the current system; Linear → CertLab → Documents holds its history. History, past decisions, dated research and archived evidence live in Linear, not in the repository. See [README.md, Project history and archived records](README.md#project-history-and-archived-records).
+- When a pull request changes a contract or procedure in force (setup, validation, deploy, diagnosis or recovery), update its document in the same pull request. A checkout of any commit must let a reader find and run the local validation from `README.md` or the relevant runbook. A step that needs internal access names that access (for example the `certlab-stage-read` profile) and where its setup is described (for example `docs/maintainer-local-setup.md`).
 - When a task depends on that material, search Linear → CertLab → Documents by theme (for example "deploy", "OIDC", "Neon" or "research"). If the theme is not clear, start from the index in issue LAB-48 or from the issue ID that the document cites.
 - If you have no Linear access, say so in your report and continue only with what the repository states. Do not guess archived content.
 
