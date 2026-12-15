@@ -30,16 +30,9 @@ When the issue also needs steps outside the repository (for example in AWS):
 2. Run the steps and record sanitized evidence in the issue.
 3. Close the issue with a final PR that carries the evidence and `Fixes`, or move it to `Done` by hand when no PR is left.
 
-## Evidence for the rule
+## Team automation settings
 
-Observed on the pull requests of Phases 1.1 and 1.2 (status history read from Linear, PR bodies read from GitHub):
-
-| PR          | PR body line       | Relation      | `Done` after merge             |
-| ----------- | ------------------ | ------------- | ------------------------------ |
-| #1, #2, #4, #8, #18, #19 | `Linear: LAB-n` | `closes`      | About 2 seconds, automatically |
-| #20, #21    | `Refs: LAB-n`      | `contributes` | Minutes later, not immediate   |
-
-All PRs had the key in the title and the branch name, and all commits used `Refs:`. The only difference is the PR body: `Linear:` is not a magic word, so the integration kept the closing relation inferred from the branch and title; `Refs:` is an explicit non-closing word and downgraded the relation to `contributes`. This is a semantics difference, not a configuration regression or a lost webhook. The #21 body also said that manual AWS steps were pending, so staying open was correct at that moment.
+The rule follows how the Linear GitHub integration reads the PR body: an explicit non-closing word such as `Refs:` downgrades the relation to `contributes`, and a line that is not a magic word leaves the relation inferred from the branch and title. The observations behind the rule are kept in the issue tracker (LAB-26).
 
 Team automation settings (Linear → Team settings → Workflows & automations → Pull request and commit automations) must be confirmed by the maintainer; an agent does not change them. Record only the sanitized result: the `On PR open`, `On PR review` and `On PR merge` targets for the CertLab team, and whether any rule is specific to `main`.
 

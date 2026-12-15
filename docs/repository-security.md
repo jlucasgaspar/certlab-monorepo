@@ -94,4 +94,4 @@ Record the purpose, owner, plan and consumers of services outside GitHub. Never 
 
 ## Periodic review
 
-Review this page, the collaborators, the installed apps, the secret inventory and the Actions settings before each roadmap phase wrap-up and after any change of maintainers.
+The review of this page, the collaborators, the installed apps, the secret inventory and the Actions settings runs before each roadmap phase wrap-up and after any change of maintainers, as a recurring checklist in the issue tracker. It records only the date and the outcome.
