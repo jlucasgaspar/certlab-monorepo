@@ -192,12 +192,13 @@ Hosts per phase:
 | Host | Use | Phase |
 |---|---|---|
 | `api.stage.certlab.app` | Stage API, the custom domain of the HTTP API | 1.3 (wired by LAB-37) |
-| `app.stage.certlab.app` | Stage Web UI | 1.6 |
+| `stage.certlab.app` | Stage Web UI | 1.6 |
 | `api.certlab.app` | Production API | 3 (reserved) |
-| `app.certlab.app` | Production Web UI | 3 (reserved) |
-| `certlab.app` | Landing page or redirect | 3 (reserved) |
+| `certlab.app` | Production Web UI | 3 (reserved) |
 
-The API and the Web UI of one environment share the registrable domain `certlab.app`, so they are the same site for the authentication cookies of phase 1.4. Production DNS is configured in phase 3.
+The Web UI answers on the environment's own name, with no `app.` prefix (decided by the maintainer on 2026-12-15): `certlab.app` in production and `stage.certlab.app` in stage. The API of each environment is `api.` under that name.
+
+The API and the Web UI of one environment share the registrable domain `certlab.app`, so they are the same site for the authentication cookies of phase 1.4. The stage hosts sit under the production apex, so phase 1.4 must keep production cookies off the stage hosts, for example with host-only cookies (no `Domain` attribute). Production DNS is configured in phase 3.
 
 ---
 
