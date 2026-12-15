@@ -46,7 +46,7 @@ variable "api_name" {
 }
 
 variable "api_domain_name" {
-  description = "Custom domain of the stage API, for example api.stage.certlab.app. The CI role may request an ACM certificate only for this exact name."
+  description = "Custom domain of the stage API, for example api.stage.certlab.app. The CI role may request an ACM certificate and manage an API Gateway custom domain only for this exact name."
   type        = string
 
   validation {

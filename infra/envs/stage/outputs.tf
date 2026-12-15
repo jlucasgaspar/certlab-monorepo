@@ -20,3 +20,9 @@ output "api_certificate_validation_records" {
     }
   ]
 }
+
+output "api_domain_target" {
+  description = "Target host name of the stage API custom domain (d-<id>.execute-api.<region>.amazonaws.com), for the api.stage CNAME on Cloudflare. Sensitive: the log redaction rewrites execute-api host names, so the maintainer reads it in the API Gateway console or with the read-only profile (docs/stage-api-deploy.md#domain-sequence)."
+  value       = aws_apigatewayv2_domain_name.api.domain_name_configuration[0].target_domain_name
+  sensitive   = true
+}

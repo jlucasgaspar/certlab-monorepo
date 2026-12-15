@@ -7,7 +7,7 @@
 #
 # Phase 1.3 adds the permissions that Terraform needs for the stage API (Lambda function, HTTP API,
 # log group, and read access plus iam:PassRole for the execution role). They name exact resources
-# and include no delete action. LAB-37 adds the ACM certificate of the API domain.
+# and include no delete action. LAB-37 adds the ACM certificate and the custom domain of the API.
 
 locals {
   github_oidc_host = "token.actions.githubusercontent.com"
@@ -85,6 +85,7 @@ locals {
   api_log_group_arn      = "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/${var.api_name}"
   api_gateway_arn_prefix = "arn:${local.partition}:apigateway:${local.region}::"
   certificate_arn_prefix = "arn:${local.partition}:acm:${local.region}:${local.account_id}:certificate"
+  api_domain_arn         = "${local.api_gateway_arn_prefix}/domainnames/${var.api_domain_name}"
 }
 
 data "aws_iam_policy_document" "permissions" {
@@ -323,6 +324,31 @@ data "aws_iam_policy_document" "permissions" {
       "acm:AddTagsToCertificate",
     ]
     resources = ["${local.certificate_arn_prefix}/*"]
+  }
+
+  # LAB-37, step 3: the custom domain and its API mapping. Domain names are API Gateway resources
+  # outside /apis, so they need their own paths. The domain is named, and only the mapping ID is
+  # generated. CreateDomainName also needs PUT, per the operation table of API Gateway V2.
+  statement {
+    sid     = "ManageApiDomain"
+    effect  = "Allow"
+    actions = ["apigateway:GET", "apigateway:POST", "apigateway:PUT", "apigateway:PATCH"]
+    resources = [
+      "${local.api_gateway_arn_prefix}/domainnames",
+      local.api_domain_arn,
+      "${local.api_domain_arn}/apimappings",
+      "${local.api_domain_arn}/apimappings/*",
+    ]
+  }
+
+  # CreateDomainName is also authorized as apigateway:AddCertificateToDomain, a named action of the
+  # Service Authorization Reference, and creating with the provider default tags may be authorized
+  # as apigateway:TagResource, as for the stage in LAB-33. Both only on this domain.
+  statement {
+    sid       = "CreateApiDomainWithCertificateAndTags"
+    effect    = "Allow"
+    actions   = ["apigateway:AddCertificateToDomain", "apigateway:TagResource"]
+    resources = ["${local.api_gateway_arn_prefix}/domainnames", local.api_domain_arn]
   }
 }
 
