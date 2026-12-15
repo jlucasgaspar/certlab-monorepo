@@ -200,26 +200,33 @@ A change to the trust policy follows the same steps with `--trust`, in **IAM →
 
 ## Verify the policy in the console
 
-With the read-only profile, compare the policy in AWS with the one rendered from the code. Run it from the repository root, in bash. The block replaces only the exact account ID of the profile and the exact name of the stage state bucket with the placeholders, so an ARN of another account or another bucket shows as a difference. It stops at the first error: a failed render, a failed read or a difference. Nothing is printed except the result and, on a difference, the normalized lines that differ, with every 12-digit number masked. The temporary files hold only placeholder documents and are removed at the end.
+With the read-only profile, compare the policy in AWS with the one rendered from the code. Run it from the repository root, in bash. The block drops any exported AWS credentials and passes `--profile certlab-stage-read` to every call, so it always reads `certlab-stage`. It replaces only the exact account ID of that profile and the exact name of the stage state bucket with the placeholders, so an ARN of another account or another bucket shows as a difference. It stops at the first error: a failed render, a failed read or a difference. Nothing private is printed: the normalized difference and any AWS CLI error show 12-digit numbers as `<12-digit-id>`, state bucket names as `<state-bucket>` and any other bucket in an S3 ARN as `<bucket>`. The temporary files hold only placeholder documents and are removed at the end.
 
 ```sh
 (
   set -euo pipefail
-  export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  export AWS_REGION=us-east-1
   tmp="$(mktemp -d)"
   trap 'rm -r "$tmp"' EXIT
-  account="$(aws sts get-caller-identity --query Account --output text)"
-  bucket="$(aws s3api list-buckets --output text \
+  mask() { sed -E 's/[0-9]{12}/<12-digit-id>/g; s/stage-certlab-tfstate-[A-Za-z0-9-]+/<state-bucket>/g; s#arn:aws:s3:::[^/"<]+#arn:aws:s3:::<bucket>#g'; }
+  # Read-only call with the stage profile; on failure, print the error masked.
+  aws_read() {
+    aws --profile certlab-stage-read "$@" 2>"$tmp/error" || { mask <"$tmp/error" >&2; return 1; }
+  }
+  account="$(aws_read sts get-caller-identity --query Account --output text)"
+  bucket="$(aws_read s3api list-buckets --output text \
     --query "Buckets[?starts_with(Name, 'stage-certlab-tfstate-')].Name")"
   [[ "$account" =~ ^[0-9]{12}$ ]] || { echo 'FAIL: account ID not read'; exit 1; }
   [[ "$bucket" =~ ^stage-certlab-tfstate-[a-z0-9-]+$ ]] || { echo 'FAIL: expected exactly one state bucket'; exit 1; }
   scripts/render-stage-ci-policy.sh > "$tmp/expected.json"
-  aws iam get-role-policy --role-name stage-certlab-ci-deploy --policy-name stage-certlab-ci-deploy \
+  aws_read iam get-role-policy --role-name stage-certlab-ci-deploy --policy-name stage-certlab-ci-deploy \
     --query PolicyDocument --output json \
     | sed "s/${account}/<account-id>/g; s/${bucket}/<state-bucket>/g" > "$tmp/actual.json"
   scripts/compare-iam-policy.sh "$tmp/expected.json" "$tmp/actual.json"
   scripts/render-stage-ci-policy.sh --trust > "$tmp/expected-trust.json"
-  aws iam get-role --role-name stage-certlab-ci-deploy --query Role.AssumeRolePolicyDocument --output json \
+  aws_read iam get-role --role-name stage-certlab-ci-deploy \
+    --query Role.AssumeRolePolicyDocument --output json \
     | sed "s/${account}/<account-id>/g" > "$tmp/actual-trust.json"
   scripts/compare-iam-policy.sh "$tmp/expected-trust.json" "$tmp/actual-trust.json"
 )

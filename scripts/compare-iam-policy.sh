@@ -4,7 +4,8 @@
 # written as a string instead of a one-element list. Effect, principals, actions, resources and
 # conditions must match exactly. Each file must hold exactly one JSON policy document, otherwise the
 # comparison fails. Prints the normalized difference and fails when they differ; in that output,
-# every 12-digit number is shown as <12-digit-id>, so an account ID is never printed
+# every 12-digit number is shown as <12-digit-id>, every stage state bucket name as <state-bucket>
+# and any other bucket in an S3 ARN as <bucket>, so no private value is printed
 # (docs/github-oidc-runbook.md#verify-the-policy-in-the-console).
 #
 #   scripts/compare-iam-policy.sh <expected.json> <actual.json>
@@ -54,5 +55,6 @@ if [[ "$expected" == "$actual" ]]; then
 fi
 
 printf 'IAM policies differ (normalized, - expected, + actual):\n' >&2
-diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") | sed -E 's/[0-9]{12}/<12-digit-id>/g' >&2 || true
+diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") |
+  sed -E 's/[0-9]{12}/<12-digit-id>/g; s/stage-certlab-tfstate-[A-Za-z0-9-]+/<state-bucket>/g; s#arn:aws:s3:::[^/"<]+#arn:aws:s3:::<bucket>#g' >&2 || true
 exit 1
