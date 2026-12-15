@@ -365,12 +365,21 @@ Expect one line with the same `requestId`, `GET`, `/health` and `200`. Adjust `-
 
 ## Read-only evidence
 
-Run after the first apply, with the read-only profile, and paste into the issue only sanitized output: never the account ID, the API ID or the `execute-api` URL. After the cutover of LAB-37, step 5, the default endpoint rejects every call: run the checks below with `API_URL=https://api.stage.certlab.app`, and check that `curl -s -o /dev/null -w '%{http_code}\n' "$(aws apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiEndpoint | [0]" --output text)/health" 2>/dev/null` no longer answers 200 (API Gateway answers 403 for a disabled endpoint). The `API_ID`, `API_URL` and `START` variables stay in the shell. Use a private shell and do not enable `set -x`.
+Run after the first apply, with the read-only profile, and paste into the issue only sanitized output: never the account ID, the API ID or the `execute-api` URL. The `API_ID`, `API_URL`, `EXEC_URL` and `START` variables stay in the shell. Use a private shell and do not enable `set -x`.
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
 API_ID="$(aws apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiId | [0]" --output text)"
-API_URL="$(aws apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiEndpoint | [0]" --output text)"
+# From LAB-37, step 5, the API answers only on its domain. EXEC_URL is the disabled default endpoint.
+API_URL=https://api.stage.certlab.app
+EXEC_URL="$(aws apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --output text)"
+```
+
+The default endpoint is disabled. Expect `403`, which API Gateway returns for a disabled endpoint, and never `200`. An empty `EXEC_URL` means the lookup failed, so the check stops:
+
+```sh
+[ -n "$EXEC_URL" ] || { echo 'EXEC_URL is empty'; false; } &&
+  curl -s -o /dev/null -w 'default endpoint /health: %{http_code}\n' "$EXEC_URL/health" 2>/dev/null
 ```
 
 Routes, integration and throttling. Expect the only route `GET /health`, payload `2.0`, `AutoDeploy` true, rate 5 and burst 10:

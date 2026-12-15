@@ -5,7 +5,7 @@ output "ci_role_arn" {
 }
 
 output "api_url" {
-  description = "URL of the stage API on its custom domain, the single source for the smoke test. The domain is public; the output stays sensitive so the workflow masks it as before (docs/stage-api-deploy.md#stage-url-before-and-after-the-domain)."
+  description = "Stage API URL on its custom domain, used by the smoke test. Sensitive, so CI masks it as before; see docs/stage-api-deploy.md#stage-url-before-and-after-the-domain."
   value       = "https://${aws_apigatewayv2_api_mapping.api.domain_name}"
   sensitive   = true
 }
