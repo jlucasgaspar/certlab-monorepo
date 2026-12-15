@@ -70,7 +70,7 @@ There are no deployed environments yet. Everything runs locally for now. A **sta
 
 | Document                                                       | Purpose                                              |
 | -------------------------------------------------------------- | ---------------------------------------------------- |
-| [docs/vision.md](docs/vision.md)                               | Product vision and research backlog                  |
+| [docs/vision.md](docs/vision.md)                               | Product vision                                       |
 | [docs/design.md](docs/design.md)                               | System design and architecture                       |
 | [docs/roadmap.md](docs/roadmap.md)                             | Delivery plan by phase                               |
 | [docs/adr/](docs/adr/README.md)                                | Architecture decision records                        |
@@ -78,3 +78,16 @@ There are no deployed environments yet. Everything runs locally for now. A **sta
 | [docs/ci.md](docs/ci.md)                                       | CI checks and branch protection                      |
 | [docs/issue-writing-standard.md](docs/issue-writing-standard.md) | How to write implementation issues                 |
 | [docs/maintainer-local-setup.md](docs/maintainer-local-setup.md) | Public and local configuration boundaries          |
+
+## Project history and archived records
+
+Use the repository to work with the current system. Use Linear → CertLab → Documents to understand its history, including past decisions, completed research and archived evidence.
+
+- **Repository:** everything needed to build, validate, deploy, diagnose and recover the current version: the procedures and contracts in force. A step that needs internal access says which access and where its setup is described.
+- **Linear issue:** the scope, acceptance criteria and delivery evidence of one piece of work, while it is open and after it closes.
+- **Linear → CertLab → Documents:** consolidated history by theme, such as completed setup steps, sanitized evidence, dated research, past decisions and the original research backlog. Reading it needs access to the Certlab Linear workspace.
+
+- **Where:** Linear → **CertLab** team → **Documents**. Pages are grouped by theme, not by issue: `Infraestrutura e operação` (AWS, Neon, the stage API deploy and domain, GitHub OIDC), `Processo de engenharia` (how issues and pull requests are linked, where new documents go) and `Produto e pesquisa` (the original research backlog).
+- **How to find a page:** search Documents by theme, for example "deploy", "OIDC" or "Neon". Each page ends with an origin section that lists the source references available for it, such as issues, pull requests or runbooks.
+- **Index:** issue LAB-48 lists each archived section, with its source file and section in this repository.
+- **References from the docs:** when a document here says that a record or a piece of research is archived, it names the source issue (for example LAB-33). Search for that ID in Linear, or open Documents by theme.

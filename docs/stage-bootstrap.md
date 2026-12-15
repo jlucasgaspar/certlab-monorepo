@@ -36,7 +36,17 @@ The repository is public. This page contains no account IDs, aliases, e-mail add
 
 The Organization, Identity Center, the OU, the member account, assignments, centralized root access and the budget are created manually in the console. They are not managed by the public application Terraform. Workloads in `certlab-stage` are managed by Terraform.
 
-Agents do not create, change or delete external resources. The maintainer runs the manual steps, and agents verify read-only. The ordered procedure, the read-only checks, recovery and the periodic review are in [aws-organization-runbook.md](aws-organization-runbook.md).
+Agents do not create, change or delete external resources. The maintainer runs the manual steps, and agents verify read-only.
+
+Conventions in force for that governance, beyond the sections above:
+
+- **Identity Center** is a single-Region instance in `us-east-1`, tied to the Organization; its primary region cannot be changed later. MFA is required at every sign-in (always-on), with an authenticator app or a security key.
+- **Permission sets** use only the AWS managed policies named above, with no customer-managed or inline policy. Sessions last 1 hour for `certlab-admin-read-write` and `certlab-stage-read-write`, and up to 8 hours for `certlab-stage-read`.
+- **Root.** The management account root has two registered MFA devices, a tested MFA sign-in and no access keys. Member accounts use centralized root access and keep no persistent root credentials.
+- **Budget recipients** must be confirmed and active; a pending recipient does not count. The budget also has no account filter (see [Budget](#budget)).
+- **Accounts.** Only `certlab-admin` and `certlab-stage` exist until a decision adds `certlab-prod`.
+
+The read-only checks, recovery, exceptional root use and the periodic review are in [aws-organization-runbook.md](aws-organization-runbook.md). The record of the initial setup and of the access migrations is archived in Linear (LAB-21, LAB-27 and LAB-47; see [where to find it](../README.md#project-history-and-archived-records)).
 
 ## Budget
 

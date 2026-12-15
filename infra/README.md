@@ -45,7 +45,7 @@ CI does not read these files. The `Stage Terraform` workflow receives the same v
 
 ## Plan and apply the stage environment
 
-`infra/envs/stage` is planned and applied only by the `Stage Terraform` workflow (`.github/workflows/stage-terraform.yml`), through the OIDC role. It runs on every push to `main` and by manual dispatch from `main`, plans with `-out`, checks the plan with the deletion guard, and applies that same plan: always on a push, and on a dispatch only when the `apply` input is checked. The workflow builds the Lambda zip before the plan; `terraform validate` does not need it (see [docs/stage-api-deploy.md](../docs/stage-api-deploy.md#artifact-change-detection-and-rollback)). Nobody applies `envs/stage` from a laptop. The procedure, including the first run that imports the console-created OIDC provider and role, is in [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md#adoption-and-smoke-test-maintainer).
+`infra/envs/stage` is planned and applied only by the `Stage Terraform` workflow (`.github/workflows/stage-terraform.yml`), through the OIDC role. It runs on every push to `main` and by manual dispatch from `main`, plans with `-out`, checks the plan with the deletion guard, and applies that same plan: always on a push, and on a dispatch only when the `apply` input is checked. The workflow builds the Lambda zip before the plan; `terraform validate` does not need it (see [docs/stage-api-deploy.md](../docs/stage-api-deploy.md#artifact-change-detection-and-rollback)). Nobody applies `envs/stage` from a laptop. The OIDC provider and the CI role are created in the console, because CI cannot create the identity it runs as; changing or recreating them is in [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator).
 
 ## Bootstrap the stage state backend (maintainer, once)
 
@@ -76,7 +76,9 @@ This was a one-time exceptional procedure and already ran. The maintainer runs i
    There is nothing to create. The apply writes an empty state and takes and releases the lock, which proves the backend works.
 8. Share only a sanitized result in the pull request or issue: which steps ran, the date and that the plan had no unexpected change. Never share the bucket name, account ID, state or plan files.
 
-An agent can then verify the bucket read-only with the `certlab-stage-read` profile: versioning, encryption, public access block, ownership controls, the TLS-only policy and the tags.
+An agent can then verify the bucket read-only with the `certlab-stage-read` profile: versioning, encryption, public access block, ownership controls, the bucket policy and the tags.
+
+In the bucket policy, `DenyInsecureTransport` denies every request without TLS, and `DenyPresignedStateDownloads` denies downloading the stage and bootstrap state objects through a presigned URL. Terraform and the AWS CLI sign the request header instead, so CI and the maintainer keep their access. The S3 console's **Open** action creates a presigned URL, so it returns `AccessDenied` on those objects; read a state version with the AWS CLI instead.
 
 ## Recovery
 

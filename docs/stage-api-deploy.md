@@ -1,6 +1,6 @@
 # Stage API deploy contract (phase 1.3)
 
-This is the single source of the contract for the first deployment of the API to stage: how it is built, provisioned, operated and recovered, and who does what. It records the decisions of the maintainer of 2026-12-03 (LAB-30), including three taken on the issue itself: the reviewed versus applied plan, the first apply without the automatic deletion guard, and the `"forget"` rule. It is documentation only: the Terraform code, the build script, the workflows and the API belong to the issues listed in [Issue map](#issue-map).
+This is the single source of the contract for the API in stage: how it is built, deployed, operated, diagnosed and recovered, and who does what. The code lives in `infra/envs/stage`, `apps/api/scripts/package-lambda.mjs`, `.github/workflows/stage-terraform.yml` and `scripts/`. The decisions were taken by the maintainer in LAB-30 (2026-12-03) and delivered by LAB-31 to LAB-34 and LAB-37; the record of the first deploy and of the domain rollout is archived in Linear ([where to find it](../README.md#project-history-and-archived-records)).
 
 Related pages: the CI identity, its trust policy and the IAM permission matrix are in [github-oidc-runbook.md](github-oidc-runbook.md#expanding-the-permissions); the pull request checks are in [ci.md](ci.md); naming, tags and private identifiers are in [stage-bootstrap.md](stage-bootstrap.md); the decisions behind this page are [ADR-0003](adr/0003-backend-typescript-hono.md) and [ADR-0006](adr/0006-infrastructure-aws-terraform.md).
 
@@ -15,11 +15,11 @@ The repository is public. This page uses placeholders such as `<account-id>`. Ne
 | Artifact | One ESM bundle and a deterministic zip, referenced by Terraform with `filename` and `source_code_hash`. No `archive` provider, artifact bucket or `update-function-code`. |
 | Rollback | `git revert` on `main`, then the pipeline deploys again. No published versions or aliases in 1.3. |
 | Execution role | `stage-certlab-api`, created by the maintainer in the console, adopted by Terraform with `import`. CI only reads it and passes it. |
-| Deletion | The CI role has no delete action. From LAB-34 on, a plan with `delete` is blocked before any apply, also on manual dispatch, and a plan with `forget` is blocked on the push to `main`. The first deploy, in LAB-33, is the accepted exception: the maintainer checks `0 to destroy`. |
+| Deletion | The CI role has no delete action. A plan with `delete` is blocked before any apply, also on manual dispatch, and a plan with `forget` is blocked on the push to `main`. |
 | Logs | Log group `/aws/lambda/stage-certlab-api` created by Terraform before the function, 7-day retention. Lambda log format `Text`, with pino writing JSON to stdout. |
 | Throttling | Rate 5 requests/s and burst 10 on the `$default` stage. No reserved concurrency. |
 | Routes | Only `GET /health`. No catch-all `$default` route. |
-| Domain | `certlab.app`, bought in LAB-36, with all DNS on Cloudflare. LAB-37 wires `api.stage.certlab.app`, one pull request per step ([Domain sequence](#domain-sequence)), and the default `execute-api` endpoint is disabled. |
+| Domain | `api.stage.certlab.app`, the custom domain of the HTTP API, with all DNS of `certlab.app` on Cloudflare ([Domain sequence](#domain-sequence)). The default `execute-api` endpoint is disabled. |
 | Alarms | CloudWatch error alarms move to phase 1.4. |
 
 ## Runtime, architecture and build target
@@ -28,33 +28,15 @@ The repository is public. This page uses placeholders such as `<account-id>`. Ne
 - **Build target:** esbuild `node26`.
 - **Development:** Node.js 26, pinned by `.nvmrc`; `engines` in the root `package.json` requires `>=26`.
 
-Official references, read on 2026-12-03:
-
-- [Lambda runtimes](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html) lists Node.js 26 as `nodejs26.x` on Amazon Linux 2023 with a deprecation date of Apr 30, 2029 (block function create Jun 1, 2029; block function update Jul 1, 2029). The same page states that all supported Lambda runtimes support both `x86_64` and `arm64`.
-- [Building Lambda functions with Node.js](https://docs.aws.amazon.com/lambda/latest/dg/lambda-nodejs.html) lists the same row for `nodejs26.x`.
-- The first page also lists "Node.js 26 - November 2026" under upcoming runtime launches, which contradicts the supported table on the same page. The two statements were not reconciled. Acceptance of `nodejs26.x` by the stage account was **not verified**.
-
-LAB-33 verifies this in practice: Terraform must accept `nodejs26.x` (the pinned AWS provider validates the value), and the first apply in `us-east-1` must create the function with it. Two cases are decided:
-
-- **The Terraform AWS provider rejects `nodejs26.x`.** LAB-33 updates the provider, updates the lock file for the CI and development platforms, and repeats `terraform validate` and `terraform plan`. There is no runtime fallback in this case.
-- **Only if the AWS Lambda service rejects `nodejs26.x` when it creates the function in `us-east-1`**, LAB-33 uses `nodejs24.x` (Amazon Linux 2023, deprecation Apr 30, 2028) with build target `node24`. Development stays on Node.js 26 and uses only APIs that Node.js 24 also provides. The divergence is recorded in `docs/design.md`, and this page is updated in the same pull request.
-
-## Fallback to `nodejs24.x`
-
-Use this only if the AWS Lambda service rejects `nodejs26.x` when the first apply creates the function in `us-east-1`. Do not apply it in advance, and do not use it when only the Terraform provider rejects the runtime (that case updates the provider, see above). If it happens, the failed apply creates nothing for the function (the log group, API and the other resources created before it stay and the next plan continues from there), and the fallback is one pull request:
-
-1. In `infra/envs/stage/api.tf`, change `runtime` to `nodejs24.x`.
-2. In `apps/api/scripts/package-lambda.mjs`, change `target` to `node24`.
-3. Record the divergence in `docs/design.md`, update this page (summary table and the Runtime section), and register the AWS error message, the date and the request ID as sanitized evidence.
-4. Repeat `scripts/validate-terraform.sh`, the build and the determinism check, then run the [first deploy sequence](#first-deploy-sequence) again from step 4, with these expectations instead of the ones in step 4: the function shows `runtime = "nodejs24.x"`; the counts depend on what the failed apply left behind, so every resource that the failed run already created (and that is in the state) must show no change instead of an add, and the two role imports no longer appear if they were already imported; `0 to destroy` still holds. Read the failed run log and the state first, and apply only a plan whose every difference you can explain. Development stays on Node.js 26, and the code uses only APIs that Node.js 24 also has.
+Both were verified in practice on the first deploy (LAB-33, 2026-12-11): the pinned Terraform AWS provider accepts `nodejs26.x`, and Lambda created the function with it in `us-east-1`. A later runtime change is its own decision, recorded here and in `docs/design.md`; if the Terraform provider rejects a runtime value, update the provider and the lock file instead of changing the runtime.
 
 ## Artifact, change detection and rollback
 
-**Build.** A script of the API workspace bundles the Lambda entry point into one ESM file with esbuild and writes a zip. The zip is deterministic: the entries are sorted, and timestamps, permissions and ownership are fixed. The script runs in the same workflow run as the plan, before it, on the runner. LAB-33 adds the build step to the manual `Stage Terraform` dispatch, before the plan, so the first deploy has the artifact. LAB-34 carries that same step to the automatic deploy. The zip is a build output, never committed and never uploaded as an artifact. The build uses the locked dependencies (`pnpm install --frozen-lockfile`), so the esbuild version is pinned by the lock file. The script must prove reproducibility: building the same commit twice produces the same zip hash.
+**Build.** A script of the API workspace bundles the Lambda entry point into one ESM file with esbuild and writes a zip. The zip is deterministic: the entries are sorted, and timestamps, permissions and ownership are fixed. The script runs in the same workflow run as the plan, before it, on the runner, on every push and dispatch. The zip is a build output, never committed and never uploaded as an artifact. The build uses the locked dependencies (`pnpm install --frozen-lockfile`), so the esbuild version is pinned by the lock file. The script must prove reproducibility: building the same commit twice produces the same zip hash.
 
 **Terraform.** The function resource references the zip with `filename` and `source_code_hash = filebase64sha256(...)`. There is no `archive` provider, no S3 bucket for artifacts and no `aws lambda update-function-code` call in CI. `terraform init` keeps `-lockfile=readonly` and this contract adds no provider.
 
-**Change detection.** A code change changes the bundle, so its hash changes and the plan shows an in-place update of the function. Two consecutive plans without a code change show no diff for the function. `scripts/validate-terraform.sh` must keep passing in a pull request, where no zip exists. LAB-33 confirmed the risk: `terraform validate` fails with `Call to function "filebase64sha256" failed` when the path is a literal and the file is missing. The mechanism chosen is a variable, `lambda_package_path` in `infra/envs/stage/variables.tf`, with the default `../../../apps/api/dist/lambda-package/lambda.zip`. `terraform validate` treats the variable as unknown, so it never reads the file, and a plan reads the default, so a plan without the zip fails with a clear error instead of planning an empty function. The zip is therefore never needed offline and never generated by the validation script. The proof is running `scripts/validate-terraform.sh` on a clean checkout with no `apps/api/dist`.
+**Change detection.** A code change changes the bundle, so its hash changes and the plan shows an in-place update of the function. Two consecutive plans without a code change show no diff for the function. `scripts/validate-terraform.sh` must keep passing in a pull request, where no zip exists. `terraform validate` fails with `Call to function "filebase64sha256" failed` when a literal path points to a missing file. The mechanism chosen is a variable, `lambda_package_path` in `infra/envs/stage/variables.tf`, with the default `../../../apps/api/dist/lambda-package/lambda.zip`. `terraform validate` treats the variable as unknown, so it never reads the file, and a plan reads the default, so a plan without the zip fails with a clear error instead of planning an empty function. The zip is therefore never needed offline and never generated by the validation script. The proof is running `scripts/validate-terraform.sh` on a clean checkout with no `apps/api/dist`.
 
 **Where the build runs.** The workflow installs dependencies (`pnpm install --frozen-lockfile`) and builds the zip before it assumes the AWS role, so no dependency lifecycle script or build step ever runs with AWS credentials. The script is `pnpm --filter @certlab/api package:lambda` (`apps/api/scripts/package-lambda.mjs`). It writes `apps/api/dist/lambda-package/index.mjs` (the handler is `index.handler`) and `lambda.zip`. The zip has one entry, stored without compression, with a fixed timestamp (1980-01-01) and fixed permissions, so its bytes do not depend on the zlib version. The bundle defines `require` for CommonJS dependencies, which pino (LAB-32) needs: the application writes JSON to stdout with no transport and no worker thread, and the bundle test imports the built file and runs the handler.
 
@@ -69,9 +51,9 @@ Use this only if the AWS Lambda service rejects `nodejs26.x` when the first appl
 
 ## Execution role and bootstrap
 
-The Lambda execution role is a console-created resource that Terraform adopts, following the same pattern as the OIDC federation in [github-oidc-runbook.md](github-oidc-runbook.md#console-creation-administrator-once).
+The Lambda execution role is a console-created resource that Terraform adopts, following the same pattern as the OIDC federation in [github-oidc-runbook.md](github-oidc-runbook.md#recreate-the-federation-administrator-recovery).
 
-- The maintainer creates `stage-certlab-api` in the console, as `admin` on `certlab-stage`, with the exact values of the Terraform code: name `stage-certlab-api`, path `/`, trusted service `lambda.amazonaws.com`, a description stated by the code, the four standard tags (`project`, `environment`, `managed-by`, `owner`) from [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags) with `managed-by = terraform`, exactly as for the federation, because Terraform adopts the role and its `default_tags` apply that value (a different value would show as a tag update in step 4 that the CI role cannot apply), and one inline policy named `stage-certlab-api`, no managed policy. The description and the four tags belong to the role only: an inline policy has neither.
+- The maintainer creates `stage-certlab-api` in the console, as `admin` on `certlab-stage`, with the exact values of the Terraform code: name `stage-certlab-api`, path `/`, trusted service `lambda.amazonaws.com`, a description stated by the code, the four standard tags (`project`, `environment`, `managed-by`, `owner`) from [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags) with `managed-by = terraform`, exactly as for the federation, because Terraform adopts the role and its `default_tags` apply that value (a different value would show as a tag update that the CI role cannot apply), and one inline policy named `stage-certlab-api`, no managed policy. The description and the four tags belong to the role only: an inline policy has neither.
 - The inline policy allows only `logs:CreateLogStream` and `logs:PutLogEvents` on the log group of the function (see the [matrix](github-oidc-runbook.md#phase-13-permission-matrix)). It has no `logs:CreateLogGroup`, so Lambda cannot create a log group without retention.
 - Exact values (also in the code, `infra/envs/stage/api.tf`). The maintainer pastes these documents as they are, replacing only `<account-id>`:
   - Description: `Execution role of the stage Certlab API Lambda function.`
@@ -107,10 +89,10 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
     }
     ```
 
-- Terraform declares the role and its inline policy and adopts them with `import` blocks, so the first plan shows two imports: the role (`stage-certlab-api`) and the inline policy (import ID `stage-certlab-api:stage-certlab-api`).
+- Terraform declares the role and its inline policy and adopts them with `import` blocks in `infra/envs/stage/imports.tf`: the role (`stage-certlab-api`) and the inline policy (import ID `stage-certlab-api:stage-certlab-api`). A plan against a state that does not have them yet shows these two imports.
 - CI receives read access to that role and `iam:PassRole` on its exact ARN, with `iam:PassedToService = lambda.amazonaws.com`. CI does not create IAM roles, and every change to the execution policy goes first through the console, exactly like the CI role itself.
-- The CI policy is the document rendered by `infra/modules/github-oidc` and pasted in [github-oidc-runbook.md](github-oidc-runbook.md#console-creation-administrator-once).
-- The maintainer also applies the widened CI inline policy in the console, because the CI role cannot change its own policy. The order, as for every widening, is: pull request reviewed, console, then CI apply.
+- The CI policy is the document rendered by `infra/modules/github-oidc` ([generate it](github-oidc-runbook.md#generate-the-policy-documents)).
+- The maintainer applies every widened CI inline policy in the console, because the CI role cannot change its own policy. The order, as for every widening, is: pull request reviewed, console, then CI apply ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)).
 
 ## Deletion guard
 
@@ -120,85 +102,144 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
 - `"forget"` (a `removed` block with `destroy = false`, as in the [rollback and removal](github-oidc-runbook.md#rollback-and-removal) procedure) is accepted only on manual dispatch with a reviewed plan. On the push to `main` the guard fails it, so the run of the merge that adds the `removed` block fails at the guard by design. See [Forget a resource](#forget-a-resource).
 - **Drift of the console-managed IAM resources.** The guard also fails, in both modes, when the CI federation (`module.github_oidc`) or the execution role of the API (`aws_iam_role.api_execution`, `aws_iam_role_policy.api_execution`) has any change other than `["no-op"]` or a `["forget"]` on manual dispatch. Such a plan means the console and the code differ (see [Drift](#failure-drift-and-rollback-limits)), and the CI role has no IAM write action to apply it, so without this check the apply would fail midway after changing other resources.
 - It prints only resource addresses and actions, never planned values. The JSON of the plan stays in `RUNNER_TEMP`, is removed at the end of the step and is never uploaded. `scripts/test-check-stage-plan.sh` tests the guard offline with real plans from a throwaway configuration (`terraform_data` and a local state, planned and never applied against stage) and with edge cases of the JSON; the `Terraform` CI job runs it.
-- LAB-34 implements the guard and documents the flow in which the maintainer deletes the resource in the console and the next plan creates it again ([Delete and recreate a resource](#delete-and-recreate-a-resource)). The guard applies from LAB-34 on. The first deploy, in LAB-33, is an exception accepted by the maintainer on 2026-12-03: it has no automatic guard, and relies on the maintainer reading `0 to destroy` in the plan and on the CI role having no delete action (see [First deploy sequence](#first-deploy-sequence)).
+- A change that needs a delete reaches stage only through the flow in which the maintainer deletes the resource in the console and the next plan creates it again ([Delete and recreate a resource](#delete-and-recreate-a-resource)).
 
 ## Logs, throttling and routes
 
 - **Log group.** Terraform creates `/aws/lambda/stage-certlab-api` before the function (`depends_on`), with 7-day retention and the standard tags. Without `logs:CreateLogGroup` on the execution role, the function cannot create an unmanaged group without retention.
 - **Log format.** The Lambda logging format is `Text`. The application uses pino and writes JSON lines to stdout, so each line is one JSON object with the request ID (LAB-32).
 - **Throttling.** The `$default` stage of the HTTP API uses a rate of 5 requests/s and a burst of 10. The Lambda has no reserved concurrency.
-- **Routes.** Stage exposes only `GET /health`. There is no catch-all `$default` route, so any other path receives the API Gateway 404 without invoking the Lambda. The application 404 envelope exists only in the application and is covered by local tests (LAB-31). LAB-35 keeps the two sources of 404 distinct in its evidence.
+- **Routes.** Stage exposes only `GET /health`. There is no catch-all `$default` route, so any other path receives the API Gateway 404 without invoking the Lambda. The application 404 envelope exists only in the application and is covered by local tests (LAB-31). Evidence of a 404 in stage must say which of the two sources answered (see [Read-only evidence](#read-only-evidence)).
 
 ## Stage URL before and after the domain
 
 - **Single source.** Every use of the URL in CI, including the smoke test, starts from `terraform output -raw api_url`.
 - **API id in logs.** Terraform prints the HTTP API id (`[id=...]`) on create and on every refresh, it can appear in a diff (`api_id`, the `source_arn` of the invoke permission, `invoke_url`) and in an error that quotes an API Gateway URL, and the default URL is derived from it. Two layers keep it out of the public Actions log:
-  1. **Redaction of the Terraform output, from the first apply on.** The `plan` and `apply` steps run through `scripts/run-redacted.sh`, which pipes Terraform's output (both streams) through `scripts/redact-terraform-output.sh`. The filter learns the id from the `aws_apigatewayv2_api...[id=...]` line and replaces it everywhere in the following lines, and it also replaces the id in any `execute-api` host name or ARN, in `/apis/<id>` paths and in `api_id = "..."`, with `***`. It changes nothing else, keeps the exit status of Terraform (`pipefail`) and fails the step if the filter fails, so the output is never printed unfiltered. This is the only filtering of Terraform output, and it exists because the first apply creates the id after any mask could know it. The filter, the wrapper and the post-run check are tested offline by `scripts/test-redact-terraform-output.sh` (realistic output of a first apply, of an apply that fails after the API was created, and of a later plan; run by the `Terraform` CI job).
+  1. **Redaction of the Terraform output.** The `plan` and `apply` steps run through `scripts/run-redacted.sh`, which pipes Terraform's output (both streams) through `scripts/redact-terraform-output.sh`. The filter learns the id from the `aws_apigatewayv2_api...[id=...]` line and replaces it everywhere in the following lines, and it also replaces the id in any `execute-api` host name or ARN, in `/apis/<id>` paths and in `api_id = "..."`, with `***`. It changes nothing else, keeps the exit status of Terraform (`pipefail`) and fails the step if the filter fails, so the output is never printed unfiltered. This is the only filtering of Terraform output, and it exists because the first apply creates the id after any mask could know it. The filter, the wrapper and the post-run check are tested offline by `scripts/test-redact-terraform-output.sh` (realistic output of a first apply, of an apply that fails after the API was created, and of a later plan; run by the `Terraform` CI job).
   2. **Mask before `terraform init`.** Every dispatch runs `scripts/mask-stage-api.sh`, which looks the API up by name with `aws apigatewayv2 get-apis` (the `apigateway:GET` on `/apis` that the matrix already grants) and masks the id and the `https://<id>.execute-api.<region>.amazonaws.com` URL for the GitHub runner. It prints nothing else and succeeds when the API does not exist yet. `scripts/test-mask-stage-api.sh` tests it.
 
   Scope and limits of the redaction. In scope, each with an offline test: the id known from the start (when the API already exists, `scripts/mask-stage-api.sh` passes it to the filter through `STAGE_API_IDS` in `GITHUB_ENV`, never to the log), case-insensitive matching in the filter and in the check, `execute-api-fips` hosts, the `[id=..., 10s elapsed]` form, provider errors that quote the id in parentheses (`reading API Gateway v2 API (<id>)`), execute-api ARNs, `/apis/<id>` paths and the `%2Fapis%2F<id>` form that an SDK URL for a tags call would contain. Diagnostic messages of the filter and the check never contain the id. Documented limits: an id printed on its own before anything identifies it on the very first apply (when no id is known yet), and URL-encoded forms that this flow does not produce, cannot be recognized by a filter; the post-run check is the safety net for them. The filter uses `index()` and a bounded walk instead of open-ended regular expressions, so long lines stay linear (a 200 KB line is tested).
 
-  After the apply, the step `Check the log redaction` runs `scripts/check-terraform-log-redaction.sh`, also after a failed apply. It looks up the API id and fails the job if the id or an unredacted `execute-api` host name is in the redacted log. Deleting the logs of the run is therefore a **fallback**, only when that step fails (see the [first deploy sequence](#first-deploy-sequence)).
-- **Before the domain (until LAB-37, step 5).** `api_url` was the default `execute-api` URL. The output is sensitive, the workflow masks the value with `add-mask` before using it, and it never goes to the job summary. Evidence in issues and pull requests records only the status code and the date. The account ID and the state bucket name stay out of logs and evidence as well.
-- **After the domain.** From LAB-37, step 5, the output is `https://api.stage.certlab.app`, built from the API mapping, and the API sets `disable_execute_api_endpoint` so the default endpoint rejects every call. The output stays sensitive, so the workflow masks it exactly as before. From then on the smoke test uses the domain.
+  After the apply, the step `Check the log redaction` runs `scripts/check-terraform-log-redaction.sh`, also after a failed apply. It looks up the API id and fails the job if the id or an unredacted `execute-api` host name is in the redacted log. Deleting the logs of the run is therefore a **fallback**, only when that step fails: open the run in GitHub, choose **Delete all logs**, keep your notes on the run, and open a follow-up issue for the filter.
+- **Domain.** The output is `https://api.stage.certlab.app`, built from the API mapping, and the API sets `disable_execute_api_endpoint`, so the default endpoint rejects every call. The output stays sensitive: the workflow masks the value with `add-mask` before using it, it never goes to the job summary, and the smoke test uses it. Evidence in issues and pull requests records only status codes and dates. The account ID, the API id, the `execute-api` host names and the state bucket name stay out of logs and evidence.
 
 ## Domain sequence
 
-Cookies in phase 1.4 need the API and the future web UI of stage to share the same site over HTTPS, so the domain is part of 1.3.
+Cookies in phase 1.4 need the API and the future web UI of stage to share the same site over HTTPS, so the API answers on `api.stage.certlab.app`. All DNS stays on Cloudflare, with no Route 53 hosted zone ([design.md, Domain](design.md#61-domain)). The maintainer creates the two stage records by hand, and CI needs no Cloudflare credentials.
 
-1. **LAB-36** (parallel to LAB-33): the maintainer bought `certlab.app` at the Cloudflare Registrar.
-2. **LAB-33**: first deploy of the API with the `execute-api` URL.
-3. **LAB-37**: with LAB-33 and LAB-36 both done, wires `api.stage.certlab.app` to the API, in the steps below.
-4. **LAB-35**: the phase wrap-up runs after LAB-37.
+### Domain pieces
 
-### LAB-37 steps
+The domain has five pieces, in dependency order. To recreate one, follow the same order from that piece on. To recreate the certificate, follow [Replace the certificate](#replace-the-certificate): ACM does not delete a certificate that the custom domain uses. Every merge to `main` applies (see [Triggers](#triggers)), so a change to an AWS piece is its own pull request, merged only when the piece before it is in place. Every widening of the CI policy follows the usual order: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
 
-All DNS stays on Cloudflare, with no Route 53 hosted zone ([design.md, Domain](design.md#61-domain)). The maintainer creates the two stage records by hand, and CI needs no Cloudflare credentials.
-
-Every merge to `main` applies (see [Triggers](#triggers)), so each AWS step is its own pull request, merged only when the step before it is done. Every widening of the CI policy follows the same order as before: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
-
-| Step | Who | What | Done when |
+| Piece | Who | What | Check |
 |---|---|---|---|
-| 1. Certificate | Pull request, then CI | `aws_acm_certificate.api` for `api.stage.certlab.app` in `us-east-1`, DNS validation, and the output `api_certificate_validation_records`. The CI policy gains `RequestApiCertificate` and `ManageApiCertificate` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). The push run plans `1 to add` and no other change, and the smoke test still uses the `execute-api` URL. | The next plan shows no change. |
+| 1. Certificate | Pull request, then CI | `aws_acm_certificate.api` for `api.stage.certlab.app` in `us-east-1`, DNS validation, not exportable, and the output `api_certificate_validation_records`. CI statements `RequestApiCertificate` and `ManageApiCertificate` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). | The next plan shows no change. |
 | 2. Validation record | Maintainer, Cloudflare | One `CNAME` in the `certlab.app` zone with the name and value of the output. DNS only (not proxied), kept for as long as the certificate exists, so ACM can renew it. | `dig CNAME` of the record name returns the value of the output, and ACM shows the certificate as `ISSUED`. |
-| 3. Custom domain | Pull request, then CI | `aws_acm_certificate_validation.api` (waits up to 10 minutes for `ISSUED`), the regional domain name `api.stage.certlab.app` with `TLS_1_2`, the mapping of the root to `$default`, and the sensitive output `api_domain_target`. The CI policy gains `ManageApiDomain`, `CreateApiMapping`, `CreateApiDomain` and `CreateApiDomainWithCertificateAndTags` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). The push run plans `3 to add` and no other change, and the smoke test still uses the `execute-api` URL. Merge only after step 2. | The apply passes and the next plan shows no change. |
-| 4. API record | Maintainer, Cloudflare | `CNAME` `api.stage` to the target host name of step 3 ([Custom domain target](#custom-domain-target)), DNS only (not proxied). | `https://api.stage.certlab.app/health` answers 200, `{"status":"ok"}` and `X-Request-ID`. |
-| 5. Cutover | Pull request, then CI | `api_url` points to `https://api.stage.certlab.app` and the HTTP API sets `disable_execute_api_endpoint`. No new CI permission: the update is a `PATCH` on the API, already in `WriteHttpApi`. The push run plans `1 to change` (the HTTP API, in place) and the output change, and its smoke test uses the domain. | The default endpoint rejects `/health` and the next plan shows no change. |
+| 3. Custom domain | Pull request, then CI | `aws_acm_certificate_validation.api` (waits up to 10 minutes for `ISSUED`), the regional domain name `api.stage.certlab.app` with `TLS_1_2`, the mapping of the root to `$default`, and the sensitive output `api_domain_target`. CI statements `ManageApiDomain`, `CreateApiMapping`, `CreateApiDomain` and `CreateApiDomainWithCertificateAndTags` ([matrix](github-oidc-runbook.md#phase-13-permission-matrix)). Needs piece 2. | The domain is `AVAILABLE`, the mapping has an empty key and the stage `$default`, the certificate is in use and `ELIGIBLE` for renewal, and the next plan shows no change. |
+| 4. API record | Maintainer, Cloudflare | `CNAME` `api.stage` to the target host name of piece 3 ([Custom domain target](#custom-domain-target)), DNS only (not proxied). | `https://api.stage.certlab.app/health` answers 200, `{"status":"ok"}` and `X-Request-ID`. |
+| 5. Default endpoint off | Pull request, then CI | `api_url` is `https://api.stage.certlab.app` and the HTTP API sets `disable_execute_api_endpoint`. The update is a `PATCH` on the API, in `WriteHttpApi`. | The smoke test passes on the domain, the default endpoint rejects `/health` ([Read-only evidence](#read-only-evidence)) and the next plan shows no change. |
 
-**Service-linked role.** The first `CreateDomainName` in an account needs the API Gateway service-linked role `AWSServiceRoleForAPIGateway`. The CI role cannot create IAM roles, so the first apply of step 3 failed with `Caller does not have permissions to create a Service Linked Role`, before the domain existed. The maintainer created the role once, in CloudShell on `certlab-stage` with `certlab-stage-read-write`, and re-ran the job:
+**Service-linked role.** The first `CreateDomainName` in an account needs the API Gateway service-linked role `AWSServiceRoleForAPIGateway`, and the CI role cannot create IAM roles: without the role, the apply of piece 3 fails with `Caller does not have permissions to create a Service Linked Role` before the domain exists. It already exists in `certlab-stage`. The production account of phase 3 needs it before its first custom domain: the maintainer creates it once, in CloudShell with the account's read-write permission set, then re-runs the job:
 
 ```sh
 aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
 ```
 
-The production account of phase 3 needs the same step before its first custom domain.
+### Validation record
 
-**Validation record.** The apply log of step 1 prints `api_certificate_validation_records` under `Outputs:` (public values: the record becomes public DNS anyway). The maintainer can also read it, and later the status, with the read-only profile:
+Terraform prints outputs only at the end of a successful apply. While an apply waits for `ISSUED`, and after that wait times out, the log has no `Outputs:` yet, so read the record directly from ACM. An older certificate for the same name can still exist, so the block below never guesses which one is current: it reports only the certificate created after the attempt started.
+
+1. Right before the action that creates the certificate (the console request, or the dispatch whose apply creates it), record the start of the attempt in the shell where you will run the block: `export ATTEMPT_STARTED="$(date -u +%s)"`.
+2. Run the block from the repository root, in bash. It drops any exported AWS credentials and passes `--profile certlab-stage-read` to every call. It lists every certificate for `api.stage.certlab.app`, in any status, with its certificate ID (the **Certificate ID** column of the ACM console, the last part of the ARN), its creation time, its status, whether it is in use (`unknown` when ACM leaves out that optional field), and whether it belongs to this attempt. Then it describes the certificate of this attempt and checks its validation record in public DNS.
+3. It succeeds only when exactly one certificate was created since `ATTEMPT_STARTED`, that certificate is `ISSUED` and its record resolves to the ACM value. Otherwise it fails and prints why; `FAILED` and `VALIDATION_TIMED_OUT` never become `ISSUED`, so they need a new attempt.
+
+The ARN contains the account ID, so it stays in a variable and is never printed, and AWS CLI errors go through the mask of `scripts/compare-iam-policy.sh`. The certificate IDs hold no account ID, but they stay in your terminal, like the custom domain target: they are not needed in issues or pull requests.
 
 ```sh
-export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-CERT_ARN="$(aws acm list-certificates \
-  --query "CertificateSummaryList[?DomainName=='api.stage.certlab.app'].CertificateArn | [0]" --output text)"
-aws acm describe-certificate --certificate-arn "$CERT_ARN" \
-  --query 'Certificate.{status:Status,renewal:RenewalEligibility,record:DomainValidationOptions[0].ResourceRecord}'
-RECORD_NAME='paste the name from the output'
-dig CNAME "$RECORD_NAME" +short
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  [[ "${ATTEMPT_STARTED:-}" =~ ^[0-9]+$ ]] ||
+    { echo 'Run export ATTEMPT_STARTED="$(date -u +%s)" right before the attempt starts.' >&2; exit 1; }
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read --region us-east-1 --output json "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  # Every status and key type, so no certificate for the name is left out of the list.
+  certificates="$(aws_read acm list-certificates \
+    --certificate-statuses PENDING_VALIDATION ISSUED INACTIVE EXPIRED VALIDATION_TIMED_OUT REVOKED FAILED \
+    --includes keyTypes=RSA_2048,RSA_3072,RSA_4096,EC_prime256v1,EC_secp384r1,EC_secp521r1 |
+    jq --argjson since "$ATTEMPT_STARTED" '
+      # CreatedAt is ISO 8601 with an offset, or epoch seconds with cli_timestamp_format = wire.
+      # Anything else stops the block instead of hiding the certificate.
+      def epoch: if type == "number" then floor else
+        [capture("^(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$")]
+        | if length == 1 then .[0] else error("unreadable CreatedAt") end
+        | (.t + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else
+            (if .z[0:1] == "-" then -1 else 1 end) * ((.z[1:3] | tonumber) * 3600 + (.z[-2:] | tonumber) * 60) end)
+        end;
+      [.CertificateSummaryList[] | select(.DomainName == "api.stage.certlab.app")
+        | {arn: .CertificateArn, id: (.CertificateArn | split("/") | last), created: .CreatedAt,
+           at: (.CreatedAt | epoch), status: .Status, inUse: .InUse}
+        | .attempt = (.at >= $since)]
+      | sort_by(.at)')"
+  jq -r '.[] | [.id, (.created | tostring), .status, (if .inUse == true then "in use" elif .inUse == false then "not in use" else "unknown" end),
+    (if .attempt then "this attempt" else "earlier" end)] | @tsv' <<<"$certificates"
+  count="$(jq '[.[] | select(.attempt)] | length' <<<"$certificates")"
+  [[ "$count" -gt 0 ]] || { echo 'No certificate created since the attempt started yet; run again in a minute.' >&2; exit 1; }
+  [[ "$count" -eq 1 ]] ||
+    { echo "$count certificates were created since the attempt started; tell them apart by ID in the console first." >&2; exit 1; }
+  cert_arn="$(jq -r '.[] | select(.attempt) | .arn' <<<"$certificates")"
+  certificate="$(aws_read acm describe-certificate --certificate-arn "$cert_arn" | jq -c '.Certificate | {
+    status: .Status, renewal: .RenewalEligibility,
+    inUse: (.InUseBy | if type == "array" then length > 0 else null end),
+    name: .DomainValidationOptions[0].ResourceRecord.Name,
+    value: .DomainValidationOptions[0].ResourceRecord.Value}')"
+  [[ -n "$certificate" ]] || { echo 'Could not read the certificate of this attempt.' >&2; exit 1; }
+  jq . <<<"$certificate"
+  IFS=$'\t' read -r status name value < <(jq -r '[.status, .name // "", .value // ""] | @tsv' <<<"$certificate")
+  case "$status" in
+    ISSUED | PENDING_VALIDATION) ;;
+    *) echo "The certificate of this attempt is $status and will not become ISSUED; start a new attempt." >&2; exit 1 ;;
+  esac
+  [[ -n "$name" ]] || { echo 'ACM has not published the validation record yet; run again in a minute.' >&2; exit 1; }
+  if [[ "$(dig CNAME "$name" +short)" != "$value" ]]; then
+    echo "The certificate of this attempt is $status, and its validation record does not resolve to the ACM value yet." >&2
+    exit 1
+  fi
+  if [[ "$status" != ISSUED ]]; then
+    echo 'The validation record resolves; the certificate of this attempt is still PENDING_VALIDATION. Run again in a minute.' >&2
+    exit 1
+  fi
+  echo 'The certificate of this attempt is ISSUED, and its validation record resolves to the ACM value.'
+)
 ```
 
-Keep `CERT_ARN` in the shell: it contains the account ID. `dig` must return the value of the output, and the status must be `ISSUED`, before the pull request of step 3 is merged. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
+The printed `name` and `value` are the piece 2 record (public values: the record becomes public DNS anyway). Before the pull request of piece 3 is merged, the block must succeed. After a successful apply, the output `api_certificate_validation_records` shows the same record. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
 
-#### Custom domain target
+### Custom domain target
 
 The target of the `api.stage` CNAME is the API Gateway domain name of the custom domain, `d-<id>.execute-api.us-east-1.amazonaws.com`. The output `api_domain_target` is sensitive, so the apply log prints `<sensitive>`; the log redaction would also rewrite the `execute-api` host name. Read it in the console (**API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → API Gateway domain name**, in `us-east-1`) or with the read-only profile:
 
 ```sh
-export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-aws apigatewayv2 get-domain-name --domain-name api.stage.certlab.app \
-  --query '{target:DomainNameConfigurations[0].ApiGatewayDomainName,status:DomainNameConfigurations[0].DomainNameStatus}'
-aws apigatewayv2 get-api-mappings --domain-name api.stage.certlab.app --query 'Items[].{key:ApiMappingKey,stage:Stage}'
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read --region us-east-1 --output json "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  aws_read apigatewayv2 get-domain-name --domain-name api.stage.certlab.app | jq '.DomainNameConfigurations[0]
+    | {target: .ApiGatewayDomainName, status: .DomainNameStatus, certificateId: (.CertificateArn // "" | split("/") | last)}'
+  aws_read apigatewayv2 get-api-mappings --domain-name api.stage.certlab.app | jq '[.Items[] | {key: .ApiMappingKey, stage: .Stage}]'
+)
 ```
 
-Expect the status `AVAILABLE` and one mapping with an empty key and the stage `$default`. The target becomes public DNS with the CNAME and is not the HTTP API id, which still stays out of issues and pull requests. After step 4, check the record and the API through the domain:
+Expect the status `AVAILABLE` and one mapping with an empty key and the stage `$default`. `certificateId` is the ID of the certificate the domain uses, the one to note before a certificate replacement. The target becomes public DNS with the CNAME and is not the HTTP API id, which still stays out of issues and pull requests. After piece 4, check the record and the API through the domain:
 
 ```sh
 dig CNAME api.stage.certlab.app +short
@@ -206,6 +247,75 @@ curl -s -i https://api.stage.certlab.app/health 2>/dev/null
 ```
 
 `dig` must return the target, and `curl` must show `HTTP/2 200`, an `X-Request-ID` header and `{"status":"ok"}`.
+
+### Replace the certificate
+
+ACM rejects deleting a certificate while the custom domain uses it. The custom domain changes its certificate in place, so the plan never lists the domain as a dependent to delete with the certificate. A plan that replaces `aws_acm_certificate.api` is blocked by the [deletion guard](#deletion-guard), and the maintainer moves the domain off the old certificate before deleting it. `aws_acm_certificate_validation.api` is a Terraform waiter with no object in AWS, so there is nothing to delete for it in the console. Agents never run these steps.
+
+Follow [Delete and recreate a resource](#delete-and-recreate-a-resource): hold the runs (its step 2), then replace its step 3 with one of the two sequences below, and end with its steps 4 and 5 (reviewed plan, then apply with the digest). The console steps run as `admin` with `certlab-stage-read-write` on `certlab-stage`, in `us-east-1`.
+
+Identify each certificate by its exact certificate ID, never by its place in a list: two older certificates for the same name look alike there. Delete only an ID that the [check below](#check-a-certificate-before-deleting-it) has just passed, and match that ID in **ACM → List certificates** before you choose **Delete**.
+
+#### Check a certificate before deleting it
+
+Run it with the ID in `CERT_ID`, from the repository root, in bash. It reads the account of the read-only profile into a variable and builds the ARN in memory without printing it. It succeeds only when the certificate is for `api.stage.certlab.app` and ACM returns its association list explicitly and empty:
+
+```sh
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  [[ "${CERT_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    { echo 'Set CERT_ID to the full certificate ID you noted.' >&2; exit 1; }
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read --region us-east-1 --output json "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  account="$(aws_read sts get-caller-identity | jq -r '.Account')"
+  certificate="$(aws_read acm describe-certificate --certificate-arn "arn:aws:acm:us-east-1:${account}:certificate/${CERT_ID}" |
+    jq -c --arg id "$CERT_ID" '.Certificate | {id: $id, domain: .DomainName, status: .Status,
+      uses: (.InUseBy | if type == "array" then length else null end)}
+      | .verdict = (if .domain != "api.stage.certlab.app" then "other-domain"
+          elif .uses == null then "unknown" elif .uses == 0 then "free" else "in-use" end)')"
+  jq . <<<"$certificate"
+  case "$(jq -r '.verdict // empty' <<<"$certificate")" in
+    free) echo "ACM reports no association for $CERT_ID. Delete exactly this ID." ;;
+    other-domain) echo "Certificate $CERT_ID is not for api.stage.certlab.app; do not delete it." >&2; exit 1 ;;
+    unknown) echo "ACM did not return the associations of $CERT_ID; do not delete it." >&2; exit 1 ;;
+    in-use) echo "Certificate $CERT_ID is still in use; do not delete it." >&2; exit 1 ;;
+    *) echo "Could not read certificate $CERT_ID; do not delete it." >&2; exit 1 ;;
+  esac
+)
+```
+
+With AWS provider 6.74 (pinned in `infra/envs/stage/.terraform.lock.hcl`; recheck this after an upgrade), refresh drops `aws_acm_certificate.api` from the state when ACM no longer finds the certificate, and drops `aws_acm_certificate_validation.api` when its certificate is missing or not `ISSUED`. Once the original certificate is deleted, the next plan therefore creates both again instead of replacing them, and the [deletion guard](#deletion-guard) lets it through. The domain takes its `certificate_arn` from the waiter, so the plan shows it as known after apply, and the domain switches only once the new certificate is `ISSUED`. Never add a `removed` block ([Forget a resource](#forget-a-resource)) for the certificate or the waiter: both stay declared in `infra/envs/stage/domain.tf`, and Terraform rejects that plan with `Removed resource still exists`.
+
+In both sequences, if the wait of an apply for `ISSUED` times out, the certificate of that attempt exists but the waiter is not in the state. Keep the same `ATTEMPT_STARTED`, fix the record in Cloudflare and rerun the validation record block until it succeeds, then repeat steps 4 and 5 of the procedure (a new plan, a new digest). That plan, with `0 to destroy`, creates only the waiter and updates the domain in place (swap first), or creates the waiter, the domain and the mapping (domain recreated).
+
+**A blocked replacement.** If a plan replaces or deletes the certificate or the waiter, the guard blocks it; do not dispatch with apply. Run the validation record block with the same `ATTEMPT_STARTED`, and look for the line `aws_acm_certificate.api is tainted, so must be replaced` in the plan log.
+
+- With that line and a certificate of this attempt in the list, the block names the new certificate: it is tainted (its creation failed after ACM returned its ID) and the domain does not use it. [Check](#check-a-certificate-before-deleting-it) it with its ID in `CERT_ID`, delete exactly that ID, and plan again; the new plan creates it again.
+- Otherwise, the original certificate still exists. Finish the step that deletes it, and plan again.
+
+**Swap first, when the custom domain stays.** Stage keeps answering.
+
+1. Run the [Custom domain target](#custom-domain-target) block and note its `certificateId`: the ID of the original certificate. Then run `export ATTEMPT_STARTED="$(date -u +%s)"` and **ACM → Request** a public certificate for `api.stage.certlab.app` with DNS validation. This temporary certificate stays outside Terraform.
+2. Run the validation record block: the certificate of this attempt is the temporary one. Note its ID: the ID of the temporary certificate. If its record differs from the piece 2 record, add it in Cloudflare too, keeping the existing one. Run the block again until it succeeds. If the temporary certificate ends in `FAILED` or `VALIDATION_TIMED_OUT`, [check](#check-a-certificate-before-deleting-it) it with its ID in `CERT_ID`, delete exactly that ID, and start again at step 1.
+3. **API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → Edit**: choose the certificate with the ID of the temporary certificate and save. The domain keeps its target host name, so the piece 4 record does not change. Run the Custom domain target block again: `certificateId` must now be the ID of the temporary certificate.
+4. Run the [check](#check-a-certificate-before-deleting-it) with the ID of the original certificate in `CERT_ID`. ACM can take a few minutes to drop the association, so repeat it until it succeeds. Then delete exactly that ID in ACM.
+5. In step 4 of the procedure, the reviewed plan creates `aws_acm_certificate.api` and `aws_acm_certificate_validation.api` and updates `aws_apigatewayv2_domain_name.api` in place, with `0 to destroy`. If the guard blocks it instead, follow **A blocked replacement** above. Run `export ATTEMPT_STARTED="$(date -u +%s)"` right before the dispatch of step 5. While its apply waits for `ISSUED`, run the validation record block: the certificate of this attempt is now the one of Terraform. Add its record in Cloudflare if it differs. The domain keeps using the temporary certificate until that apply ends, so stage keeps answering, also when the wait times out.
+6. After the apply, run the Custom domain target block: `certificateId` must be the ID of the Terraform certificate, not the temporary one. Run the [check](#check-a-certificate-before-deleting-it) with the ID of the temporary certificate in `CERT_ID` until it succeeds, then delete exactly that ID. Remove from Cloudflare any validation record that no remaining certificate uses.
+
+**Domain recreated, when the custom domain is replaced too or no temporary certificate can be issued.** Stage stops answering on `api.stage.certlab.app` from step 1 until step 4.
+
+1. Run the [Custom domain target](#custom-domain-target) block and note its `certificateId`: the ID of the original certificate. Delete the API mapping, then the custom domain `api.stage.certlab.app`. Run the [check](#check-a-certificate-before-deleting-it) with that ID in `CERT_ID` until it succeeds, then delete exactly that ID.
+2. In step 4 of the procedure, the reviewed plan creates the certificate, the waiter, the domain and the mapping, with `0 to destroy`. If the guard blocks it instead, follow **A blocked replacement** above. Run `export ATTEMPT_STARTED="$(date -u +%s)"` right before the dispatch of step 5. While its apply waits for `ISSUED`, run the validation record block and fix the piece 2 record in Cloudflare if it changed.
+3. **Expect the first smoke test to fail.** The workflow runs the smoke test right after the apply, against `https://api.stage.certlab.app`, while the piece 4 `CNAME` still points to the target of the deleted domain. After its retries ([Smoke test](#smoke-test)) it fails with `no response` or a non-200 `status`. This failure is expected here. Confirm the apply itself ended: in that run, the step `Terraform apply` succeeded and the only failed step is `Smoke test`. If `Terraform apply` failed instead, read [Diagnosis](#diagnosis) first.
+4. Read the new target in [Custom domain target](#custom-domain-target) (status `AVAILABLE`, one mapping of an empty key to `$default`), and update the piece 4 `CNAME` in Cloudflare to it. Wait until both `dig CNAME api.stage.certlab.app +short @1.1.1.1` and `dig CNAME api.stage.certlab.app +short @8.8.8.8` return the new target, then run the checks after piece 4 in [Custom domain target](#custom-domain-target).
+5. Validate with the workflow on the current configuration: repeat steps 4 and 5 of the procedure. The plan must show no change, and the dispatch with its new digest applies nothing and runs the smoke test, which must pass.
+
+Both sequences end with the checks of pieces 2 to 4 in the [table](#domain-pieces), run with the [validation record](#validation-record) block and the commands of [Custom domain target](#custom-domain-target). The smoke test must pass, and the next plan must show no change.
 
 ## Technical defaults and cost
 
@@ -216,42 +326,9 @@ curl -s -i https://api.stage.certlab.app/health 2>/dev/null
 - **Cost.** The API in stage is expected to cost close to USD 0 at the expected volume. The domain adds only the annual registration: its DNS stays on Cloudflare, with no Route 53 hosted zone (which would cost USD 0.50 per month), and the non-exportable public ACM certificate and the custom domain of the HTTP API have no charge of their own. Cloudflare does not charge for DNS queries on the Free, Pro and Business plans; on Enterprise, queries are part of a custom quote ([Cloudflare DNS FAQ](https://developers.cloudflare.com/dns/faq/#does-cloudflare-charge-for-or-limit-dns-queries)). [ADR-0006](adr/0006-infrastructure-aws-terraform.md) requires each pull request that adds a paid resource to include its monthly estimate, so each implementing pull request carries its own estimate.
 - Every `Resource: "*"` in an IAM statement is justified in the pull request that adds it. The ones of this contract are in the [matrix](github-oidc-runbook.md#phase-13-permission-matrix).
 
-## First deploy sequence
-
-The maintainer runs these steps in order, after the pull request of LAB-33 is merged. The workflow is `Stage Terraform`, by dispatch from `main`.
-
-**Hold: do not dispatch with `apply` until LAB-45 is merged and the prerequisite check below passes.** LAB-45 updates the OIDC subject of the CI role after the repository rename: `github_subject` in `infra/envs/stage/main.tf` and the trust policy documented in [github-oidc-runbook.md](github-oidc-runbook.md) carry the current repository name, and the maintainer replaces the `sub` value in the console before P1.
-
-**Prerequisite dispatches (LAB-45, not part of the LAB-33 sequence).** They are allowed during the hold, run on the `main` that contains the corrected subject, and come before step 4:
-
-- **P1.** Run `.github/workflows/aws-oidc-smoke.yml` (`AWS OIDC smoke test`). It must assume the CI role and end with the success message.
-- **P2.** Dispatch `Stage Terraform` **without apply** on that `main`. "No change" means the plan shows no change to the federation resources (the OIDC provider, the CI role and its inline policy): no update, replace or import for them. If LAB-33 is already merged when P2 runs, the plan also shows its 2 imports and 7 creations; step 4 reviews those, and P2 only checks that nothing changes for the federation resources.
-
-Every other dispatch, and every dispatch with `apply`, waits until P1 and P2 pass.
-
-1. **Merge** the pull request of LAB-33 (Terraform for the function, log group, HTTP API and permissions, the build script, the build step in the manual `Stage Terraform` workflow and the widened CI policy in code).
-2. **Create the execution role in the console** with the exact values of the code: name, path `/`, description, trust policy and the four tags on the role (with `managed-by = terraform`), and the inline policy `stage-certlab-api` (which has no description or tags).
-3. **Apply the widened CI inline policy in the console**, the same document as in the merged code.
-4. **Dispatch without apply** and review the plan. Expected: `2 to import, 7 to add, 0 to change, 0 to destroy`. The two imports are the execution role and its inline policy. The seven creations are the log group, the function, the HTTP API, the integration, the route, the stage and the Lambda permission. The federation resources show no change. The function shows `runtime = "nodejs26.x"`, `architectures = ["arm64"]`, `memory_size = 256` and `timeout = 10`. Anything else means the console and the code differ: do not apply. Also read every `update` in the plan: removing a tag from an API Gateway resource appears as an in-place update, not as a delete (see [Failure, drift and rollback limits](#failure-drift-and-rollback-limits)).
-5. **Dispatch with apply.** The apply uses the plan generated by that same run, never a plan from a previous run. If an `AccessDenied` appears during the apply, stop and follow the rule for [read actions discovered later](github-oidc-runbook.md#phase-13-permission-matrix): a follow-up pull request, then check on the next plan whether the created resource is tainted or needs an `import`, and delete nothing in the console without a decision. A failed apply may already have created the HTTP API: its output is redacted like a successful one, and the `Check the log redaction` step runs after it (see step 6).
-6. **Compare the plans and confirm the redaction.** Compare the plan printed by the apply run with the one reviewed in step 4. The output of both runs is redacted, so the comparison works on the logs as they are, and they stay available as evidence. Open the step `Check the log redaction` of the apply run (and of the failed run, if the apply failed): it must be green, and the id must show as `***` in the log. **Only if that step fails** (or you see an id or an `execute-api` host name in the log), open the run in GitHub and choose **Delete all logs**, keep your notes on the comparison, and open a follow-up issue for the filter. The plan of step 8 must show the id as `***` too.
-7. **Check `GET /health` and the API Gateway 404.** The workflow masks the URL, and the job summary never has it, so the maintainer reads the URL with the read-only profile (below), never prints it and records only status codes and the date. `GET /health` must answer `200` with `{"status":"ok"}` and an `X-Request-ID` header. A path that does not exist must answer `404` **from API Gateway**, not from the application, and must not invoke the Lambda. The application also answers `404` (with the envelope `{"error":{"code":"not_found",...}}`), so a status code alone proves nothing: the body must be `{"message":"Not Found"}` and no log line may appear for that call. The commands are in [Read-only evidence](#read-only-evidence). Automated smoke tests start in LAB-34 (see [Stage URL](#stage-url-before-and-after-the-domain)).
-8. **Dispatch without apply again.** Expected: no changes and no imports. Record in the issue only the date, the run status and that the plan matched.
-
-**Reviewed plan versus applied plan.** Decided by the maintainer on 2026-12-03, with no change to the pipeline and no approval pause. A single dispatch plans and applies in one job, so there is no pause between them. The maintainer therefore does not review the plan of the apply run before it applies. The contract is:
-
-- the maintainer reviews the plan of step 4 in full;
-- between steps 4 and 5, nothing is merged to `main`, so the apply run builds the same commit and the same artifact;
-- after step 5, the maintainer checks that the plan printed by the apply run matches the one reviewed in step 4 (same commit, same list of resources and actions, still `0 to destroy`);
-- the plan of step 8 with no changes proves the state converged.
-
-The residual risk is a divergence between the two plans that is only noticed after the apply. It is bounded by the facts that the CI role has no delete action, so a destroy cannot execute, and that the environment runs only from `main`. This matches the rule already recorded in the runbook: the apply plan must match the one reviewed.
-
-After the first deploy, a push to `main` runs the pipeline in [Rules preserved](#rules-preserved-from-the-existing-pipeline) with the guard of LAB-34 instead of a manual review.
-
 ## Automatic deploy runbook
 
-From LAB-34 on, `Stage Terraform` (`.github/workflows/stage-terraform.yml`) deploys stage after every merge to `main`, in the order and under the rules of [Rules preserved from the existing pipeline](#rules-preserved-from-the-existing-pipeline).
+`Stage Terraform` (`.github/workflows/stage-terraform.yml`) deploys stage after every merge to `main`, in the order and under the rules of [Rules preserved from the existing pipeline](#rules-preserved-from-the-existing-pipeline).
 
 ### Triggers
 
@@ -300,7 +377,7 @@ Open the failed run and read the first failed step. Before the apply, nothing ch
 | Check that the revision is still the tip of main, warning `Not applied: superseded` | A push run whose commit is no longer the tip of `main`. The run passes and nothing was applied. | Confirm that the run of the newer commit in the summary deployed it (its apply and smoke test passed). If it has no run, for example after `[skip ci]`, dispatch from `main`. |
 | Check that the revision is still the tip of main, failed | On any event, the tip of `main` could not be read; or a manual dispatch whose commit is no longer the tip. Nothing was applied. | Read the step log. Dispatch again from `main`, first without apply. |
 | Terraform apply | AWS denied a change or the apply stopped midway. Some resources may already have changed. | Read the redacted log and check the state lock. `AccessDenied` on a tag or on the retention: see [Failure, drift and rollback limits](#failure-drift-and-rollback-limits). A resource left `tainted`: the next plan replaces it and the guard blocks it, so delete and recreate it. |
-| Check the log redaction | The API id or an `execute-api` host is in the log. | Delete the logs of the run (see [First deploy sequence](#first-deploy-sequence)). |
+| Check the log redaction | The API id or an `execute-api` host is in the log. | Open the run in GitHub and choose **Delete all logs**, then open a follow-up issue for the filter (see [Stage URL](#stage-url-before-and-after-the-domain)). |
 | Smoke test | The apply finished, but stage does not answer the contract. Stage now runs the revision of this run. | `no response` or `status 5xx`: read the function logs with the read-only profile (see [Correlate a call](#correlate-a-call-in-cloudwatch-logs)). `status 404`: check the route and the stage. `unexpected body` or a missing header: a contract regression. In each case, roll back if the previous revision answered. |
 
 ### Roll back
@@ -325,7 +402,7 @@ A change that forces a replacement, a `tainted` resource or a revert of such a c
    ```
 3. The maintainer signs in to `certlab-stage` with the `certlab-stage-read-write` permission set and deletes, in the console, each blocked resource and each dependent resource that the plan replaces with it (for example the `aws_lambda_permission`, whose `source_arn` contains the HTTP API `execution_arn`). The federation resources and the execution role follow their own procedures in [github-oidc-runbook.md](github-oidc-runbook.md) and the [execution role section](#execution-role-and-bootstrap), never this one. Stage may stop answering until step 5.
 4. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: it creates the deleted resources, has no other change you cannot explain, shows `0 to destroy`, and the guard passes. Copy its plan digest.
-5. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)). The smoke test must pass.
+5. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)). The smoke test must pass, except when the custom domain was recreated: its DNS changes after the apply, so follow the domain-recreated sequence of [Replace the certificate](#replace-the-certificate).
 
 ### Forget a resource
 
@@ -355,27 +432,27 @@ Expect one line with the same `requestId`, `GET`, `/health` and `200`. Adjust `-
 ## Failure, drift and rollback limits
 
 - **Failure in the middle of an apply.** A resource that Terraform created but could not finish is left `tainted` in the state, and the next plan proposes a replacement. The deletion guard blocks it and the CI role could not execute it. The way out is that the maintainer deletes the resource in the console, and also each dependent resource that the plan replaces with it, such as the `aws_lambda_permission` whose `source_arn` contains the HTTP API `execution_arn`. The next plan creates them again.
-- **Reverting the whole first deployment is not an emergency shutdown.** After the first apply, a public endpoint, the invoke permission and the widened CI policy exist. A `git revert` of the code does not remove those AWS resources and does not restore the old CI policy, because the CI role cannot delete and the policy is applied in the console. Stopping the API means the maintainer decides and acts. First stop new deploys: disable the workflow in GitHub, then wait for every running and pending `Stage Terraform` run to finish (the concurrency group serializes runs, not console changes, disabling does not cancel a run that already started, and a later dispatch would create the resources again). Then, for example, delete the resources in the console, then remove them from the state with a reviewed `removed` block, and restore the previous CI policy in the console.
+- **Reverting the whole deployment is not an emergency shutdown.** A public endpoint, the invoke permission and the widened CI policy exist. A `git revert` of the code does not remove those AWS resources and does not restore the old CI policy, because the CI role cannot delete and the policy is applied in the console. Stopping the API means the maintainer decides and acts. First stop new deploys: disable the workflow in GitHub, then wait for every running and pending `Stage Terraform` run to finish (the concurrency group serializes runs, not console changes, disabling does not cancel a run that already started, and a later dispatch would create the resources again). Then, for example, delete the resources in the console, then remove them from the state with a reviewed `removed` block, and restore the previous CI policy in the console.
 - **Revert of a change that forces replacement.** The same applies to a `git revert` that would make Terraform replace a resource: the guard blocks it. Rollback by `git revert` works only for in-place changes (code, memory, timeout, throttling, tags). For a change that forces replacement, follow [Delete and recreate a resource](#delete-and-recreate-a-resource).
 - **Removing a setting that needs a delete action.** The CI role has no `logs:DeleteRetentionPolicy`, so removing the retention of the log group would be an in-place update that fails with `AccessDenied`, the same case as the tag below. The guard does not catch it either.
-- **Tag removal on API Gateway.** Removing a tag from an API Gateway resource appears in the plan as an in-place update (`["update"]`), not as a delete, so the deletion guard does not catch it. The apply would fail with `AccessDenied`, because the CI role has no `apigateway:DELETE`, and that permission is not granted, not even limited to `/tags/*`. When a plan removes a tag from an API Gateway resource, the maintainer removes that tag in the console before the apply, and the next plan shows no change for it. From LAB-34 on, the automatic apply does not pause, so the tag must be removed in the console before the merge of the pull request that removes it from the code. Between the console removal and that merge, no other merge enters `main`, because the code still declares the tag and an unrelated pipeline run would plan it as an update and add it back. A plan that puts the tag back is the same situation, not drift: remove the tag in the console again before the apply. The drift rule below does not cover API Gateway tags.
-- **Drift.** A plan that proposes an update to the federation resources or to the execution role means the console and the code differ. Do not apply it. Fix one of them and plan again. The CI role has no permission to correct them. From LAB-34 on, the [deletion guard](#deletion-guard) fails such a plan before the apply.
+- **Tag removal on API Gateway.** Removing a tag from an API Gateway resource appears in the plan as an in-place update (`["update"]`), not as a delete, so the deletion guard does not catch it. The apply would fail with `AccessDenied`, because the CI role has no `apigateway:DELETE`, and that permission is not granted, not even limited to `/tags/*`. When a plan removes a tag from an API Gateway resource, the maintainer removes that tag in the console before the apply, and the next plan shows no change for it. The automatic apply does not pause, so the tag must be removed in the console before the merge of the pull request that removes it from the code. Between the console removal and that merge, no other merge enters `main`, because the code still declares the tag and an unrelated pipeline run would plan it as an update and add it back. A plan that puts the tag back is the same situation, not drift: remove the tag in the console again before the apply. The drift rule below does not cover API Gateway tags.
+- **Drift.** A plan that proposes an update to the federation resources or to the execution role means the console and the code differ. Do not apply it. Fix one of them and plan again. The CI role has no permission to correct them. The [deletion guard](#deletion-guard) fails such a plan before the apply.
 - **Redaction filter failure.** `plan` and `apply` run through the redaction filter (see [Stage URL](#stage-url-before-and-after-the-domain)). If the filter dies, Terraform gets `SIGPIPE` and stops. A failed Terraform step whose log ends abruptly therefore means checking the state lock first (see the Recovery section of [infra/README.md](../infra/README.md#recovery)), then the log.
 - **State lock.** A run that dies leaves the native lock file; the concurrency group and the S3 lock prevent overlap, and a stuck lock is handled as described in the Recovery section of [infra/README.md](../infra/README.md#recovery).
 
 ## Read-only evidence
 
-Run after the first apply, with the read-only profile, and paste into the issue only sanitized output: never the account ID, the API ID or the `execute-api` URL. The `API_ID`, `API_URL`, `EXEC_URL` and `START` variables stay in the shell. Use a private shell and do not enable `set -x`.
+Run these checks to verify or diagnose stage, with the read-only profile, and paste into the issue only sanitized output: never the account ID, the API ID or the `execute-api` URL. The `API_ID`, `API_URL`, `EXEC_URL` and `START` variables stay in the shell. Use a private shell and do not enable `set -x`.
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
 API_ID="$(aws apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiId | [0]" --output text)"
-# From LAB-37, step 5, the API answers only on its domain. EXEC_URL is the disabled default endpoint.
+# The API answers only on its domain. EXEC_URL is the disabled default endpoint.
 API_URL=https://api.stage.certlab.app
 EXEC_URL="$(aws apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --output text)"
 ```
 
-The default endpoint is disabled. The check below fails unless the API reports `DisableExecuteApiEndpoint` as `True`, `EXEC_URL` is an `execute-api` HTTPS URL (the CLI prints `None` for a missing field), and the probe gets an HTTP answer of `404`. A disabled default endpoint of an HTTP API answers `404 Not Found` (REST APIs answer `403`), per [AWS re:Post](https://repost.aws/knowledge-center/api-gateway-disable-endpoint); record the observed code after the first run. The `True` flag tells this `404` apart from a missing route. A transport error or any other code, `200` above all, fails the check. It prints neither the URL nor the API ID:
+The default endpoint is disabled. The check below fails unless the API reports `DisableExecuteApiEndpoint` as `True`, `EXEC_URL` is an `execute-api` HTTPS URL (the CLI prints `None` for a missing field), and the probe gets an HTTP answer of `404`. A disabled default endpoint of an HTTP API answers `404 Not Found` (REST APIs answer `403`), per [AWS re:Post](https://repost.aws/knowledge-center/api-gateway-disable-endpoint), and stage answers `404`. The `True` flag tells this `404` apart from a missing route. A transport error or any other code, `200` above all, fails the check. It prints neither the URL nor the API ID:
 
 ```sh
 (
@@ -422,7 +499,7 @@ aws logs describe-log-groups --log-group-name-prefix /aws/lambda/stage-certlab-a
   --query 'logGroups[].{name:logGroupName,retentionDays:retentionInDays}'
 ```
 
-The API Gateway 404 without a Lambda invocation. Two things make a log check unreliable, and the procedure handles both. First, Lambda logs can take 5 to 10 minutes to be delivered, and the log of one execution environment can arrive before the log of another, so a control that has arrived does not prove that an earlier call has been delivered: the procedure waits the full 10 minutes after the control before it counts. Second, other traffic would add invocations: the procedure uses a unique `X-Request-ID` marker (the API keeps a valid incoming one, and the request logs of LAB-32 carry the request ID), so each call is identified by its own marker, and it also assumes that stage has no other traffic during the check. **The marker lines exist only when LAB-32 is deployed** (the plan is to merge it before this pull request, and this branch alone does not write the request ID to the log). Without LAB-32, replace the three marker patterns with `"REPORT"` and read the result with the same caveats: the control wait then proves less, so prefer the `Invocations` metric. If either assumption fails, or the control marker never shows up, the result is **inconclusive**: repeat it or use the `Invocations` metric.
+The API Gateway 404 without a Lambda invocation. Two things make a log check unreliable, and the procedure handles both. First, Lambda logs can take 5 to 10 minutes to be delivered, and the log of one execution environment can arrive before the log of another, so a control that has arrived does not prove that an earlier call has been delivered: the procedure waits the full 10 minutes after the control before it counts. Second, other traffic would add invocations: the procedure uses a unique `X-Request-ID` marker (the API keeps a valid incoming one, and its request log line carries the request ID), so each call is identified by its own marker, and it also assumes that stage has no other traffic during the check. The counts use `--output json`, which applies the query across all pages of the result; with `--output text`, each page prints its own count. If either assumption fails, or the control marker never shows up, the result is **inconclusive**: repeat it or use the `Invocations` metric.
 
 ```sh
 LOG_GROUP=/aws/lambda/stage-certlab-api
@@ -436,7 +513,7 @@ curl -s -H "X-Request-ID: ${MARK}-ctl" -o /dev/null -w 'control GET /health: %{h
 # Wait for the control marker, then the full delivery window.
 for i in $(seq 1 60); do
   seen="$(aws logs filter-log-events --log-group-name "$LOG_GROUP" --start-time "$T2" \
-    --filter-pattern "\"${MARK}-ctl\"" --query 'length(events)' --output text)"
+    --filter-pattern "\"${MARK}-ctl\"" --query 'length(events)' --output json)"
   [ "$seen" -ge 1 ] && break
   sleep 10
 done
@@ -445,9 +522,9 @@ sleep 600
 
 # The unknown path left no line with its marker, and no invocation report in its interval.
 aws logs filter-log-events --log-group-name "$LOG_GROUP" --start-time "$T1" \
-  --filter-pattern "\"${MARK}-nope\"" --query 'length(events)'          # expect 0
+  --filter-pattern "\"${MARK}-nope\"" --query 'length(events)' --output json  # expect 0
 aws logs filter-log-events --log-group-name "$LOG_GROUP" --start-time "$T1" --end-time "$T2" \
-  --filter-pattern '"REPORT"' --query 'length(events)'                  # expect 0
+  --filter-pattern '"REPORT"' --query 'length(events)' --output json          # expect 0
 ```
 
 `curl -S` (or `-sS`) prints the URL in its error messages, for example `Could not resolve host`, so these commands use `-s` and send curl's own errors to `/dev/null`. If a call returns nothing, check the status code with `-w` before anything else, and never paste a raw curl error.
@@ -486,16 +563,3 @@ These rules were already recorded in the OIDC runbook and remain in force for th
 - **Plan retention.** The plan file stays on the runner. It is never uploaded as an artifact, because it can hold sensitive values.
 - **Identity.** The role is assumed only by a job with `environment: stage` on `main`, and the CI role cannot change its own trust or permissions.
 - Importing other manual resources and widening the CI role follow their own issue, with the plan reviewed first.
-
-## Issue map
-
-| Issue | Contribution |
-|---|---|
-| LAB-30 | This contract and the permission matrix (documentation only). |
-| LAB-31 | `GET /health`, the 404 envelope, Zod schemas, OpenAPI, Swagger UI and contract tests. |
-| LAB-32 | Request correlation with pino, sanitized 500. |
-| LAB-33 | Lambda, HTTP API and permissions in Terraform, the build step in the manual `Stage Terraform` dispatch, first apply, verification of `nodejs26.x` and its fallback. |
-| LAB-34 | Deploy by GitHub Actions on push to `main` (build, OIDC, saved plan, apply, smoke), including the deletion guard. |
-| LAB-36 | Choose and buy the domain. |
-| LAB-37 | The certificate and custom domain `api.stage.certlab.app`, with its records on Cloudflare, the domain IAM permissions, `disable_execute_api_endpoint`. |
-| LAB-35 | Phase wrap-up: evidence, alarms deferral, alignment of `docs/design.md`. |

@@ -1,13 +1,13 @@
 # Neon stage runbook
 
-This runbook is the manual procedure that creates the stage PostgreSQL project on Neon and proves connectivity (roadmap phase 1.2, LAB-24). It applies the decisions in [stage-bootstrap.md](stage-bootstrap.md) and must not choose alternatives. A change to a decision is recorded there first.
+This runbook holds the approved parameters of the stage PostgreSQL project on Neon, how to handle its connections and how to verify it (roadmap phase 1.2). It applies the decisions in [stage-bootstrap.md](stage-bootstrap.md) and must not choose alternatives. A change to a decision is recorded there first. The project was created manually in the console; the record of its creation and of the verified evidence is archived in Linear (LAB-24; see [where to find it](../README.md#project-history-and-archived-records)).
 
 The repository is public. This page contains no connection strings, hosts, project, branch or endpoint IDs, user names, passwords or account e-mail addresses. Keep those in the maintainer's password manager. See [Private identifiers](stage-bootstrap.md#private-identifiers).
 
 ## Responsibilities
 
 - The **maintainer** runs every step that creates or changes a Neon resource, in the console. Agents never do.
-- **Agents** prepare this runbook, guide the maintainer, and review sanitized evidence. They never receive or store a connection string.
+- **Agents** guide the maintainer and review sanitized evidence. They never receive or store a connection string.
 - Nothing here is managed by Terraform. See [Decisions](#decisions).
 
 ## Approved parameters
@@ -22,41 +22,19 @@ These values come from [stage-bootstrap.md](stage-bootstrap.md#region-and-databa
 | PostgreSQL major    | 18                                                                       |
 | Enabled services    | PostgreSQL only                                                          |
 | Compute             | Smallest size the plan allows, with scale to zero (idle suspension) on   |
-| Extra branches      | None. Only the default branch exists                                     |
+| Extra branches      | None. Only the default branch, named `stage`, exists                     |
 | Runtime connection  | Pooled endpoint, used by Lambda from phase 1.4                           |
 | Migration connection | Direct endpoint, used by migrations and operations that need a session  |
 
 ## Prerequisites
 
-- LAB-20 is done and [stage-bootstrap.md](stage-bootstrap.md) is merged.
-- A password manager entry exists for the Neon account and for the connection strings. Neon sits outside AWS, so the account does not depend on the AWS Organization.
-- A client that speaks PostgreSQL over TLS is available, for example `psql` 18 or later.
+- A password manager entry holds the Neon account and the connection strings. Neon sits outside AWS, so the account does not depend on the AWS Organization.
+- A client that speaks PostgreSQL over TLS is available for the verification, for example `psql` 18 or later.
+- The project stays on plain PostgreSQL, with Neon Auth, the Data API, Functions, Object Storage and AI Gateway off, no paid plan, add-on, read replica or extra branch, and no proprietary extension ([PostgreSQL compatibility](stage-bootstrap.md#postgresql-compatibility)).
 
-## Steps
+## Connections
 
-After each step, record only "done" and the date in the pull request or issue, never an identifier.
-
-### 1. Create the project
-
-1. Create a Neon project dedicated to the Certlab stage environment, on the Free plan.
-2. Choose the AWS cloud and the `aws-us-east-1` region, and PostgreSQL 18. Do not accept another default.
-3. Keep the default branch, the default database and the owner role the console creates. Note their names in the password manager.
-
-### 2. Disable what is out of scope
-
-1. Leave Neon Auth, the Data API, Functions, Object Storage and AI Gateway off.
-2. Do not add a paid plan, add-on, read replica or extra branch.
-3. Do not enable proprietary extensions. Stay on plain PostgreSQL ([PostgreSQL compatibility](stage-bootstrap.md#postgresql-compatibility)).
-
-### 3. Configure compute
-
-1. Set the compute to the smallest size the Free plan allows.
-2. Keep scale to zero (suspend when idle) on.
-3. Read the Neon update policy for the project (compute and Postgres minor updates). Record the policy name, not an ID.
-
-### 4. Store the connections
-
-1. Copy the **direct** and the **pooled** connection strings to the password manager. The pooled host differs from the direct host in the console.
+1. Keep the **direct** and the **pooled** connection strings in the password manager. The pooled host differs from the direct host in the console.
 2. Label them: pooled for runtime, direct for migrations and operations that need a continuous session.
 3. Do not paste either string into chat, an issue, a pull request, a log or a screenshot.
 
@@ -84,7 +62,7 @@ Expected results, for each of the pooled and the direct connection:
 
 - `version()` reports PostgreSQL 18.
 - `\conninfo` reports an SSL protocol and cipher for the client connection.
-- The database and role are the ones noted in step 1.
+- The database and role are the ones noted in the password manager.
 
 Then review in the Neon console: plan, region, PostgreSQL major, enabled services, compute size and scale to zero.
 
@@ -104,27 +82,6 @@ Put only this in the pull request or issue, with no host, ID, user or password:
 | Credentials stored in the private store        |        |
 
 Do not take screenshots of connection dialogs. If a screenshot is useful, crop out every identifier.
-
-## Recorded evidence
-
-Verified by the maintainer on 2026-11-30. No host, ID, user or password is recorded.
-
-| Check                                    | Result                                                                  |
-| ---------------------------------------- | ----------------------------------------------------------------------- |
-| Plan and projects                        | Free plan, one project dedicated to stage                               |
-| Cloud and region                         | AWS `aws-us-east-1`                                                     |
-| PostgreSQL major                         | 18 (server 18.7), see [the decision](stage-bootstrap.md#region-and-database-parameters) |
-| Default branch                           | One branch, the default, named `stage` (renamed from `production` on 2026-12-01); no extra branches |
-| Database and owner role                  | Default database and owner role; the owner is not a superuser           |
-| Enabled services                         | PostgreSQL only; Data API off, Better Auth, Object storage, Functions and AI Gateway not provisioned |
-| Compute                                  | 0.25 to 2 CU, the Free plan range; scale to zero after 5 minutes idle   |
-| Pooled connection                        | Server 18.7; client TLS 1.3, `TLS_AES_256_GCM_SHA384`                   |
-| Direct connection                        | Server 18.7; client TLS 1.3, `TLS_AES_256_GCM_SHA384`                   |
-| Credentials                              | Direct and pooled strings in the maintainer's private store             |
-| After the branch rename (2026-12-01)     | The default branch is `stage`, the only one. Pooled and direct connections both work: server 18.7, client TLS 1.3, `TLS_AES_256_GCM_SHA384`; same database and owner role as before |
-| Mutations by agents                      | None                                                                    |
-
-The default branch was created as `production` because the Neon console proposed it, and was renamed to `stage` on 2026-12-01 so the name matches the environment. It is the stage database and the production environment is a separate Phase 3 resource. The rename kept the same branch, so data and size are unchanged.
 
 ## Handoff to phase 1.4
 
@@ -146,10 +103,6 @@ Phase 1.4 defines schema, roles and consumers. Until then this project only has 
 | Create the project in the console, not in Terraform | The `neondatabase/neon` provider is beta and needs an extra `NEON_API_KEY`. One long-lived project does not justify that risk | The provider is stable, or Certlab needs more than one Neon project, or preview branches are approved |
 | Use SSM `SecureString`, not Secrets Manager, in stage | Stage needs no automatic rotation or cross-account access, and Secrets Manager adds cost             | Automatic rotation, production controls or cross-account access are required                                        |
 
-## Inventory
-
-This entry is mirrored in the external services inventory in [repository-security.md](repository-security.md#external-services-inventory).
-
 ## Periodic review
 
-Review the plan, enabled services and the owner credentials before each roadmap phase wrap-up, and when phase 1.4 replaces the initial credentials.
+The review of the plan, the enabled services and the owner credentials runs before each roadmap phase wrap-up and when phase 1.4 replaces the initial credentials, as a recurring checklist in the issue tracker. It records only the date and the outcome. The project is listed in the external services inventory of [repository-security.md](repository-security.md#external-services-inventory).

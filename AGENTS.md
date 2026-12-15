@@ -27,7 +27,7 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 
 - Write repository documentation in English, including `README.md`, `docs/vision.md`, `CLAUDE.md`, `AGENTS.md`, and `docs/design.md`.
 - Keep code, identifiers, comments, commit messages, pull requests, and public GitHub issues in English.
-- Issue-tracker (Linear) issues are written in Brazilian Portuguese and follow `docs/issue-writing-standard.md`.
+- Issue-tracker (Linear) issues and documents are written in Brazilian Portuguese; issues follow `docs/issue-writing-standard.md`. Documentation in this repository stays in English. Linear page titles quoted here, such as the themes in `README.md`, keep their Portuguese names so they can be found.
 
 ## Product localization
 
@@ -50,6 +50,13 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 - When an issue references a broad roadmap item, design section, or ADR, state the exact subset that applies.
 - Do not invent a missing product or architecture decision. Resolve it first or create a focused discovery issue.
 - End each roadmap phase or numbered workstream with a wrap-up issue that follows the consolidation rules in `docs/issue-writing-standard.md`.
+
+## Project history in Linear
+
+- The repository holds what is needed to work with the current system; Linear → CertLab → Documents holds its history. History, past decisions, dated research and archived evidence live in Linear, not in the repository. See [README.md, Project history and archived records](README.md#project-history-and-archived-records).
+- When a pull request changes a contract or procedure in force (setup, validation, deploy, diagnosis or recovery), update its document in the same pull request. A checkout of any commit must let a reader find and run the local validation from `README.md` or the relevant runbook. A step that needs internal access names that access (for example the `certlab-stage-read` profile) and where its setup is described (for example `docs/maintainer-local-setup.md`).
+- When a task depends on that material, search Linear → CertLab → Documents by theme (for example "deploy", "OIDC", "Neon" or "research"). If the theme is not clear, start from the index in issue LAB-48 or from the issue ID that the document cites.
+- If you have no Linear access, say so in your report and continue only with what the repository states. Do not guess archived content.
 
 ## Git workflow
 
