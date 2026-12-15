@@ -51,6 +51,12 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 - Do not invent a missing product or architecture decision. Resolve it first or create a focused discovery issue.
 - End each roadmap phase or numbered workstream with a wrap-up issue that follows the consolidation rules in `docs/issue-writing-standard.md`.
 
+## Project history in Linear
+
+- The public clone is enough to operate the system. History, past decisions, dated research and archived evidence live in Linear, not in the repository. See [README.md, Project history and archived records](README.md#project-history-and-archived-records).
+- When a task depends on that material, search Linear → CertLab → Documents by theme (for example "deploy", "OIDC", "Neon" or "research"). If the theme is not clear, start from the index in issue LAB-48 or from the issue ID that the document cites.
+- If you have no Linear access, say so in your report and continue only with what the repository states. Do not guess archived content.
+
 ## Git workflow
 
 - Branch names follow `lab-<number>-<short-description>`: lowercase, hyphen-separated, no user prefix. Example: `lab-8-monorepo-pnpm-turborepo`. Do not use the branch name Linear suggests.

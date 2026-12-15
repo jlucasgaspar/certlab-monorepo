@@ -353,6 +353,12 @@ Documentation should be continuous, not something postponed until the end of the
 
 ---
 
+## 🔬 Research Backlog
+
+The original research backlog, the list of topics to investigate before and during development, is archived in Linear under `Produto e pesquisa`. See [Project history and archived records](../README.md#project-history-and-archived-records). New research topics are tracked as issues.
+
+---
+
 ## 💡 Guiding Principles
 
 1. **Learn by doing:** Prioritize interactive exercises over passive content consumption.

@@ -1,6 +1,6 @@
 # AWS Organization runbook
 
-This runbook verifies, recovers and protects the manually managed governance of the Certlab AWS Organization: the Organization, IAM Identity Center access, root protection and the cost budget (roadmap phase 1.2). The decisions it checks are in [stage-bootstrap.md](stage-bootstrap.md#manual-governance) and must not be changed here. A change to a decision is recorded there first. The record of the initial setup and of the later access migrations is kept in the issue tracker (LAB-21, LAB-27 and LAB-47).
+This runbook verifies, recovers and protects the manually managed governance of the Certlab AWS Organization: the Organization, IAM Identity Center access, root protection and the cost budget (roadmap phase 1.2). The decisions it checks are in [stage-bootstrap.md](stage-bootstrap.md#manual-governance) and must not be changed here. A change to a decision is recorded there first. The record of the initial setup and of the later access migrations is archived in Linear (LAB-21, LAB-27 and LAB-47; see [where to find it](../README.md#project-history-and-archived-records)).
 
 The repository is public. This page contains no account IDs, aliases, e-mail addresses, phone numbers, ARNs, QR codes or recovery data. Refer to private values by role (for example "the stage account e-mail alias") and keep them in the maintainer's password manager. See [Private identifiers](stage-bootstrap.md#private-identifiers).
 

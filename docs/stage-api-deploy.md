@@ -1,6 +1,6 @@
 # Stage API deploy contract (phase 1.3)
 
-This is the single source of the contract for the API in stage: how it is built, deployed, operated, diagnosed and recovered, and who does what. The code lives in `infra/envs/stage`, `apps/api/scripts/package-lambda.mjs`, `.github/workflows/stage-terraform.yml` and `scripts/`. The decisions were taken by the maintainer in LAB-30 (2026-12-03) and delivered by LAB-31 to LAB-34 and LAB-37; the record of the first deploy and of the domain rollout is kept in the issue tracker.
+This is the single source of the contract for the API in stage: how it is built, deployed, operated, diagnosed and recovered, and who does what. The code lives in `infra/envs/stage`, `apps/api/scripts/package-lambda.mjs`, `.github/workflows/stage-terraform.yml` and `scripts/`. The decisions were taken by the maintainer in LAB-30 (2026-12-03) and delivered by LAB-31 to LAB-34 and LAB-37; the record of the first deploy and of the domain rollout is archived in Linear ([where to find it](../README.md#project-history-and-archived-records)).
 
 Related pages: the CI identity, its trust policy and the IAM permission matrix are in [github-oidc-runbook.md](github-oidc-runbook.md#expanding-the-permissions); the pull request checks are in [ci.md](ci.md); naming, tags and private identifiers are in [stage-bootstrap.md](stage-bootstrap.md); the decisions behind this page are [ADR-0003](adr/0003-backend-typescript-hono.md) and [ADR-0006](adr/0006-infrastructure-aws-terraform.md).
 

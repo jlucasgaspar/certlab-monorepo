@@ -46,7 +46,7 @@ Conventions in force for that governance, beyond the sections above:
 - **Budget recipients** must be confirmed and active; a pending recipient does not count. The budget also has no account filter (see [Budget](#budget)).
 - **Accounts.** Only `certlab-admin` and `certlab-stage` exist until a decision adds `certlab-prod`.
 
-The read-only checks, recovery, exceptional root use and the periodic review are in [aws-organization-runbook.md](aws-organization-runbook.md). The record of the initial setup and of the access migrations is kept in the issue tracker (LAB-21, LAB-27 and LAB-47).
+The read-only checks, recovery, exceptional root use and the periodic review are in [aws-organization-runbook.md](aws-organization-runbook.md). The record of the initial setup and of the access migrations is archived in Linear (LAB-21, LAB-27 and LAB-47; see [where to find it](../README.md#project-history-and-archived-records)).
 
 ## Budget
 

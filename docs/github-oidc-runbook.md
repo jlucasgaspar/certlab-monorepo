@@ -116,7 +116,7 @@ Before a pull request adds a resource, check in the pinned provider code the rea
 
 #### Condition keys
 
-A condition key that an action does not support restricts nothing and can deny the call. Before a statement adds a condition, check the action in the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/reference.html), on the pages for [API Gateway V2](https://docs.aws.amazon.com/service-authorization/latest/reference/list_apigatewayv2.html), [API Gateway](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonapigatewaymanagement.html), [Lambda](https://docs.aws.amazon.com/service-authorization/latest/reference/list_lambda.html), [CloudWatch Logs](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatchlogs.html), [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html) and [ACM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awscertificatemanager.html). The matrix above records the conditions in force. The per-action research behind them is kept in the issue tracker (LAB-33 and LAB-37).
+A condition key that an action does not support restricts nothing and can deny the call. Before a statement adds a condition, check the action in the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/reference.html), on the pages for [API Gateway V2](https://docs.aws.amazon.com/service-authorization/latest/reference/list_apigatewayv2.html), [API Gateway](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonapigatewaymanagement.html), [Lambda](https://docs.aws.amazon.com/service-authorization/latest/reference/list_lambda.html), [CloudWatch Logs](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatchlogs.html), [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html) and [ACM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awscertificatemanager.html). The matrix above records the conditions in force. The per-action research behind them is archived in Linear (LAB-33 and LAB-37; see [where to find it](../README.md#project-history-and-archived-records)).
 
 For API Gateway, no statement uses a tag condition, for these reasons:
 
@@ -263,7 +263,7 @@ Tags on the provider and the role (the provider `default_tags`):
 | `managed-by` | `terraform` |
 | `owner` | `certlab-maintainer` |
 
-The first creation and adoption of the federation is recorded in the issue tracker (LAB-23).
+The first creation and adoption of the federation is archived in Linear (LAB-23; see [where to find it](../README.md#project-history-and-archived-records)).
 
 ## GitHub configuration (maintainer, once)
 

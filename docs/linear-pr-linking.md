@@ -32,7 +32,7 @@ When the issue also needs steps outside the repository (for example in AWS):
 
 ## Team automation settings
 
-The rule follows how the Linear GitHub integration reads the PR body: an explicit non-closing word such as `Refs:` downgrades the relation to `contributes`, and a line that is not a magic word leaves the relation inferred from the branch and title. The observations behind the rule are kept in the issue tracker (LAB-26).
+The rule follows how the Linear GitHub integration reads the PR body: an explicit non-closing word such as `Refs:` downgrades the relation to `contributes`, and a line that is not a magic word leaves the relation inferred from the branch and title. The observations behind the rule are archived in Linear (LAB-26; see [where to find them](../README.md#project-history-and-archived-records)).
 
 Team automation settings (Linear → Team settings → Workflows & automations → Pull request and commit automations) must be confirmed by the maintainer; an agent does not change them. Record only the sanitized result: the `On PR open`, `On PR review` and `On PR merge` targets for the CertLab team, and whether any rule is specific to `main`.
 

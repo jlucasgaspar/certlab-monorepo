@@ -1,6 +1,6 @@
 # Neon stage runbook
 
-This runbook holds the approved parameters of the stage PostgreSQL project on Neon, how to handle its connections and how to verify it (roadmap phase 1.2). It applies the decisions in [stage-bootstrap.md](stage-bootstrap.md) and must not choose alternatives. A change to a decision is recorded there first. The project was created manually in the console; the record of its creation and of the verified evidence is kept in the issue tracker (LAB-24).
+This runbook holds the approved parameters of the stage PostgreSQL project on Neon, how to handle its connections and how to verify it (roadmap phase 1.2). It applies the decisions in [stage-bootstrap.md](stage-bootstrap.md) and must not choose alternatives. A change to a decision is recorded there first. The project was created manually in the console; the record of its creation and of the verified evidence is archived in Linear (LAB-24; see [where to find it](../README.md#project-history-and-archived-records)).
 
 The repository is public. This page contains no connection strings, hosts, project, branch or endpoint IDs, user names, passwords or account e-mail addresses. Keep those in the maintainer's password manager. See [Private identifiers](stage-bootstrap.md#private-identifiers).
 
