@@ -191,7 +191,7 @@ The script needs Terraform (the version in `infra/.terraform-version`) and `jq`.
 
 The CI role cannot change its own policy, so every change in `infra/modules/github-oidc` reaches AWS through the console first, in the order of [Permission boundary](#permission-boundary):
 
-1. The pull request that changes the module is reviewed. Its description lists the new actions and resources and why the issue needs them.
+1. The pull request that changes the module is reviewed (see [Permission boundary](#permission-boundary)).
 2. On the commit of that pull request, render the document: `scripts/render-stage-ci-policy.sh > policy.json`. Replace `<account-id>` and `<state-bucket>` in that local file only; never commit it, and never paste it into an issue or a pull request.
 3. In the console, as `admin` with `certlab-stage-read-write` on `certlab-stage`: **IAM → Roles → `stage-certlab-ci-deploy` → Permissions → `stage-certlab-ci-deploy` → Edit → JSON**. Replace the whole document with the local file and save. Delete the local file.
 4. [Verify the policy](#verify-the-policy-in-the-console), then merge. The push run must plan no change for the federation resources.

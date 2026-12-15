@@ -32,9 +32,10 @@ stage="$repo/infra/envs/stage"
 # Reads `<name> = "<value>"` from the stage root and fails unless exactly one line declares it, so a
 # renamed or moved argument stops the rendering instead of silently rendering another value.
 stage_value() {
-  local name="$1" files=("${@:2}") matches
-  matches="$(cat "${files[@]}" | sed -nE "s/^[[:space:]]*${name}[[:space:]]*=[[:space:]]*\"([^\"]+)\"[[:space:]]*$/\\1/p")"
-  if [[ -z "$matches" || "$(printf '%s\n' "$matches" | wc -l | tr -d ' ')" != 1 ]]; then
+  local name="$1" matches
+  # Bash 3.2 (macOS) has no mapfile, so the count comes from grep.
+  matches="$(sed -nE "s/^[[:space:]]*${name}[[:space:]]*=[[:space:]]*\"([^\"]+)\"[[:space:]]*$/\\1/p" "${@:2}")"
+  if [[ "$(grep -c . <<<"$matches")" != 1 ]]; then
     printf 'render-stage-ci-policy: expected one literal %s in infra/envs/stage.\n' "$name" >&2
     exit 1
   fi
@@ -115,7 +116,8 @@ override_data {
   }
 }
 
-# The ARNs that IAM would return, in the format it uses.
+# The managed resources are overridden, so no IAM call is made. The documents use only the provider
+# ARN, given here in the format IAM returns.
 override_resource {
   target = module.github_oidc.aws_iam_openid_connect_provider.github
   values = {
@@ -125,9 +127,6 @@ override_resource {
 
 override_resource {
   target = module.github_oidc.aws_iam_role.ci
-  values = {
-    arn = "arn:aws:iam::<account-id>:role/stage-certlab-ci-deploy"
-  }
 }
 
 override_resource {

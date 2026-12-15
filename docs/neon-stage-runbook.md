@@ -34,7 +34,7 @@ These values come from [stage-bootstrap.md](stage-bootstrap.md#region-and-databa
 
 ## Connections
 
-1. Keep the **direct** and the **pooled** connection strings to the password manager. The pooled host differs from the direct host in the console.
+1. Keep the **direct** and the **pooled** connection strings in the password manager. The pooled host differs from the direct host in the console.
 2. Label them: pooled for runtime, direct for migrations and operations that need a continuous session.
 3. Do not paste either string into chat, an issue, a pull request, a log or a screenshot.
 
