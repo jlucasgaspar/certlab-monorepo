@@ -27,7 +27,7 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 
 - Write repository documentation in English, including `README.md`, `docs/vision.md`, `CLAUDE.md`, `AGENTS.md`, and `docs/design.md`.
 - Keep code, identifiers, comments, commit messages, pull requests, and public GitHub issues in English.
-- Issue-tracker (Linear) issues are written in Brazilian Portuguese and follow `docs/issue-writing-standard.md`.
+- Issue-tracker (Linear) issues and documents are written in Brazilian Portuguese; issues follow `docs/issue-writing-standard.md`. Documentation in this repository stays in English. Linear page titles quoted here, such as the themes in `README.md`, keep their Portuguese names so they can be found.
 
 ## Product localization
 
