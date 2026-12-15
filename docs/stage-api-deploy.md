@@ -375,11 +375,21 @@ API_URL=https://api.stage.certlab.app
 EXEC_URL="$(aws apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --output text)"
 ```
 
-The default endpoint is disabled. Expect `403`, which API Gateway returns for a disabled endpoint, and never `200`. An empty `EXEC_URL` means the lookup failed, so the check stops:
+The default endpoint is disabled. The check below fails unless the API reports `DisableExecuteApiEndpoint` as `True`, `EXEC_URL` is an `execute-api` HTTPS URL (the CLI prints `None` for a missing field), and the probe gets an HTTP answer of `403`. `403` is the expected answer of a disabled endpoint until the first run after the cutover confirms it; record the observed code. A transport error or any other code, `200` above all, fails the check. It prints neither the URL nor the API ID:
 
 ```sh
-[ -n "$EXEC_URL" ] || { echo 'EXEC_URL is empty'; false; } &&
-  curl -s -o /dev/null -w 'default endpoint /health: %{http_code}\n' "$EXEC_URL/health" 2>/dev/null
+(
+  disabled="$(aws apigatewayv2 get-api --api-id "$API_ID" --query DisableExecuteApiEndpoint --output text)"
+  [ "$disabled" = True ] || { echo "DisableExecuteApiEndpoint is ${disabled:-empty}, expected True"; exit 1; }
+  case "$EXEC_URL" in
+    https://*.execute-api.us-east-1.amazonaws.com) ;;
+    *) echo 'EXEC_URL is not an execute-api HTTPS URL'; exit 1 ;;
+  esac
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$EXEC_URL/health" 2>/dev/null)" ||
+    { echo "default endpoint /health: transport error (${code:-no code})"; exit 1; }
+  [ "$code" = 403 ] || { echo "default endpoint /health: $code, expected 403"; exit 1; }
+  echo 'default endpoint /health: 403, disabled'
+)
 ```
 
 Routes, integration and throttling. Expect the only route `GET /health`, payload `2.0`, `AutoDeploy` true, rate 5 and burst 10:
