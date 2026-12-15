@@ -46,7 +46,7 @@ variable "api_name" {
 }
 
 variable "api_domain_name" {
-  description = "Custom domain of the stage API, for example api.stage.certlab.app. The CI role may request an ACM certificate and manage an API Gateway custom domain only for this exact name."
+  description = "Custom domain of the stage API, for example api.stage.certlab.app. The CI role may request an ACM certificate only for this exact name, and reads and updates only this custom domain and its mappings. Creating a domain name cannot be limited to it by ARN; see docs/github-oidc-runbook.md#custom-domain-on-create."
   type        = string
 
   validation {
