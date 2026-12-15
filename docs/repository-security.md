@@ -4,7 +4,7 @@ Certlab is a public repository on a personal GitHub account. Anyone can read it,
 
 ## Access model
 
-- The maintainer (`@jlucasgaspar`) has admin access. `@certlab-adm` is a second account controlled by the same maintainer, with the `write` role, the lowest role whose approval counts for the Code Owner rule. It has no admin access and is not a bypass actor. Named exception, reviewed by 2027-03-01: write access is the lowest role whose approval counts, and it lets the account change a workflow on a branch, so it sits inside the trust boundary of the repository secrets. The only repository-level secret is `DISCORD_WEBHOOK_URL`; the stage AWS and Terraform secrets live in the Environment `stage`, which accepts `main` only. Each account uses its own authentication protected by 2FA or a passkey and never shares a session or token with the other. There are no other collaborators, no pending invitations and no deploy keys.
+- The maintainer (`@jlucasgaspar`) has admin access. `@certlab-adm` is a second account controlled by the same maintainer, with the `write` role, the lowest role whose approval counts for the Code Owner rule. It has no admin access and is not a bypass actor. Named exception, reviewed by 2027-03-01: write access is the lowest role whose approval counts, and it lets the account change a workflow on a branch, so it sits inside the trust boundary of the repository secrets. There are no repository-level secrets; the stage AWS and Terraform secrets live in the Environment `stage`, which accepts `main` only. Each account uses its own authentication protected by 2FA or a passkey and never shares a session or token with the other. There are no other collaborators, no pending invitations and no deploy keys.
 - Treat anyone with write access as able to use the repository secrets, because they can change a workflow on a branch. Grant write access only by named exception, with a justification and a review date, and record it here.
 - Review the installed GitHub Apps and other integrations under **Settings → Integrations**. Each one must be limited to this repository and to the permissions it needs. Remove the ones that are not used.
 - The maintainer reviewed the installed GitHub Apps and integrations on 2026-11-27 and confirmed they are limited to this repository.
@@ -45,10 +45,10 @@ Rules:
 ## GitHub Actions
 
 - The default `GITHUB_TOKEN` is read-only and Actions cannot create or approve pull requests.
-- Every workflow declares `permissions` explicitly. `ci.yml` uses `contents: read`; the Discord workflow uses `permissions: {}`. The two AWS workflows declare `permissions: {}` at the top and grant `id-token: write` only to their `stage` job (`stage-terraform.yml` adds `contents: read` for the checkout).
+- Every workflow declares `permissions` explicitly. `ci.yml` uses `contents: read`. The two AWS workflows declare `permissions: {}` at the top and grant `id-token: write` only to their `stage` job (`stage-terraform.yml` adds `contents: read` for the checkout).
 - Third-party actions are allowed only from an explicit list (`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`, `aws-actions/configure-aws-credentials`) and must be pinned to a full commit SHA. GitHub enforces the SHA pinning.
-- Workflows from forks wait for maintainer approval when the author is a first-time contributor. Fork pull requests handled by `pull_request` workflows (CI) receive no secrets and a read-only token. The only exception is the Discord workflow: `pull_request_target` runs the workflow file from `main` with the secret available, which is safe only because it never runs pull request code.
-- `discord-pr-notifications.yml` uses `pull_request_target` and reads a repository secret. It never checks out or runs code from the pull request. No workflow may combine a secret with code from an untrusted pull request.
+- Workflows from forks wait for maintainer approval when the author is a first-time contributor. Fork pull requests handled by `pull_request` workflows (CI) receive no secrets and a read-only token.
+- No workflow uses `pull_request_target`, which runs with the repository secrets even for fork pull requests. No workflow may combine a secret with code from an untrusted pull request.
 - `aws-oidc-smoke.yml` and `stage-terraform.yml` are the only workflows that reach AWS. They run only from `main` (`stage-terraform.yml` on every push to `main` and by manual dispatch, `aws-oidc-smoke.yml` by manual dispatch), in the GitHub Environment `stage`, and they read only that environment's secrets. See [github-oidc-runbook.md](github-oidc-runbook.md).
 
 ### Environment `stage`
@@ -76,7 +76,6 @@ Record the name, purpose, scope, consumer, owner and rotation procedure. Never r
 
 | Name                  | Type   | Purpose                                              | Scope      | Consumer                                         | Owner         |
 | --------------------- | ------ | ---------------------------------------------------- | ---------- | ------------------------------------------------ | ------------- |
-| `DISCORD_WEBHOOK_URL` | Secret | Incoming webhook for pull request open/merge notices | Repository | `.github/workflows/discord-pr-notifications.yml` | `@jlucasgaspar` |
 | `AWS_ROLE_ARN` | Secret | ARN of the CI role assumed through OIDC | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 | `AWS_ACCOUNT_ID` | Secret | `certlab-stage` account ID, masked in logs and checked by the credentials action | Environment `stage` | `aws-oidc-smoke.yml`, `stage-terraform.yml` | `@jlucasgaspar` |
 | `TF_STATE_BUCKET` | Secret | Name of the Terraform state bucket | Environment `stage` | `stage-terraform.yml` | `@jlucasgaspar` |
@@ -92,17 +91,6 @@ Record the purpose, owner, plan and consumers of services outside GitHub. Never 
 | Service                     | Purpose                              | Plan | Owner           | Consumers                                                                 | Details                                          |
 | --------------------------- | ------------------------------------ | ---- | --------------- | ------------------------------------------------------------------------- | ------------------------------------------------ |
 | Neon (one stage project)    | PostgreSQL for the stage environment | Free | `@jlucasgaspar` | Stage Lambda (runtime, from phase 1.4) and the migration workflow (from phase 1.4) | [neon-stage-runbook.md](neon-stage-runbook.md) |
-
-### Rotating or revoking `DISCORD_WEBHOOK_URL`
-
-If the URL may have leaked (pasted in chat, an issue, a log or anywhere public), revoke it first. Deleting the webhook is what invalidates the old URL.
-
-1. In Discord, open the channel settings, then **Integrations → Webhooks**, and **delete** the old webhook.
-2. Create a new webhook in the same channel.
-3. Store the new URL with `gh secret set DISCORD_WEBHOOK_URL`, pasting it at the prompt so it stays out of shell history.
-4. Open a pull request and confirm that the notification arrives and the workflow log shows no URL.
-
-For a routine rotation without suspected exposure, create the new webhook and update the secret first, then delete the old webhook once the new one is confirmed. Do not rotate only to produce evidence.
 
 ## Periodic review
 
