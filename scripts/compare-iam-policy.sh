@@ -2,7 +2,9 @@
 # Compares two IAM policy documents by meaning, not by text: statements are matched by Sid, and
 # the order of statements, actions, resources and condition values is ignored, as is a single value
 # written as a string instead of a one-element list. Effect, principals, actions, resources and
-# conditions must match exactly. Prints the normalized difference and fails when they differ
+# conditions must match exactly. Each file must hold exactly one JSON policy document, otherwise the
+# comparison fails. Prints the normalized difference and fails when they differ; in that output,
+# every 12-digit number is shown as <12-digit-id>, so an account ID is never printed
 # (docs/github-oidc-runbook.md#verify-the-policy-in-the-console).
 #
 #   scripts/compare-iam-policy.sh <expected.json> <actual.json>
@@ -33,8 +35,18 @@ if (.Statement | type) != "array" then error("Statement must be a list") else . 
   }
 '
 
-expected="$(jq -S "$normalize" "$1")"
-actual="$(jq -S "$normalize" "$2")"
+# Exactly one JSON document per file, and it is an object with a Statement list. An empty file,
+# two documents or invalid JSON fails here instead of comparing as equal.
+read_policy() {
+  if ! jq -e -s 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1; then
+    printf 'compare-iam-policy: %s must hold exactly one JSON policy document.\n' "$1" >&2
+    exit 1
+  fi
+  jq -S "$normalize" "$1"
+}
+
+expected="$(read_policy "$1")"
+actual="$(read_policy "$2")"
 
 if [[ "$expected" == "$actual" ]]; then
   printf 'IAM policies are equivalent (%s statements).\n' "$(jq '.Statement | length' <<<"$expected")"
@@ -42,5 +54,5 @@ if [[ "$expected" == "$actual" ]]; then
 fi
 
 printf 'IAM policies differ (normalized, - expected, + actual):\n' >&2
-diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") >&2 || true
+diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") | sed -E 's/[0-9]{12}/<12-digit-id>/g' >&2 || true
 exit 1

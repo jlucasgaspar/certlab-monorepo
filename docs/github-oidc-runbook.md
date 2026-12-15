@@ -200,21 +200,29 @@ A change to the trust policy follows the same steps with `--trust`, in **IAM →
 
 ## Verify the policy in the console
 
-With the read-only profile, compare the policy in AWS with the one rendered from the code, after putting the placeholders back. Run it from the repository root, in bash. Nothing is printed except the result and, on a difference, the normalized lines that differ, already with placeholders. The temporary files hold no private value.
+With the read-only profile, compare the policy in AWS with the one rendered from the code. Run it from the repository root, in bash. The block replaces only the exact account ID of the profile and the exact name of the stage state bucket with the placeholders, so an ARN of another account or another bucket shows as a difference. It stops at the first error: a failed render, a failed read or a difference. Nothing is printed except the result and, on a difference, the normalized lines that differ, with every 12-digit number masked. The temporary files hold only placeholder documents and are removed at the end.
 
 ```sh
-export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-tmp="$(mktemp -d)"
-scripts/render-stage-ci-policy.sh > "$tmp/expected.json"
-aws iam get-role-policy --role-name stage-certlab-ci-deploy --policy-name stage-certlab-ci-deploy \
-  --query PolicyDocument --output json \
-  | sed -E 's/[0-9]{12}/<account-id>/g; s/stage-certlab-tfstate-[A-Za-z0-9-]+/<state-bucket>/g' > "$tmp/actual.json"
-scripts/compare-iam-policy.sh "$tmp/expected.json" "$tmp/actual.json"
-scripts/render-stage-ci-policy.sh --trust > "$tmp/expected-trust.json"
-aws iam get-role --role-name stage-certlab-ci-deploy --query Role.AssumeRolePolicyDocument --output json \
-  | sed -E 's/[0-9]{12}/<account-id>/g' > "$tmp/actual-trust.json"
-scripts/compare-iam-policy.sh "$tmp/expected-trust.json" "$tmp/actual-trust.json"
-rm -r "$tmp"
+(
+  set -euo pipefail
+  export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  account="$(aws sts get-caller-identity --query Account --output text)"
+  bucket="$(aws s3api list-buckets --output text \
+    --query "Buckets[?starts_with(Name, 'stage-certlab-tfstate-')].Name")"
+  [[ "$account" =~ ^[0-9]{12}$ ]] || { echo 'FAIL: account ID not read'; exit 1; }
+  [[ "$bucket" =~ ^stage-certlab-tfstate-[a-z0-9-]+$ ]] || { echo 'FAIL: expected exactly one state bucket'; exit 1; }
+  scripts/render-stage-ci-policy.sh > "$tmp/expected.json"
+  aws iam get-role-policy --role-name stage-certlab-ci-deploy --policy-name stage-certlab-ci-deploy \
+    --query PolicyDocument --output json \
+    | sed "s/${account}/<account-id>/g; s/${bucket}/<state-bucket>/g" > "$tmp/actual.json"
+  scripts/compare-iam-policy.sh "$tmp/expected.json" "$tmp/actual.json"
+  scripts/render-stage-ci-policy.sh --trust > "$tmp/expected-trust.json"
+  aws iam get-role --role-name stage-certlab-ci-deploy --query Role.AssumeRolePolicyDocument --output json \
+    | sed "s/${account}/<account-id>/g" > "$tmp/actual-trust.json"
+  scripts/compare-iam-policy.sh "$tmp/expected-trust.json" "$tmp/actual-trust.json"
+)
 ```
 
 Both comparisons must print `IAM policies are equivalent`. Also confirm that the role has no attached managed policy (`aws iam list-attached-role-policies --role-name stage-certlab-ci-deploy` returns an empty list) and only this inline policy.
