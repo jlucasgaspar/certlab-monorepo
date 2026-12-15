@@ -76,7 +76,9 @@ This was a one-time exceptional procedure and already ran. The maintainer runs i
    There is nothing to create. The apply writes an empty state and takes and releases the lock, which proves the backend works.
 8. Share only a sanitized result in the pull request or issue: which steps ran, the date and that the plan had no unexpected change. Never share the bucket name, account ID, state or plan files.
 
-An agent can then verify the bucket read-only with the `certlab-stage-read` profile: versioning, encryption, public access block, ownership controls, the TLS-only policy and the tags.
+An agent can then verify the bucket read-only with the `certlab-stage-read` profile: versioning, encryption, public access block, ownership controls, the bucket policy and the tags.
+
+In the bucket policy, `DenyInsecureTransport` denies every request without TLS, and `DenyPresignedStateDownloads` denies downloading the stage and bootstrap state objects through a presigned URL. Terraform and the AWS CLI sign the request header instead, so CI and the maintainer keep their access. The S3 console's **Open** action creates a presigned URL, so it returns `AccessDenied` on those objects; read a state version with the AWS CLI instead.
 
 ## Recovery
 

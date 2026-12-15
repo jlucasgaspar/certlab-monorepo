@@ -71,6 +71,31 @@ data "aws_iam_policy_document" "state" {
       values   = ["false"]
     }
   }
+
+  # A presigned URL carries its own authorization, so anyone who holds the link can download the
+  # state while it is valid. Terraform and the AWS CLI sign requests in the Authorization header,
+  # which this statement does not affect. The keys match the backend keys of bootstrap/stage and
+  # envs/stage.
+  statement {
+    sid     = "DenyPresignedStateDownloads"
+    effect  = "Deny"
+    actions = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = [
+      "${aws_s3_bucket.state.arn}/envs/stage/terraform.tfstate",
+      "${aws_s3_bucket.state.arn}/bootstrap/stage/terraform.tfstate",
+    ]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "s3:authType"
+      values   = ["REST-QUERY-STRING"]
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "state" {
