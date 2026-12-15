@@ -6,18 +6,23 @@
 # comparison fails. Prints the normalized difference and fails when they differ
 # (docs/github-oidc-runbook.md#verify-the-policy-in-the-console).
 #
-# Every line it prints goes through the same mask, which is also available on its own for other
-# output, such as AWS CLI errors: bucket names in S3 ARNs become <bucket>, stage state bucket
-# names become <state-bucket>, and then any remaining 12-digit number becomes <12-digit-id>. The
-# bucket rules run first, so a bucket name is hidden whole even when it contains digits.
+# Every line of the difference goes through the same mask, which is also available on its own for
+# other output, such as AWS CLI errors. It first runs scripts/redact-terraform-output.sh, which
+# replaces the HTTP API id shapes it knows with ***. Then bucket names in S3 ARNs become <bucket>,
+# stage state bucket names become <state-bucket>, and any remaining 12-digit number becomes
+# <12-digit-id>. The bucket rules run before the number rule, so a bucket name is hidden whole even
+# when it contains digits. The mask only knows these shapes, so a difference can still show another
+# private value: treat the output after a difference as private.
 #
 #   scripts/compare-iam-policy.sh <expected.json> <actual.json>
 #   <command> 2>&1 | scripts/compare-iam-policy.sh --mask
 
 set -euo pipefail
 
+redact_api_ids="$(dirname "${BASH_SOURCE[0]}")/redact-terraform-output.sh"
+
 mask() {
-  sed -E \
+  "$redact_api_ids" | sed -E \
     -e 's#arn:aws:s3:::[a-z0-9][a-z0-9.-]*#arn:aws:s3:::<bucket>#g' \
     -e 's/stage-certlab-tfstate-[a-z0-9]+/<state-bucket>/g' \
     -e 's/[0-9]{12}/<12-digit-id>/g'
@@ -29,7 +34,7 @@ if [[ $# -eq 1 && "$1" == --mask ]]; then
 fi
 
 if [[ $# -ne 2 ]]; then
-  printf 'Usage: %s <expected.json> <actual.json> | --mask\n' "$0" >&2
+  printf 'Usage: scripts/compare-iam-policy.sh <expected.json> <actual.json> | --mask\n' >&2
   exit 2
 fi
 
@@ -54,20 +59,21 @@ if (.Statement | type) != "array" then error("Statement must be a list") else . 
 
 # Exactly one JSON document per file, and it is an object with a Statement list. An empty file,
 # two documents or invalid JSON fails here instead of comparing as equal.
+# The first argument names the file in diagnostics, because a path can be private.
 read_policy() {
-  if ! jq -e -s 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1; then
-    printf 'compare-iam-policy: %s must hold exactly one JSON policy document.\n' "$1" >&2
+  if ! jq -e -s 'length == 1 and (.[0] | type == "object")' "$2" >/dev/null 2>&1; then
+    printf 'compare-iam-policy: the %s file must hold exactly one JSON policy document.\n' "$1" >&2
     exit 1
   fi
   # jq errors quote the offending value, which can be private, so print a fixed message instead.
-  if ! jq -S "$normalize" "$1" 2>/dev/null; then
-    printf 'compare-iam-policy: %s is not a policy document in the expected shape.\n' "$1" >&2
+  if ! jq -S "$normalize" "$2" 2>/dev/null; then
+    printf 'compare-iam-policy: the %s file is not a policy document in the expected shape.\n' "$1" >&2
     exit 1
   fi
 }
 
-expected="$(read_policy "$1")"
-actual="$(read_policy "$2")"
+expected="$(read_policy expected "$1")"
+actual="$(read_policy actual "$2")"
 
 if [[ "$expected" == "$actual" ]]; then
   printf 'IAM policies are equivalent (%s statements).\n' "$(jq '.Statement | length' <<<"$expected")"

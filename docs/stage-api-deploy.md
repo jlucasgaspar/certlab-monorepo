@@ -129,7 +129,7 @@ Cookies in phase 1.4 need the API and the future web UI of stage to share the sa
 
 ### Domain pieces
 
-The domain has five pieces, in dependency order. To recreate one, follow the same order from that piece on. When the certificate itself must be recreated, pieces 1 and 3 are both in the code, so one apply creates the certificate and then waits up to 10 minutes for `ISSUED`: as soon as the certificate exists, read its validation record with the [read-only commands below](#validation-record) and create the piece 2 record in Cloudflare within that wait. If the wait times out first, create the record, check `dig` and `ISSUED`, then dispatch `Stage Terraform` again, first without apply and then with the [reviewed plan digest](#reviewed-plan-digest). Every merge to `main` applies (see [Triggers](#triggers)), so a change to an AWS piece is its own pull request, merged only when the piece before it is in place. Every widening of the CI policy follows the usual order: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
+The domain has five pieces, in dependency order. To recreate one, follow the same order from that piece on. To recreate the certificate, follow [Replace the certificate](#replace-the-certificate): ACM does not delete a certificate that the custom domain uses. Every merge to `main` applies (see [Triggers](#triggers)), so a change to an AWS piece is its own pull request, merged only when the piece before it is in place. Every widening of the CI policy follows the usual order: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
 
 | Piece | Who | What | Check |
 |---|---|---|---|
@@ -147,29 +147,58 @@ aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.c
 
 ### Validation record
 
-The apply log of piece 1 prints `api_certificate_validation_records` under `Outputs:` (public values: the record becomes public DNS anyway). The maintainer can also read it, and later the status, with the read-only profile:
+Terraform prints outputs only at the end of a successful apply. While an apply waits for `ISSUED`, and after that wait times out, the log has no `Outputs:` yet, so read the record directly from ACM. This read-only block works in every case. It drops any exported AWS credentials and passes `--profile certlab-stage-read` to every call. It picks the newest certificate for `api.stage.certlab.app` that is `PENDING_VALIDATION` or `ISSUED`, which is the one of the latest attempt, because an older certificate can still exist. It prints the certificate state and checks the record in public DNS. The certificate ARN contains the account ID, so it stays in a variable and is never printed, and AWS CLI errors go through the mask of `scripts/compare-iam-policy.sh`. Run it from the repository root, in bash:
 
 ```sh
-export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-CERT_ARN="$(aws acm list-certificates \
-  --query "CertificateSummaryList[?DomainName=='api.stage.certlab.app'].CertificateArn | [0]" --output text)"
-aws acm describe-certificate --certificate-arn "$CERT_ARN" \
-  --query 'Certificate.{status:Status,renewal:RenewalEligibility,record:DomainValidationOptions[0].ResourceRecord}'
-RECORD_NAME='paste the name from the output'
-dig CNAME "$RECORD_NAME" +short
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read --region us-east-1 --output json "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  cert_arn="$(aws_read acm list-certificates --certificate-statuses PENDING_VALIDATION ISSUED |
+    jq -r '[.CertificateSummaryList[] | select(.DomainName == "api.stage.certlab.app")]
+      | sort_by(.CreatedAt) | last | .CertificateArn // empty')"
+  [[ -n "$cert_arn" ]] || { echo 'No pending or issued certificate for api.stage.certlab.app.' >&2; exit 1; }
+  certificate="$(aws_read acm describe-certificate --certificate-arn "$cert_arn" | jq -c '.Certificate | {
+    status: .Status, renewal: .RenewalEligibility, inUse: ((.InUseBy // []) | length > 0),
+    name: .DomainValidationOptions[0].ResourceRecord.Name,
+    value: .DomainValidationOptions[0].ResourceRecord.Value}')"
+  jq . <<<"$certificate"
+  IFS=$'\t' read -r name value < <(jq -r '[.name // "", .value // ""] | @tsv' <<<"$certificate")
+  [[ -n "$name" ]] || { echo 'ACM has not published the validation record yet; run again in a minute.' >&2; exit 1; }
+  if [[ "$(dig CNAME "$name" +short)" == "$value" ]]; then
+    echo 'The validation record resolves to the ACM value.'
+  else
+    echo 'The validation record does not resolve to the ACM value yet.' >&2
+    exit 1
+  fi
+)
 ```
 
-Keep `CERT_ARN` in the shell: it contains the account ID. `dig` must return the value of the output, and the status must be `ISSUED`, before the pull request of piece 3 is merged. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
+The printed `name` and `value` are the piece 2 record (public values: the record becomes public DNS anyway). Before the pull request of piece 3 is merged, the block must report that the record resolves, with the status `ISSUED`. After a successful apply, the output `api_certificate_validation_records` shows the same record. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
 
 ### Custom domain target
 
 The target of the `api.stage` CNAME is the API Gateway domain name of the custom domain, `d-<id>.execute-api.us-east-1.amazonaws.com`. The output `api_domain_target` is sensitive, so the apply log prints `<sensitive>`; the log redaction would also rewrite the `execute-api` host name. Read it in the console (**API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → API Gateway domain name**, in `us-east-1`) or with the read-only profile:
 
 ```sh
-export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-aws apigatewayv2 get-domain-name --domain-name api.stage.certlab.app \
-  --query '{target:DomainNameConfigurations[0].ApiGatewayDomainName,status:DomainNameConfigurations[0].DomainNameStatus}'
-aws apigatewayv2 get-api-mappings --domain-name api.stage.certlab.app --query 'Items[].{key:ApiMappingKey,stage:Stage}'
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read --region us-east-1 "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  aws_read apigatewayv2 get-domain-name --domain-name api.stage.certlab.app \
+    --query '{target:DomainNameConfigurations[0].ApiGatewayDomainName,status:DomainNameConfigurations[0].DomainNameStatus}'
+  aws_read apigatewayv2 get-api-mappings --domain-name api.stage.certlab.app --query 'Items[].{key:ApiMappingKey,stage:Stage}'
+)
 ```
 
 Expect the status `AVAILABLE` and one mapping with an empty key and the stage `$default`. The target becomes public DNS with the CNAME and is not the HTTP API id, which still stays out of issues and pull requests. After piece 4, check the record and the API through the domain:
@@ -180,6 +209,29 @@ curl -s -i https://api.stage.certlab.app/health 2>/dev/null
 ```
 
 `dig` must return the target, and `curl` must show `HTTP/2 200`, an `X-Request-ID` header and `{"status":"ok"}`.
+
+### Replace the certificate
+
+ACM rejects deleting a certificate while the custom domain uses it. The custom domain changes its certificate in place, so the plan never lists the domain as a dependent to delete with the certificate. A plan that replaces `aws_acm_certificate.api` is blocked by the [deletion guard](#deletion-guard), and the maintainer moves the domain off the old certificate before deleting it. `aws_acm_certificate_validation.api` is a Terraform waiter with no object in AWS, so there is nothing to delete for it in the console. Agents never run these steps.
+
+Follow [Delete and recreate a resource](#delete-and-recreate-a-resource): hold the runs (its step 2), then replace its step 3 with one of the two sequences below, and end with its steps 4 and 5 (reviewed plan, then apply with the digest). The console steps run as `admin` with `certlab-stage-read-write` on `certlab-stage`, in `us-east-1`.
+
+**Swap first, when the custom domain stays.** Stage keeps answering.
+
+1. **ACM → Request** a public certificate for `api.stage.certlab.app` with DNS validation. This temporary certificate stays outside Terraform.
+2. Run the [validation record](#validation-record) block: the newest certificate is now the temporary one. If its record differs from the piece 2 record, add it in Cloudflare too, keeping the existing one. Run the block again until it reports `ISSUED` and a resolving record.
+3. **API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → Edit**: choose the temporary certificate and save. The domain keeps its target host name, so the piece 4 record does not change. Check the domain with the commands of [Custom domain target](#custom-domain-target).
+4. Delete the old certificate in ACM. ACM can take a few minutes to show it as no longer in use.
+5. In step 4 of the procedure, the reviewed plan creates `aws_acm_certificate.api` and `aws_acm_certificate_validation.api` and updates the domain in place to the new certificate, with `0 to destroy`. If it still lists the waiter as replaced, [forget](#forget-a-resource) the waiter first. While the apply of step 5 waits for `ISSUED`, run the validation record block again (the newest certificate is now the one of Terraform) and add its record in Cloudflare if it differs.
+6. After the apply, delete the temporary certificate in ACM, and remove from Cloudflare any validation record that no remaining certificate uses.
+
+**Domain recreated, when the custom domain is replaced too or no temporary certificate can be issued.** Stage stops answering on `api.stage.certlab.app` from step 1 until step 3.
+
+1. Delete the API mapping, then the custom domain `api.stage.certlab.app`, then the old certificate.
+2. In step 4 of the procedure, the reviewed plan creates the certificate, the waiter, the domain and the mapping, with `0 to destroy`. While the apply of step 5 waits for `ISSUED`, run the validation record block and fix the piece 2 record in Cloudflare if it changed. If the wait times out, fix the record, run the block until it reports `ISSUED` and a resolving record, then repeat steps 4 and 5 of the procedure.
+3. The new domain has a new target host name: read it in [Custom domain target](#custom-domain-target) and update the piece 4 `CNAME` in Cloudflare.
+
+Both sequences end with the checks of pieces 2 to 4 in the [table](#domain-pieces), run with the [validation record](#validation-record) block and the commands of [Custom domain target](#custom-domain-target). The smoke test must pass, and the next plan must show no change.
 
 ## Technical defaults and cost
 
