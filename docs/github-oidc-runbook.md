@@ -200,7 +200,7 @@ A change to the trust policy follows the same steps with `--trust`, in **IAM →
 
 ## Verify the policy in the console
 
-With the read-only profile, compare the policy in AWS with the one rendered from the code. Run it from the repository root, in bash. The block drops any exported AWS credentials and passes `--profile certlab-stage-read` to every call, so it always reads `certlab-stage`. It replaces only the exact account ID of that profile and the exact name of the stage state bucket with the placeholders, so an ARN of another account or another bucket shows as a difference. It stops at the first error: a failed render, a failed read or a difference. Nothing private is printed: the normalized difference and any AWS CLI error show 12-digit numbers as `<12-digit-id>`, state bucket names as `<state-bucket>` and any other bucket in an S3 ARN as `<bucket>`. The temporary files hold only placeholder documents and are removed at the end.
+With the read-only profile, compare the policies in AWS with the ones rendered from the code. Run it from the repository root, in bash. The block drops any exported AWS credentials and passes `--profile certlab-stage-read` to every call, so it always reads `certlab-stage`. It puts the exact account ID of that profile and the exact name of the stage state bucket into the rendered documents, in place of their unique placeholders, and compares them with the documents read from AWS as they are, so an ARN of another account or another bucket shows as a difference. It also checks that the role has only this inline policy and no attached managed policy. It stops at the first error: a failed render, a failed read, a difference or an unexpected policy list. Nothing private is printed: the difference and every AWS CLI error go through the mask of `scripts/compare-iam-policy.sh`. The documents with real values exist only in a private temporary directory, removed at the end.
 
 ```sh
 (
@@ -209,30 +209,39 @@ With the read-only profile, compare the policy in AWS with the one rendered from
   export AWS_REGION=us-east-1
   tmp="$(mktemp -d)"
   trap 'rm -r "$tmp"' EXIT
-  mask() { sed -E 's/[0-9]{12}/<12-digit-id>/g; s/stage-certlab-tfstate-[A-Za-z0-9-]+/<state-bucket>/g; s#arn:aws:s3:::[^/"<]+#arn:aws:s3:::<bucket>#g'; }
   # Read-only call with the stage profile; on failure, print the error masked.
   aws_read() {
-    aws --profile certlab-stage-read "$@" 2>"$tmp/error" || { mask <"$tmp/error" >&2; return 1; }
+    aws --profile certlab-stage-read "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
   }
   account="$(aws_read sts get-caller-identity --query Account --output text)"
   bucket="$(aws_read s3api list-buckets --output text \
     --query "Buckets[?starts_with(Name, 'stage-certlab-tfstate-')].Name")"
   [[ "$account" =~ ^[0-9]{12}$ ]] || { echo 'FAIL: account ID not read'; exit 1; }
-  [[ "$bucket" =~ ^stage-certlab-tfstate-[a-z0-9-]+$ ]] || { echo 'FAIL: expected exactly one state bucket'; exit 1; }
-  scripts/render-stage-ci-policy.sh > "$tmp/expected.json"
+  [[ "$bucket" =~ ^stage-certlab-tfstate-[a-z0-9]{8,24}$ ]] || { echo 'FAIL: expected exactly one state bucket'; exit 1; }
+  # Real values in place of the placeholders of the rendered documents.
+  fill() {
+    jq --arg account "$account" --arg bucket "$bucket" \
+      'walk(if type == "string" then gsub("<account-id>"; $account) | gsub("<state-bucket>"; $bucket) else . end)'
+  }
+  scripts/render-stage-ci-policy.sh | fill > "$tmp/expected.json"
   aws_read iam get-role-policy --role-name stage-certlab-ci-deploy --policy-name stage-certlab-ci-deploy \
-    --query PolicyDocument --output json \
-    | sed "s/${account}/<account-id>/g; s/${bucket}/<state-bucket>/g" > "$tmp/actual.json"
+    --query PolicyDocument --output json > "$tmp/actual.json"
   scripts/compare-iam-policy.sh "$tmp/expected.json" "$tmp/actual.json"
-  scripts/render-stage-ci-policy.sh --trust > "$tmp/expected-trust.json"
+  scripts/render-stage-ci-policy.sh --trust | fill > "$tmp/expected-trust.json"
   aws_read iam get-role --role-name stage-certlab-ci-deploy \
-    --query Role.AssumeRolePolicyDocument --output json \
-    | sed "s/${account}/<account-id>/g" > "$tmp/actual-trust.json"
+    --query Role.AssumeRolePolicyDocument --output json > "$tmp/actual-trust.json"
   scripts/compare-iam-policy.sh "$tmp/expected-trust.json" "$tmp/actual-trust.json"
+  inline="$(aws_read iam list-role-policies --role-name stage-certlab-ci-deploy --query 'PolicyNames' --output json | jq -c .)"
+  attached="$(aws_read iam list-attached-role-policies --role-name stage-certlab-ci-deploy \
+    --query 'length(AttachedPolicies)' --output json)"
+  [[ "$inline" == '["stage-certlab-ci-deploy"]' && "$attached" == 0 ]] ||
+    { echo 'FAIL: expected only the inline policy stage-certlab-ci-deploy and no attached policy'; exit 1; }
+  echo 'Role policies: only the inline policy, no attached policy.'
 )
 ```
 
-Both comparisons must print `IAM policies are equivalent`. Also confirm that the role has no attached managed policy (`aws iam list-attached-role-policies --role-name stage-certlab-ci-deploy` returns an empty list) and only this inline policy.
+The block must print `IAM policies are equivalent` twice and the role policies line.
 
 ## Recreate the federation (administrator, recovery)
 

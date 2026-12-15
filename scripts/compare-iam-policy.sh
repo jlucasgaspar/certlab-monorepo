@@ -3,17 +3,33 @@
 # the order of statements, actions, resources and condition values is ignored, as is a single value
 # written as a string instead of a one-element list. Effect, principals, actions, resources and
 # conditions must match exactly. Each file must hold exactly one JSON policy document, otherwise the
-# comparison fails. Prints the normalized difference and fails when they differ; in that output,
-# every 12-digit number is shown as <12-digit-id>, every stage state bucket name as <state-bucket>
-# and any other bucket in an S3 ARN as <bucket>, so no private value is printed
+# comparison fails. Prints the normalized difference and fails when they differ
 # (docs/github-oidc-runbook.md#verify-the-policy-in-the-console).
 #
+# Every line it prints goes through the same mask, which is also available on its own for other
+# output, such as AWS CLI errors: bucket names in S3 ARNs become <bucket>, stage state bucket
+# names become <state-bucket>, and then any remaining 12-digit number becomes <12-digit-id>. The
+# bucket rules run first, so a bucket name is hidden whole even when it contains digits.
+#
 #   scripts/compare-iam-policy.sh <expected.json> <actual.json>
+#   <command> 2>&1 | scripts/compare-iam-policy.sh --mask
 
 set -euo pipefail
 
+mask() {
+  sed -E \
+    -e 's#arn:aws:s3:::[a-z0-9][a-z0-9.-]*#arn:aws:s3:::<bucket>#g' \
+    -e 's/stage-certlab-tfstate-[a-z0-9]+/<state-bucket>/g' \
+    -e 's/[0-9]{12}/<12-digit-id>/g'
+}
+
+if [[ $# -eq 1 && "$1" == --mask ]]; then
+  mask
+  exit 0
+fi
+
 if [[ $# -ne 2 ]]; then
-  printf 'Usage: %s <expected.json> <actual.json>\n' "$0" >&2
+  printf 'Usage: %s <expected.json> <actual.json> | --mask\n' "$0" >&2
   exit 2
 fi
 
@@ -55,6 +71,5 @@ if [[ "$expected" == "$actual" ]]; then
 fi
 
 printf 'IAM policies differ (normalized, - expected, + actual):\n' >&2
-diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") |
-  sed -E 's/[0-9]{12}/<12-digit-id>/g; s/stage-certlab-tfstate-[A-Za-z0-9-]+/<state-bucket>/g; s#arn:aws:s3:::[^/"<]+#arn:aws:s3:::<bucket>#g' >&2 || true
+diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") | mask >&2 || true
 exit 1
