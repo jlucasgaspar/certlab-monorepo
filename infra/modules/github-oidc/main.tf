@@ -352,16 +352,30 @@ data "aws_iam_policy_document" "permissions" {
     actions   = ["apigateway:POST"]
     resources = ["${local.api_gateway_arn_prefix}/domainnames"]
 
+    # Both keys are multivalued (ArrayOfString), so they need ForAllValues. ForAllValues alone also
+    # matches a request without the key, so the Null checks make both keys required.
     condition {
-      test     = "StringEquals"
+      test     = "ForAllValues:StringEquals"
       variable = "apigateway:Request/EndpointType"
       values   = ["REGIONAL"]
     }
 
     condition {
-      test     = "StringEquals"
+      test     = "ForAllValues:StringEquals"
       variable = "apigateway:Request/SecurityPolicy"
       values   = ["TLS_1_2"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "apigateway:Request/EndpointType"
+      values   = ["false"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "apigateway:Request/SecurityPolicy"
+      values   = ["false"]
     }
   }
 
