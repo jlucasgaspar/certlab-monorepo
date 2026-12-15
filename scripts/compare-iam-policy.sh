@@ -59,7 +59,11 @@ read_policy() {
     printf 'compare-iam-policy: %s must hold exactly one JSON policy document.\n' "$1" >&2
     exit 1
   fi
-  jq -S "$normalize" "$1"
+  # jq errors quote the offending value, which can be private, so print a fixed message instead.
+  if ! jq -S "$normalize" "$1" 2>/dev/null; then
+    printf 'compare-iam-policy: %s is not a policy document in the expected shape.\n' "$1" >&2
+    exit 1
+  fi
 }
 
 expected="$(read_policy "$1")"

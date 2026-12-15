@@ -129,7 +129,7 @@ Cookies in phase 1.4 need the API and the future web UI of stage to share the sa
 
 ### Domain pieces
 
-The domain has five pieces, in dependency order. To recreate one, follow the same order from that piece on. Every merge to `main` applies (see [Triggers](#triggers)), so a change to an AWS piece is its own pull request, merged only when the piece before it is in place. Every widening of the CI policy follows the usual order: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
+The domain has five pieces, in dependency order. To recreate one, follow the same order from that piece on. When the certificate itself must be recreated, pieces 1 and 3 are both in the code, so one apply creates the certificate and then waits up to 10 minutes for `ISSUED`: as soon as the certificate exists, read its validation record with the [read-only commands below](#validation-record) and create the piece 2 record in Cloudflare within that wait. If the wait times out first, create the record, check `dig` and `ISSUED`, then dispatch `Stage Terraform` again, first without apply and then with the [reviewed plan digest](#reviewed-plan-digest). Every merge to `main` applies (see [Triggers](#triggers)), so a change to an AWS piece is its own pull request, merged only when the piece before it is in place. Every widening of the CI policy follows the usual order: pull request reviewed, the maintainer applies the policy rendered by the code in the console, then the merge.
 
 | Piece | Who | What | Check |
 |---|---|---|---|
@@ -145,7 +145,9 @@ The domain has five pieces, in dependency order. To recreate one, follow the sam
 aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
 ```
 
-**Validation record.** The apply log of piece 1 prints `api_certificate_validation_records` under `Outputs:` (public values: the record becomes public DNS anyway). The maintainer can also read it, and later the status, with the read-only profile:
+### Validation record
+
+The apply log of piece 1 prints `api_certificate_validation_records` under `Outputs:` (public values: the record becomes public DNS anyway). The maintainer can also read it, and later the status, with the read-only profile:
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
@@ -384,9 +386,9 @@ sleep 600
 
 # The unknown path left no line with its marker, and no invocation report in its interval.
 aws logs filter-log-events --log-group-name "$LOG_GROUP" --start-time "$T1" \
-  --filter-pattern "\"${MARK}-nope\"" --query 'length(events)'          # expect 0
+  --filter-pattern "\"${MARK}-nope\"" --query 'length(events)' --output json  # expect 0
 aws logs filter-log-events --log-group-name "$LOG_GROUP" --start-time "$T1" --end-time "$T2" \
-  --filter-pattern '"REPORT"' --query 'length(events)'                  # expect 0
+  --filter-pattern '"REPORT"' --query 'length(events)' --output json          # expect 0
 ```
 
 `curl -S` (or `-sS`) prints the URL in its error messages, for example `Could not resolve host`, so these commands use `-s` and send curl's own errors to `/dev/null`. If a call returns nothing, check the status code with `-w` before anything else, and never paste a raw curl error.
