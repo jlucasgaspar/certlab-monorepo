@@ -8,4 +8,5 @@ module "github_oidc" {
   state_bucket_name = var.state_bucket_name
   state_key         = "envs/stage/terraform.tfstate"
   api_name          = local.api_name
+  api_domain_name   = local.api_domain_name
 }
