@@ -147,39 +147,76 @@ aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.c
 
 ### Validation record
 
-Terraform prints outputs only at the end of a successful apply. While an apply waits for `ISSUED`, and after that wait times out, the log has no `Outputs:` yet, so read the record directly from ACM. This read-only block works in every case. It drops any exported AWS credentials and passes `--profile certlab-stage-read` to every call. It picks the newest certificate for `api.stage.certlab.app` that is `PENDING_VALIDATION` or `ISSUED`, which is the one of the latest attempt, because an older certificate can still exist. It prints the certificate state and checks the record in public DNS. The certificate ARN contains the account ID, so it stays in a variable and is never printed, and AWS CLI errors go through the mask of `scripts/compare-iam-policy.sh`. Run it from the repository root, in bash:
+Terraform prints outputs only at the end of a successful apply. While an apply waits for `ISSUED`, and after that wait times out, the log has no `Outputs:` yet, so read the record directly from ACM. An older certificate for the same name can still exist, so the block below never guesses which one is current: it reports only the certificate created after the attempt started.
+
+1. Right before the action that creates the certificate (the console request, or the dispatch whose apply creates it), record the start of the attempt in the shell where you will run the block: `export ATTEMPT_STARTED="$(date -u +%s)"`.
+2. Run the block from the repository root, in bash. It drops any exported AWS credentials and passes `--profile certlab-stage-read` to every call. It lists every certificate for `api.stage.certlab.app`, in any status, with the first 8 characters of its certificate ID (the **Certificate ID** column of the ACM console), its creation time, its status, whether it is in use, and whether it belongs to this attempt. Then it describes the certificate of this attempt and checks its validation record in public DNS.
+3. It succeeds only when exactly one certificate was created since `ATTEMPT_STARTED`, that certificate is `ISSUED` and its record resolves to the ACM value. Otherwise it fails and prints why; `FAILED` and `VALIDATION_TIMED_OUT` never become `ISSUED`, so they need a new attempt.
+
+The ARN contains the account ID, so it stays in a variable and is never printed, and AWS CLI errors go through the mask of `scripts/compare-iam-policy.sh`. The short IDs stay in your terminal, like the custom domain target: they are not needed in issues or pull requests.
 
 ```sh
 (
   set -euo pipefail
   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  [[ "${ATTEMPT_STARTED:-}" =~ ^[0-9]+$ ]] ||
+    { echo 'Run export ATTEMPT_STARTED="$(date -u +%s)" right before the attempt starts.' >&2; exit 1; }
   tmp="$(mktemp -d)"
   trap 'rm -r "$tmp"' EXIT
   aws_read() {
     aws --profile certlab-stage-read --region us-east-1 --output json "$@" 2>"$tmp/error" ||
       { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
   }
-  cert_arn="$(aws_read acm list-certificates --certificate-statuses PENDING_VALIDATION ISSUED |
-    jq -r '[.CertificateSummaryList[] | select(.DomainName == "api.stage.certlab.app")]
-      | sort_by(.CreatedAt) | last | .CertificateArn // empty')"
-  [[ -n "$cert_arn" ]] || { echo 'No pending or issued certificate for api.stage.certlab.app.' >&2; exit 1; }
+  # Every status and key type, so no certificate for the name is left out of the list.
+  certificates="$(aws_read acm list-certificates \
+    --certificate-statuses PENDING_VALIDATION ISSUED INACTIVE EXPIRED VALIDATION_TIMED_OUT REVOKED FAILED \
+    --includes keyTypes=RSA_2048,RSA_3072,RSA_4096,EC_prime256v1,EC_secp384r1,EC_secp521r1 |
+    jq --argjson since "$ATTEMPT_STARTED" '
+      # CreatedAt is ISO 8601 with an offset, or epoch seconds with cli_timestamp_format = wire.
+      # Anything else stops the block instead of hiding the certificate.
+      def epoch: if type == "number" then floor else
+        [capture("^(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$")]
+        | if length == 1 then .[0] else error("unreadable CreatedAt") end
+        | (.t + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else
+            (if .z[0:1] == "-" then -1 else 1 end) * ((.z[1:3] | tonumber) * 3600 + (.z[-2:] | tonumber) * 60) end)
+        end;
+      [.CertificateSummaryList[] | select(.DomainName == "api.stage.certlab.app")
+        | {arn: .CertificateArn, id: (.CertificateArn | split("/") | last | .[0:8]), created: .CreatedAt,
+           at: (.CreatedAt | epoch), status: .Status, inUse: (.InUse // false)}
+        | .attempt = (.at >= $since)]
+      | sort_by(.at)')"
+  jq -r '.[] | [.id, (.created | tostring), .status, (if .inUse then "in use" else "not in use" end),
+    (if .attempt then "this attempt" else "earlier" end)] | @tsv' <<<"$certificates"
+  count="$(jq '[.[] | select(.attempt)] | length' <<<"$certificates")"
+  [[ "$count" -gt 0 ]] || { echo 'No certificate created since the attempt started yet; run again in a minute.' >&2; exit 1; }
+  [[ "$count" -eq 1 ]] ||
+    { echo "$count certificates were created since the attempt started; tell them apart by ID in the console first." >&2; exit 1; }
+  cert_arn="$(jq -r '.[] | select(.attempt) | .arn' <<<"$certificates")"
   certificate="$(aws_read acm describe-certificate --certificate-arn "$cert_arn" | jq -c '.Certificate | {
     status: .Status, renewal: .RenewalEligibility, inUse: ((.InUseBy // []) | length > 0),
     name: .DomainValidationOptions[0].ResourceRecord.Name,
     value: .DomainValidationOptions[0].ResourceRecord.Value}')"
+  [[ -n "$certificate" ]] || { echo 'Could not read the certificate of this attempt.' >&2; exit 1; }
   jq . <<<"$certificate"
-  IFS=$'\t' read -r name value < <(jq -r '[.name // "", .value // ""] | @tsv' <<<"$certificate")
+  IFS=$'\t' read -r status name value < <(jq -r '[.status, .name // "", .value // ""] | @tsv' <<<"$certificate")
+  case "$status" in
+    ISSUED | PENDING_VALIDATION) ;;
+    *) echo "The certificate of this attempt is $status and will not become ISSUED; start a new attempt." >&2; exit 1 ;;
+  esac
   [[ -n "$name" ]] || { echo 'ACM has not published the validation record yet; run again in a minute.' >&2; exit 1; }
-  if [[ "$(dig CNAME "$name" +short)" == "$value" ]]; then
-    echo 'The validation record resolves to the ACM value.'
-  else
-    echo 'The validation record does not resolve to the ACM value yet.' >&2
+  if [[ "$(dig CNAME "$name" +short)" != "$value" ]]; then
+    echo "The certificate of this attempt is $status, and its validation record does not resolve to the ACM value yet." >&2
     exit 1
   fi
+  if [[ "$status" != ISSUED ]]; then
+    echo 'The validation record resolves; the certificate of this attempt is still PENDING_VALIDATION. Run again in a minute.' >&2
+    exit 1
+  fi
+  echo 'The certificate of this attempt is ISSUED, and its validation record resolves to the ACM value.'
 )
 ```
 
-The printed `name` and `value` are the piece 2 record (public values: the record becomes public DNS anyway). Before the pull request of piece 3 is merged, the block must report that the record resolves, with the status `ISSUED`. After a successful apply, the output `api_certificate_validation_records` shows the same record. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
+The printed `name` and `value` are the piece 2 record (public values: the record becomes public DNS anyway). Before the pull request of piece 3 is merged, the block must succeed. After a successful apply, the output `api_certificate_validation_records` shows the same record. The certificate is not exportable, and ACM renews it automatically while it is in use and the validation record resolves.
 
 ### Custom domain target
 
@@ -216,20 +253,26 @@ ACM rejects deleting a certificate while the custom domain uses it. The custom d
 
 Follow [Delete and recreate a resource](#delete-and-recreate-a-resource): hold the runs (its step 2), then replace its step 3 with one of the two sequences below, and end with its steps 4 and 5 (reviewed plan, then apply with the digest). The console steps run as `admin` with `certlab-stage-read-write` on `certlab-stage`, in `us-east-1`.
 
+Before you delete any certificate, identify it in the list that the [validation record](#validation-record) block prints, by the first 8 characters of its certificate ID, and match that ID in **ACM → List certificates**. Delete only a certificate that the list shows as `not in use` and as `earlier`, never the one of the current attempt.
+
+In both sequences, if the wait of an apply for `ISSUED` times out, the certificate of that attempt already exists: keep the same `ATTEMPT_STARTED`, fix the record in Cloudflare, run the block until it succeeds, then repeat steps 4 and 5 of the procedure (a new plan, a new digest).
+
 **Swap first, when the custom domain stays.** Stage keeps answering.
 
-1. **ACM → Request** a public certificate for `api.stage.certlab.app` with DNS validation. This temporary certificate stays outside Terraform.
-2. Run the [validation record](#validation-record) block: the newest certificate is now the temporary one. If its record differs from the piece 2 record, add it in Cloudflare too, keeping the existing one. Run the block again until it reports `ISSUED` and a resolving record.
-3. **API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → Edit**: choose the temporary certificate and save. The domain keeps its target host name, so the piece 4 record does not change. Check the domain with the commands of [Custom domain target](#custom-domain-target).
-4. Delete the old certificate in ACM. ACM can take a few minutes to show it as no longer in use.
-5. In step 4 of the procedure, the reviewed plan creates `aws_acm_certificate.api` and `aws_acm_certificate_validation.api` and updates the domain in place to the new certificate, with `0 to destroy`. If it still lists the waiter as replaced, [forget](#forget-a-resource) the waiter first. While the apply of step 5 waits for `ISSUED`, run the validation record block again (the newest certificate is now the one of Terraform) and add its record in Cloudflare if it differs.
-6. After the apply, delete the temporary certificate in ACM, and remove from Cloudflare any validation record that no remaining certificate uses.
+1. Run `export ATTEMPT_STARTED="$(date -u +%s)"`, then **ACM → Request** a public certificate for `api.stage.certlab.app` with DNS validation. This temporary certificate stays outside Terraform.
+2. Run the validation record block: the certificate of this attempt is the temporary one. Note its short ID. If its record differs from the piece 2 record, add it in Cloudflare too, keeping the existing one. Run the block again until it succeeds. If the temporary certificate ends in `FAILED` or `VALIDATION_TIMED_OUT`, delete it (it is not in use) and start again at step 1.
+3. **API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → Edit**: choose the certificate with the short ID of step 2 and save. The domain keeps its target host name, so the piece 4 record does not change. Check the domain with the commands of [Custom domain target](#custom-domain-target).
+4. Run the validation record block again and find the old certificate: `earlier`, not the short ID of step 2. ACM can take a few minutes to show it as `not in use`. Delete it in ACM only then.
+5. In step 4 of the procedure, the reviewed plan creates `aws_acm_certificate.api` and `aws_acm_certificate_validation.api` and updates the domain in place to the new certificate, with `0 to destroy`. If it still lists the waiter as replaced, [forget](#forget-a-resource) the waiter first. Run `export ATTEMPT_STARTED="$(date -u +%s)"` right before the dispatch of step 5. While its apply waits for `ISSUED`, run the validation record block: the certificate of this attempt is now the one of Terraform, and the temporary one is `earlier`. Add its record in Cloudflare if it differs. The domain keeps using the temporary certificate until that apply ends, so stage keeps answering, also when the wait times out.
+6. After the apply, run the validation record block again. The temporary certificate is the `earlier` one with the short ID of step 2; when it shows `not in use`, delete it in ACM. Remove from Cloudflare any validation record that no remaining certificate uses.
 
-**Domain recreated, when the custom domain is replaced too or no temporary certificate can be issued.** Stage stops answering on `api.stage.certlab.app` from step 1 until step 3.
+**Domain recreated, when the custom domain is replaced too or no temporary certificate can be issued.** Stage stops answering on `api.stage.certlab.app` from step 1 until step 4.
 
-1. Delete the API mapping, then the custom domain `api.stage.certlab.app`, then the old certificate.
-2. In step 4 of the procedure, the reviewed plan creates the certificate, the waiter, the domain and the mapping, with `0 to destroy`. While the apply of step 5 waits for `ISSUED`, run the validation record block and fix the piece 2 record in Cloudflare if it changed. If the wait times out, fix the record, run the block until it reports `ISSUED` and a resolving record, then repeat steps 4 and 5 of the procedure.
-3. The new domain has a new target host name: read it in [Custom domain target](#custom-domain-target) and update the piece 4 `CNAME` in Cloudflare.
+1. Run `export ATTEMPT_STARTED="$(date -u +%s)"` and the validation record block. Every listed certificate is `earlier`, and the block ends with `No certificate created since the attempt started yet`, as expected here. Note the short ID of the old certificate. Delete the API mapping, then the custom domain `api.stage.certlab.app`. Run the block again, and delete the certificate with that short ID once it shows `not in use`.
+2. In step 4 of the procedure, the reviewed plan creates the certificate, the waiter, the domain and the mapping, with `0 to destroy`. Run `export ATTEMPT_STARTED="$(date -u +%s)"` right before the dispatch of step 5. While its apply waits for `ISSUED`, run the validation record block and fix the piece 2 record in Cloudflare if it changed.
+3. **Expect the first smoke test to fail.** The workflow runs the smoke test right after the apply, against `https://api.stage.certlab.app`, while the piece 4 `CNAME` still points to the target of the deleted domain. After its retries ([Smoke test](#smoke-test)) it fails with `no response` or a non-200 `status`. This failure is expected here. Confirm the apply itself ended: in that run, the step `Terraform apply` succeeded and the only failed step is `Smoke test`. If `Terraform apply` failed instead, read [Diagnosis](#diagnosis) first.
+4. Read the new target in [Custom domain target](#custom-domain-target) (status `AVAILABLE`, one mapping of an empty key to `$default`), and update the piece 4 `CNAME` in Cloudflare to it. Wait until both `dig CNAME api.stage.certlab.app +short @1.1.1.1` and `dig CNAME api.stage.certlab.app +short @8.8.8.8` return the new target, then run the checks after piece 4 in [Custom domain target](#custom-domain-target).
+5. Validate with the workflow on the current configuration: repeat steps 4 and 5 of the procedure. The plan must show no change, and the dispatch with its new digest applies nothing and runs the smoke test, which must pass.
 
 Both sequences end with the checks of pieces 2 to 4 in the [table](#domain-pieces), run with the [validation record](#validation-record) block and the commands of [Custom domain target](#custom-domain-target). The smoke test must pass, and the next plan must show no change.
 
@@ -318,7 +361,7 @@ A change that forces a replacement, a `tainted` resource or a revert of such a c
    ```
 3. The maintainer signs in to `certlab-stage` with the `certlab-stage-read-write` permission set and deletes, in the console, each blocked resource and each dependent resource that the plan replaces with it (for example the `aws_lambda_permission`, whose `source_arn` contains the HTTP API `execution_arn`). The federation resources and the execution role follow their own procedures in [github-oidc-runbook.md](github-oidc-runbook.md) and the [execution role section](#execution-role-and-bootstrap), never this one. Stage may stop answering until step 5.
 4. Dispatch `Stage Terraform` with `apply` unchecked. Review the plan: it creates the deleted resources, has no other change you cannot explain, shows `0 to destroy`, and the guard passes. Copy its plan digest.
-5. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)). The smoke test must pass.
+5. Dispatch with `apply` checked and that digest in `plan_digest`. The run applies only if its plan has the same digest ([Reviewed plan digest](#reviewed-plan-digest)). The smoke test must pass, except when the custom domain was recreated: its DNS changes after the apply, so follow the domain-recreated sequence of [Replace the certificate](#replace-the-certificate).
 
 ### Forget a resource
 
