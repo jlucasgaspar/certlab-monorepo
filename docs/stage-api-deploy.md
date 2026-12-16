@@ -606,7 +606,8 @@ Expect the four alarms of the [table](#signals-and-thresholds) with `actions`, `
 
 - **Change a threshold or a period.** A pull request that edits `alarms.tf`: an in-place update through `PutMetricAlarm`, applied by the push run.
 - **Add an action.** The CI role cannot ([No alarm actions](github-oidc-runbook.md#phase-14-alarm-permissions)). Notifications need their own decision and a change of the CI policy.
-- **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks the plan. Follow [Delete and recreate a resource](#delete-and-recreate-a-resource), or [Forget a resource](#forget-a-resource) to keep it in AWS. A `git revert` of LAB-50 alone also fails at the guard. Then restore the previous CI policy in the console, as in [Failure, drift and rollback limits](#failure-drift-and-rollback-limits).
+- **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks the plan. Follow [Delete and recreate a resource](#delete-and-recreate-a-resource), or [Forget a resource](#forget-a-resource) to keep it in AWS. A `git revert` of LAB-50 alone also fails at the guard. Keep the CI policy as it is while any alarm remains: the others still need it.
+- **Stop managing all four alarms.** After they are deleted or forgotten, remove only the three LAB-50 statements (`ReadApiAlarms`, `WriteApiAlarms`, `TagApiAlarms`) in a reviewed pull request based on the current `main`, and apply it in the order console, then merge ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). Never restore an older policy document: it would drop the permissions added since and drift from `main`.
 
 ## Access logs deferred to phase 3
 
