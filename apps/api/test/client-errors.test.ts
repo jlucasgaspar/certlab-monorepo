@@ -27,6 +27,25 @@ const itemRoute = createRoute({
   responses: { 201: { description: 'Created.' } },
 });
 
+const labelsRoute = createRoute({
+  method: 'post',
+  path: '/labels',
+  request: {
+    query: z.object({ page: z.coerce.number().int() }),
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({
+            labels: z.record(z.string(), z.object({ weight: z.number() })),
+            tags: z.array(z.string()),
+          }),
+        },
+      },
+    },
+  },
+  responses: { 201: { description: 'Created.' } },
+});
+
 function setup() {
   const logs = captureLogs();
   const app = createApp({ logger: logs.logger });
@@ -51,6 +70,7 @@ function setup() {
     });
   });
   app.openapi(itemRoute, (c) => c.body(null, 201));
+  app.openapi(labelsRoute, (c) => c.body(null, 201));
 
   return { app, logs };
 }
@@ -263,6 +283,49 @@ describe('OpenAPI input validation', () => {
     expect(errorEnvelopeSchema.parse(JSON.parse(text)).error.code).toBe('bad_request');
     expect(text).not.toContain('SENTINEL_MALFORMED');
     expect(logs.raw()).not.toContain('SENTINEL_MALFORMED');
+  });
+
+  it('hides the record keys the caller sent and keeps declared keys and indexes', async () => {
+    const { app, logs } = setup();
+
+    const response = await app.request('/labels?page=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        labels: { SENTINEL_RECORD_KEY: { weight: 'SENTINEL_RECORD_VALUE' } },
+        tags: ['ok', 7],
+      }),
+    });
+    const text = await response.text();
+    const body = errorEnvelopeSchema.parse(JSON.parse(text));
+
+    expect(response.status).toBe(400);
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+      { path: ['labels', '*', 'weight'], code: 'invalid_type' },
+      { path: ['tags', 1], code: 'invalid_type' },
+    ]);
+    for (const sentinel of ['SENTINEL_RECORD_KEY', 'SENTINEL_RECORD_VALUE']) {
+      expect(text).not.toContain(sentinel);
+      expect(logs.raw()).not.toContain(sentinel);
+    }
+  });
+
+  it('answers validation_failed for an invalid query parameter', async () => {
+    const { app } = setup();
+
+    const response = await app.request('/labels?page=SENTINEL_QUERY_VALUE', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ labels: {}, tags: [] }),
+    });
+    const text = await response.text();
+    const body = errorEnvelopeSchema.parse(JSON.parse(text));
+
+    expect(response.status).toBe(400);
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+      { path: ['page'], code: 'invalid_type' },
+    ]);
+    expect(text).not.toContain('SENTINEL_QUERY_VALUE');
   });
 
   it('accepts a valid body', async () => {

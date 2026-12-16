@@ -80,7 +80,7 @@ Every error produced by the application uses one envelope, defined in `@certlab/
 
   The message of the exception and the body of its custom response never reach the client or the logs. Of its custom headers, only `WWW-Authenticate` on a `401` and `Retry-After` on a `429` are kept.
 
-- An input that fails the Zod schema of an OpenAPI route answers `400` with code `validation_failed`. `details.issues` lists only the path and the Zod issue code of each failure, never the submitted value. A body that is not valid JSON answers `400` `bad_request`.
+- An input that fails the Zod schema of an OpenAPI route answers `400` with code `validation_failed`. `details.issues` lists only the path and the Zod issue code of each failure, never the submitted value. A path keeps array indexes and the keys the request schemas declare; any other key, such as a record key the caller sent, becomes `*`. A body that is not valid JSON answers `400` `bad_request`.
 - Any other thrown error, a 5xx `HTTPException` included, answers `500` with code `internal_error` and a generic, localized message.
 - The codes are defined once in `@certlab/contracts/errors` (`errorCodes`). The API has one message per code in each language, and the typecheck fails when the two lists diverge. A flow that needs its own code adds it to the contract in the ticket of that flow.
 - `code` is stable and the same in every language. Clients branch on `code`, never on `message`.
