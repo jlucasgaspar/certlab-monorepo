@@ -5,8 +5,8 @@
 -- certlab_migrator owns the tables, so it grants and revokes their privileges. The file first takes
 -- every table and sequence privilege of certlab_app away, column privileges included, and then grants
 -- exactly the list below. So the result is the same on every run, and a table that a migration adds
--- stays closed to the runtime until a reviewed change lists it here. scripts/test-db-roles.sh fails
--- when a table of the migrations is missing from this file. The decision and the order are in
+-- stays closed to the runtime until a reviewed change lists it here. apps/api/test/db-roles.database.test.ts
+-- fails when a table of the migrations is missing from this file. The decision and the order are in
 -- docs/neon-stage-runbook.md#database-roles.
 
 DO $who$
