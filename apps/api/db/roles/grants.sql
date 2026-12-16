@@ -48,5 +48,4 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "user", "account", "session", "ver
 
 -- Invites: the runtime reads them and consumes one by setting consumed_at. It cannot create, delete
 -- or change any other column; the maintainer command issues invites with another credential.
-GRANT SELECT ON TABLE "stage_invite" TO certlab_app;
-GRANT UPDATE ("consumed_at") ON TABLE "stage_invite" TO certlab_app;
+GRANT SELECT, UPDATE ("consumed_at") ON TABLE "stage_invite" TO certlab_app;

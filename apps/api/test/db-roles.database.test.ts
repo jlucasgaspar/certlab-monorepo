@@ -11,7 +11,7 @@ const script = fileURLToPath(new URL('../../../scripts/test-db-roles.sh', import
 
 describe.skipIf(!process.env.CERTLAB_TEST_DATABASE_URL)('database roles and grants', () => {
   it('pass scripts/test-db-roles.sh against the migrations', async () => {
-    const { stdout } = await promisify(execFile)('bash', [script], { env: process.env });
+    const { stdout } = await promisify(execFile)('bash', [script]);
 
     expect(stdout).toContain('Database role checks passed');
   }, 120_000);
