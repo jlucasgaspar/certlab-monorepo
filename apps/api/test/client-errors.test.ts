@@ -48,6 +48,55 @@ const labelsRoute = createRoute({
   responses: { 201: { description: 'Created.' } },
 });
 
+const ambiguityRoute = createRoute({
+  method: 'post',
+  path: '/ambiguity',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.discriminatedUnion('kind', [
+            z.object({ kind: z.literal('plain'), count: z.number() }),
+            // A refinement can report an issue at any path, so this branch makes `count` ambiguous.
+            z
+              .object({ kind: z.literal('refined'), count: z.number() })
+              .refine(() => true, { path: ['count'] }),
+          ]),
+        },
+      },
+    },
+  },
+  responses: { 201: { description: 'Created.' } },
+});
+
+const passwordRoute = createRoute({
+  method: 'post',
+  path: '/passwords',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z
+            .object({ password: z.string(), confirm: z.string() })
+            .refine((value) => value.password === value.confirm, { path: ['confirm'] }),
+        },
+      },
+    },
+  },
+  responses: { 201: { description: 'Created.' } },
+});
+
+const vendorRoute = createRoute({
+  method: 'post',
+  path: '/vendor',
+  request: {
+    body: {
+      content: { 'application/vnd.certlab+JSON': { schema: z.object({ count: z.number() }) } },
+    },
+  },
+  responses: { 201: { description: 'Created.' } },
+});
+
 function setup() {
   const logs = captureLogs();
   const app = createApp({ logger: logs.logger });
@@ -73,6 +122,9 @@ function setup() {
   });
   app.openapi(itemRoute, (c) => c.body(null, 201));
   app.openapi(labelsRoute, (c) => c.body(null, 201));
+  app.openapi(ambiguityRoute, (c) => c.body(null, 201));
+  app.openapi(passwordRoute, (c) => c.body(null, 201));
+  app.openapi(vendorRoute, (c) => c.body(null, 201));
 
   return { app, logs };
 }
@@ -352,6 +404,46 @@ describe('OpenAPI input validation', () => {
     expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
       { path: ['pair', 2], code: 'invalid_type' },
       { path: ['meta', 'author'], code: 'invalid_type' },
+    ]);
+  });
+
+  it.each([
+    ['a branch with a refinement', '/ambiguity', { kind: 'plain', count: 'x' }, [['*']]],
+    [
+      'a refinement that picks its own path',
+      '/passwords',
+      { password: 'a', confirm: 'b' },
+      [['*']],
+    ],
+  ])('hides the path when %s makes it ambiguous', async (_name, path, input, paths) => {
+    const { app } = setup();
+
+    const response = await app.request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(response.status).toBe(400);
+    expect(
+      validationFailedDetailsSchema.parse(body.error.details).issues.map((issue) => issue.path),
+    ).toEqual(paths);
+  });
+
+  it('follows the body schema of a media type that Hono matches without regard to case', async () => {
+    const { app } = setup();
+
+    const response = await app.request('/vendor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/vnd.certlab+json; charset=utf-8' },
+      body: JSON.stringify({ count: 'x' }),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(response.status).toBe(400);
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+      { path: ['count'], code: 'invalid_type' },
     ]);
   });
 
