@@ -1,6 +1,6 @@
 # Certlab — System Design
 
-> Status: draft · Last updated: 2026-11-27
+> Status: draft · Last updated: 2026-12-16
 > Product vision lives in [vision.md](vision.md); setup and commands live in the root [README](../README.md). Delivery plan lives in [roadmap.md](roadmap.md). Individual decisions live in [adr/](adr/README.md).
 
 This document describes how Certlab is built: the pieces, how they talk to each other, where they run and which rules every change must follow. It is the map; the ADRs are the reasoning behind each road.
@@ -25,13 +25,13 @@ Guiding constraint: **start simple, keep costs near zero in stage, and keep ever
 ```text
                      ┌────────────────────────────┐
   Browser (desktop,  │  CloudFront + S3           │  static SPA (apps/web)
-  mobile web / PWA) ─┤  app.<domain>              │
+  mobile web / PWA) ─┤  [stage.]certlab.app        │
                      └────────────────────────────┘
                                   │ HTTPS (JSON, cookies)
   Native app ─────────────────────┤ HTTPS (JSON, bearer token)
   (apps/mobile, phase 4)          ▼
                      ┌────────────────────────────┐
-                     │  API  (apps/api, Hono)     │  api.<domain>
+                     │  API  (apps/api, Hono)     │  api.[stage.]certlab.app
                      │  stage: Lambda + HTTP API  │
                      │  prod:  decided in phase 3 │
                      └────────────────────────────┘
@@ -44,6 +44,8 @@ Guiding constraint: **start simple, keep costs near zero in stage, and keep ever
 
   Later (post-MVP): AI service (LLM + RAG over pgvector), background jobs, queues.
 ```
+
+`[stage.]` marks the stage host of each environment; the hosts and their phases are in [§6.1](#61-domain).
 
 - The web app is a **static SPA**; no server rendering. See [ADR-0004](adr/0004-web-vite-react-spa.md).
 - The API is a **modular monolith** written in TypeScript with Hono, kept runtime-agnostic so the same code runs on Lambda (stage) and on a regular Node server (prod, if we choose). See [ADR-0003](adr/0003-backend-typescript-hono.md).
@@ -131,6 +133,15 @@ question: id, lab_id, kind, prompt, payload (jsonb), answer (jsonb), explanation
 - REST + JSON under `/v1`. Breaking changes require a new version once the native app ships (old app versions stay in the wild).
 - Errors use one shape: `{ error: { code, message, details? } }`.
 - Every request gets a request id, propagated to logs.
+- Every route is defined with Zod schemas from `packages/contracts`, and the OpenAPI document is generated from those definitions. `code` is stable and language independent; `message` follows `Accept-Language` (`en` or `pt-BR`, fallback `en`) and `Content-Language` states the language delivered. Phase 1.3 delivered this base for `GET /health` and the application 404 and 500 (see the [API README](../apps/api/README.md)).
+
+### 4.5 Authentication routes (phase 1.4)
+
+Phase 1.4 extends the base of §4.4 to the authentication routes:
+
+- Each route the API controls is documented in the generated OpenAPI document and validates its inputs with Zod schemas from `packages/contracts`.
+- Authentication and rate-limit errors produced by the application use the shared envelope, a stable `code` and a message localized in `en` and `pt-BR`, and tests cover them. Responses produced before the application (API Gateway) or by the Better Auth handler are described where they apply.
+- `https://stage.certlab.app` (Web UI, phase 1.6) and `https://api.stage.certlab.app` are the same site in stage. CORS and cookies are configured for those origins, and production cookies are never sent to the stage hosts ([§6.1](#61-domain)).
 
 ---
 
@@ -186,6 +197,7 @@ See [ADR-0006](adr/0006-infrastructure-aws-terraform.md).
 - **Registration:** the project domain is `certlab.app`, registered at the Cloudflare Registrar.
 - **DNS:** all DNS of `certlab.app` stays on Cloudflare, including the stage records. There is no Route 53 hosted zone, so the domain adds no fixed monthly cost (decided on 2026-12-14). The maintainer creates the records by hand, DNS only (not proxied). CI manages only the AWS side and needs no Cloudflare credentials.
 - **HTTPS:** `.app` is on the HSTS preload list, so every web host uses HTTPS.
+- **Email (phase 1.4):** `stage.certlab.app` is an option for the SES identity of stage. Its sending records (the DKIM CNAMEs and, when a custom MAIL FROM domain is configured, its SPF records) are created by hand on Cloudflare by the maintainer, outside Terraform and with no Route 53 zone.
 
 Hosts per phase:
 
@@ -274,7 +286,9 @@ Before public production and native store submission:
 
 ## 10. Observability
 
-- Phase 1: structured JSON logs (pino) with request id, user id (when known), route, latency and status; CloudWatch Logs with short retention in stage to keep cost down; uncaught errors alarmed.
+- Phase 1.3 (delivered): structured JSON logs (pino) with request id, route, latency and status; CloudWatch Logs with 7-day retention in stage to keep cost down; throttling on the HTTP API stage. The user id joins the log line once authentication exists.
+- Phase 1.4: CloudWatch error alarms for the stage API, with an SNS topic and a private destination (deferred from 1.3, see [stage-api-deploy.md](stage-api-deploy.md#alarms-deferred-to-phase-14)).
+- Phase 3: API Gateway access logs, together with the production alarms. Stage keeps no access logs.
 - Phase 5: OpenTelemetry traces and metrics, dashboards (latency, error rate, sign-ups, lab completions), alerting, frontend error tracking.
 
 ---

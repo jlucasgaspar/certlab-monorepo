@@ -1,6 +1,6 @@
 # Certlab — MVP Roadmap
 
-> Status: draft · Last updated: 2026-11-30
+> Status: draft · Last updated: 2026-12-16
 > Architecture: [design.md](design.md) · Decisions: [adr/](adr/README.md)
 
 Five phases. Everything lands in **stage** first, built the cheapest way that is still done properly. Production comes only after the product is real and used daily (by Zé, studying CLF-C02 on his phone).
@@ -39,13 +39,17 @@ Goal: a repository where AI agents can safely open PRs, and a login that works o
 - [x] Phase 1.2 wrap-up: reconcile delivered work and roadmap checkboxes, replace the maintainer bypass with the two-account Code Owner review, verify versions and quality gates, and record follow-up work.
 
 **1.3 Walking skeleton**
-- [ ] API with `/health` (Hono) deployed to Lambda + HTTP API by CI.
-- [ ] Structured logging (pino) with request id.
+- [x] API with `/health` (Hono) deployed to Lambda + HTTP API by CI.
+  - Delivered: `GET /health` on `https://api.stage.certlab.app` (LAB-31, LAB-33, LAB-37), first deployed by a reviewed manual dispatch on 2026-12-11 and deployed by CI on every push to `main` since 2026-12-14, with a plan guard and a smoke test (LAB-34). The default `execute-api` endpoint is disabled. See [stage-api-deploy.md](stage-api-deploy.md).
+- [x] Structured logging (pino) with request id.
+  - Delivered: one pino JSON line per request with the `X-Request-ID` value, found in CloudWatch Logs by that id (LAB-32, LAB-34), 7-day retention. CloudWatch error alarms move to phase 1.4 and API Gateway access logs to phase 3 (see below).
+- [x] Phase 1.3 wrap-up: reconcile delivered work and roadmap checkboxes against stage evidence, record the alarm and access-log deferrals, verify versions and quality gates, and record the handoff to phase 1.4 (LAB-35).
 
 **1.4 Authentication (backend)**
 - [ ] Better Auth: email + password, Google, GitHub; sessions; password reset; account deletion.
 - [ ] Drizzle schema + SQL migrations; query-driven indexes only (each non-constraint index must serve a documented access pattern); migration step in CI/CD.
 - [ ] Rate limiting on auth endpoints.
+- [ ] CloudWatch error alarms for the stage API, with an SNS topic, a private destination, a manually confirmed subscription and the CloudWatch and SNS permissions on the CI role (deferred from phase 1.3 by the maintainer on 2026-12-03).
 - [ ] Read-only database access for agents: a dedicated `certlab_readonly` role in stage and a local, git-ignored PostgreSQL MCP configuration, so agents can inspect tables, columns and indexes. Stage only, never production; the Neon MCP and `NEON_API_KEY` stay out of use. Schema diagrams are generated from the Drizzle schema, not from the database.
 
 **1.5 Data protection and privacy baseline**
@@ -100,6 +104,7 @@ Goal: everything built so far running in production, properly, at low cost. Come
 - [ ] Data migration path stage → prod (content only; stage users stay in stage).
 - [ ] Backups and a tested restore.
 - [ ] Alarms on errors, latency and cost.
+- [ ] API Gateway access logs, together with the production alarms (deferred from phase 1.3 by the maintainer on 2026-12-16). Stage keeps no access logs and relies on the Lambda pino logs.
 - [ ] Pre-launch threat model and security review covering authorization, auth/recovery, XSS/script injection, SQL injection, CSRF, malicious payloads and abuse; remediate launch-critical findings before public traffic.
 - [ ] Edge and DDoS/abuse baseline: CloudFront/API Gateway protections, route-specific throttling, payload and timeout bounds, concurrency/cost alarms and a documented WAF decision; enable WAF before public launch when the threat/cost assessment requires it.
 - [ ] API versioning policy (`/v1`) frozen before phase 4.

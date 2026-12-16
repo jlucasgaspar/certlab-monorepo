@@ -20,7 +20,7 @@ The repository is public. This page uses placeholders such as `<account-id>`. Ne
 | Throttling | Rate 5 requests/s and burst 10 on the `$default` stage. No reserved concurrency. |
 | Routes | Only `GET /health`. No catch-all `$default` route. |
 | Domain | `api.stage.certlab.app`, the custom domain of the HTTP API, with all DNS of `certlab.app` on Cloudflare ([Domain sequence](#domain-sequence)). The default `execute-api` endpoint is disabled. |
-| Alarms | CloudWatch error alarms move to phase 1.4. |
+| Alarms and access logs | CloudWatch error alarms move to phase 1.4. API Gateway access logs move to phase 3, with the production alarms; stage has none. |
 
 ## Runtime, architecture and build target
 
@@ -547,11 +547,13 @@ The contract for the HTTP behaviour of 1.3 is delivered by LAB-31 and LAB-32. Th
 - **Error envelope.** Application-generated errors follow [design.md §4.4](design.md#44-api-style): `{ error: { code, message, details? } }`.
 - **Language.** The client negotiates `en` or `pt-BR` with `Accept-Language` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#name-accept-language)). The response states the delivered language in `Content-Language`. The fallback is `en`.
 - **Fields.** `code` is stable and language independent. `message` is localized. A client branches on `code`, never on `message`.
-- **Evidence.** LAB-35 verifies the evidence of these items before it closes 1.3.
+- **Evidence.** The local contract tests are `apps/api/test/app.test.ts`, `openapi.test.ts`, `lambda.test.ts` and `request-logging.test.ts`. The stage evidence, including the API Gateway 404 on the domain without a Lambda invocation, is recorded in the phase 1.3 wrap-up (LAB-35).
 
 ## Alarms deferred to phase 1.4
 
-CloudWatch error alarms are not part of 1.3. Phase 1.4 (Authentication) delivers them with an SNS topic, a private destination, manual confirmation of the subscription and the CloudWatch and SNS permissions on the CI role. Observability in 1.3 is the pino logs with request ID and the 7-day retention in CloudWatch Logs. Throttling stays in 1.3. LAB-35 records the deferral in its wrap-up and aligns `docs/design.md` §10 ("uncaught errors alarmed") to this scope; this issue does not change `design.md` or the roadmap.
+CloudWatch error alarms are not part of 1.3. Phase 1.4 (Authentication) delivers them with an SNS topic, a private destination, manual confirmation of the subscription and the CloudWatch and SNS permissions on the CI role. Observability in 1.3 is the pino logs with request ID and the 7-day retention in CloudWatch Logs. Throttling stays in 1.3. The phase 1.3 wrap-up (LAB-35) added the alarms to phase 1.4 of the [roadmap](roadmap.md) and aligned [design.md §10](design.md#10-observability).
+
+API Gateway access logs are not part of 1.3 either. The maintainer decided on 2026-12-16 to add them in phase 3, together with the production alarms. Stage keeps no access logs: each invocation is traced by its pino line, and a request that API Gateway answers without invoking the Lambda, such as the 404 of an unknown path, leaves no log line.
 
 ## Rules preserved from the existing pipeline
 

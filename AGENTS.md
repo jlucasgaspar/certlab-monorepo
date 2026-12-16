@@ -19,7 +19,7 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 
 ## Repository layout
 
-- `apps/api` and `apps/web` are the deployable apps; `packages/{contracts,core,tokens,config}` are shared packages. `apps/mobile`, `packages/{ui-web,i18n}`, `content/` and `infra/` arrive in later roadmap phases.
+- `apps/api` and `apps/web` are the deployable apps; `packages/{contracts,core,tokens,config}` are shared packages. `infra/` holds the Terraform code. `apps/mobile`, `packages/{ui-web,i18n}` and `content/` arrive in later roadmap phases.
 - `packages/config` holds the shared TypeScript, ESLint, Prettier and Vitest presets. Workspaces consume them instead of redefining rules.
 - Apps may depend on packages. Packages never depend on apps. `contracts` and `core` must not depend on React, Hono, the DOM or Node-only APIs.
 
