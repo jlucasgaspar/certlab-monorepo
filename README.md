@@ -82,6 +82,7 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 | [docs/issue-writing-standard.md](docs/issue-writing-standard.md) | How to write implementation issues                 |
 | [docs/maintainer-local-setup.md](docs/maintainer-local-setup.md) | Public and local configuration boundaries          |
 | [docs/stage-api-deploy.md](docs/stage-api-deploy.md)           | Stage API deploy contract and runbook                |
+| [docs/auth-contract.md](docs/auth-contract.md) | Authentication contract and stage rollout (phase 1.4) |
 | [docs/github-oidc-runbook.md](docs/github-oidc-runbook.md)     | CI access to AWS through OIDC                        |
 | [infra/README.md](infra/README.md)                             | Terraform layout and local commands                  |
 

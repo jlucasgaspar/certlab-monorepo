@@ -137,7 +137,7 @@ question: id, lab_id, kind, prompt, payload (jsonb), answer (jsonb), explanation
 
 ### 4.5 Authentication routes (phase 1.4)
 
-Phase 1.4 extends the base of §4.4 to the authentication routes:
+Phase 1.4 extends the base of §4.4 to the authentication routes. The integration contract (route matrix, cookies, sessions, rate limits, credentials and the stage rollout) is in [auth-contract.md](auth-contract.md).
 
 - Each route the API controls is documented in the generated OpenAPI document and validates its inputs with Zod schemas from `packages/contracts`.
 - Authentication and rate-limit errors produced by the application use the shared envelope, a stable `code` and a message localized in `en` and `pt-BR`, and tests cover them. Responses produced before the application (API Gateway) or by the Better Auth handler are described where they apply.
