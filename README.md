@@ -60,7 +60,7 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 ## Environments
 
 - **Local:** `pnpm --filter @certlab/api dev` runs the API on `http://localhost:3000`, with Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`. See [apps/api/README.md](apps/api/README.md).
-- **Stage:** the API runs on AWS Lambda behind an API Gateway HTTP API at `https://api.stage.certlab.app`, deployed by GitHub Actions after every merge to `main`. Only `GET /health` is exposed. The stage Neon PostgreSQL project exists and is first used in phase 1.4. See [docs/stage-api-deploy.md](docs/stage-api-deploy.md).
+- **Stage:** the API runs on AWS Lambda behind an API Gateway HTTP API at `https://api.stage.certlab.app`, deployed by the GitHub Actions push run of each merge to `main` (a `[skip ci]` push starts no run, and a run superseded by a newer commit does not apply). Only `GET /health` is exposed. The stage Neon PostgreSQL project exists and is first used in phase 1.4. See [docs/stage-api-deploy.md](docs/stage-api-deploy.md).
 - **Production** comes in phase 3. See [docs/roadmap.md](docs/roadmap.md) and [ADR-0006](docs/adr/0006-infrastructure-aws-terraform.md).
 
 ## Contributing

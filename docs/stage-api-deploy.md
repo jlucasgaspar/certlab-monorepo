@@ -553,7 +553,7 @@ The contract for the HTTP behaviour of 1.3 is delivered by LAB-31 and LAB-32. Th
 
 CloudWatch error alarms are not part of 1.3. Phase 1.4 (Authentication) delivers them with an SNS topic, a private destination, manual confirmation of the subscription and the CloudWatch and SNS permissions on the CI role. Observability in 1.3 is the pino logs with request ID and the 7-day retention in CloudWatch Logs. Throttling stays in 1.3. The phase 1.3 wrap-up (LAB-35) added the alarms to phase 1.4 of the [roadmap](roadmap.md) and aligned [design.md §10](design.md#10-observability).
 
-API Gateway access logs are not part of 1.3 either. The maintainer decided on 2026-12-16 to add them in phase 3, together with the production alarms. Stage keeps no access logs: each invocation is traced by its pino line, and a request that API Gateway answers without invoking the Lambda, such as the 404 of an unknown path, leaves no log line.
+API Gateway access logs are not part of 1.3 either. The maintainer decided on 2026-12-16 to add them in phase 3, together with the production alarms. Stage keeps no access logs: each request that the application completes leaves its pino line. A request that API Gateway answers without invoking the Lambda, such as the 404 of an unknown path, leaves no line, and an invocation that times out (10 s) or crashes the runtime before the response can lack it (an error thrown by a handler still logs its `500` line); read the Lambda `REPORT` line and the `Invocations` and `Errors` metrics for those.
 
 ## Rules preserved from the existing pipeline
 
