@@ -78,6 +78,10 @@ locals {
 
   state_bucket_arn = "arn:${local.partition}:s3:::${var.state_bucket_name}"
 
+  # Migrator connection URL of the stage database, a SecureString that the maintainer creates
+  # (phase 1.4, LAB-52; docs/neon-stage-runbook.md#database-roles). Only the migration step reads it.
+  migration_url_parameter_arn = "arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter/certlab/stage/database/migration-url"
+
   # Resources of the stage API (phase 1.3). Names come from the caller; see
   # docs/github-oidc-runbook.md#phase-13-permission-matrix.
   api_execution_role_arn = "arn:${local.partition}:iam::${local.account_id}:role/${var.api_name}"
@@ -125,6 +129,17 @@ data "aws_iam_policy_document" "permissions" {
     effect    = "Allow"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
     resources = ["${local.state_bucket_arn}/${var.state_key}.tflock"]
+  }
+
+  # LAB-52. The migration step reads the migrator URL of the stage database, and nothing else in
+  # SSM. Terraform does not read it. The parameter uses the AWS managed key aws/ssm, whose key policy
+  # lets principals of the account decrypt through SSM, so there is no kms:Decrypt here. There is no
+  # ssm:GetParameters or ssm:GetParametersByPath, and no access to the runtime URL.
+  statement {
+    sid       = "ReadMigrationDatabaseUrl"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.migration_url_parameter_arn]
   }
 
   # Read-only access to the federation itself, so Terraform can import and refresh it.
