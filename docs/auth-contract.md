@@ -270,7 +270,7 @@ Every merge to `main` runs `Stage Terraform` one at a time (concurrency group `s
 1. **Build** the Lambda package of the commit.
 2. **Plan and guard.** The existing plan and plan guard, and the reviewed plan digest for a dispatch with apply.
 3. **Tip check before the migration.** The existing check that the revision is still the tip of `main`.
-4. **Migrate**, only when that check passed on a run that applies: a push run of the tip of `main`, or a dispatch with apply and the reviewed digest. It applies the versioned SQL with the migrator credential, through `migrate` of `drizzle-orm/node-postgres/migrator` on the direct endpoint. In drizzle-orm 0.45 that function runs every pending migration and its journal row in one transaction (only the creation of the journal schema and table, which is idempotent, happens before it), so a failure rolls back the whole batch. Each migration therefore uses only statements that PostgreSQL allows in a transaction (no `CREATE INDEX CONCURRENTLY`); a migration that needs one is a separate decision. LAB-53 pins the version and tests that a batch with a failing second migration leaves the first one unapplied. A failed migration stops the run: no apply and no smoke. A migration that is already applied is a no-op.
+4. **Migrate**, only when that check passed on a run that applies: a push run of the tip of `main`, or a dispatch with apply and the reviewed digest. It applies the versioned SQL with the migrator credential, through `migrate` of `drizzle-orm/node-postgres/migrator` on the direct endpoint. In drizzle-orm 0.45 that function runs every pending migration and its journal row in one transaction (only the creation of the journal schema and table, which is idempotent, happens before it), so a failure rolls back the whole batch. Each migration therefore uses only statements that PostgreSQL allows in a transaction (no `CREATE INDEX CONCURRENTLY`); a migration that needs one is a separate decision. LAB-53 pins the version and tests that a batch with a failing second migration leaves the first one unapplied. The migrator applies only the migrations whose timestamp is newer than the newest applied one, and it skips an older unapplied migration without an error (for example one merged after a newer one was deployed). So before it migrates, the step compares the repository journal with the applied journal rows and fails the run when a migration that is not applied is older than the newest applied one. LAB-53 implements and tests this guard. A failed migration stops the run: no apply and no smoke. A migration that is already applied is a no-op.
 5. **Tip check again, right before the apply.** The concurrency group keeps other runs out, but it does not stop a merge: `main` can advance while the migration runs. The same check repeats immediately before the apply, back to back with it, and follows the existing rule: a superseded push run skips the apply and the smoke, and a dispatch fails.
 6. **Apply** the reviewed plan.
 7. **Smoke.** `GET /health` as today; LAB-64 adds the auth smoke.
@@ -295,7 +295,7 @@ LAB-64 opens the routes only when all of these hold, each with evidence in its t
 
 - [x] The product decisions are approved and recorded in [Approved decisions](#approved-decisions) (LAB-49, 2026-12-16).
 - [ ] The invite admission passes its tests for email sign-up and for OAuth, and the maintainer command issues invites (LAB-51, LAB-52, LAB-54, LAB-59, LAB-60).
-- [ ] A versioned migration was applied by the pipeline, not by hand, after both tip checks (LAB-51, LAB-53).
+- [ ] A versioned migration was applied by the pipeline, not by hand, in a run that passed both tip checks (LAB-51, LAB-53).
 - [ ] `certlab_app` and `certlab_migrator` exist with their grants, each consumer reads only its parameter, and the owner credentials are replaced (LAB-52).
 - [ ] Sign-up, sign-in, session, sign-out, cookie attributes and CORS pass their tests (LAB-54); the mount answers 404 outside the matrix (LAB-54); protected routes reject missing, invalid, expired and revoked sessions (LAB-55); the rate limits pass with a shared counter, path-free keys and the IP rejection (LAB-56).
 - [ ] The SES identity is verified and a controlled send reached a test recipient (LAB-57), before the reset flow is smoked; the reset is refused for an OAuth-only account (LAB-58).
@@ -323,8 +323,13 @@ During and after the exposure (LAB-64):
 ### Roll back
 
 - **Code.** Revert the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay.
-- **Exposure.** The fast path is the code revert: the routes stay in API Gateway, and the previous code answers them with the application 404. Removing the routes themselves is a delete, which the plan guard blocks: follow [Delete and recreate a resource](stage-api-deploy.md#delete-and-recreate-a-resource) for the routes and their Lambda permissions.
-- **Credentials.** A leaked secret is rotated in SSM; a rotated auth secret signs every user out.
+- **Exposure.** Reverting only the exposure pull request is not a rollback: its push run plans the deletion of the routes, the plan guard blocks it, and the routes keep reaching the auth code deployed before LAB-64. The fast path is to turn the auth code off instead. The Lambda environment variable `AUTH_ENABLED`, declared in Terraform, decides at cold start whether the app mounts `/auth/*` and registers `/v1/me`. A pull request that sets it to `false` is an in-place update that the guard allows. It replaces the execution environments, and the Lambda then answers every exposed route with the application 404. LAB-54 adds the variable, and LAB-64 tests both values before the exposure. Removing the routes themselves is a delete: follow [Delete and recreate a resource](stage-api-deploy.md#delete-and-recreate-a-resource) for the routes and their Lambda permissions.
+- **Credentials.** A leaked secret is rotated in SSM. The Lambda reads the auth secret at cold start, so a warm execution environment keeps the old secret, and keeps accepting cookies signed with it, until it is replaced. Rotating the auth secret takes three steps:
+  1. The maintainer stores the new value in `/certlab/stage/auth/secret`.
+  2. A pull request changes the non-secret `AUTH_SECRET_VERSION` environment variable in Terraform. Its push run updates the function configuration, so Lambda replaces every execution environment and the new ones read the new secret.
+  3. A check confirms that a cookie signed with the old secret is rejected: `GET /auth/get-session` returns no session and `GET /v1/me` answers 401.
+
+  Every user is signed out only after step 3 passes. LAB-54 adds the variable and tests the procedure.
 
 ## Approved decisions
 
