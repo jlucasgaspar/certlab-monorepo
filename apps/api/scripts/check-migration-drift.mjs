@@ -33,8 +33,8 @@ async function listFiles(dir) {
     .sort();
 }
 
-const workDir = await mkdtemp(join(tmpdir(), 'certlab-migration-drift-'));
-try {
+/** Runs drizzle-kit generate on a copy of the migrations and returns the exit code of the check. */
+async function check(workDir) {
   const copy = join(workDir, 'migrations');
   await cp(join(apiRoot, values.migrations), copy, { recursive: true });
   const before = await listFiles(copy);
@@ -58,19 +58,25 @@ try {
   if (result.status !== 0) {
     process.stderr.write(result.stdout + result.stderr);
     console.error(`drizzle-kit generate exited with status ${result.status}.`);
-    process.exitCode = 1;
-  } else {
-    const added = (await listFiles(copy)).filter((file) => !before.includes(file));
-    if (added.length > 0) {
-      console.error(
-        `The schema in ${values.schema} has changes that no migration holds (${added.join(', ')}).`,
-      );
-      console.error('Run `pnpm --filter @certlab/api db:generate` and commit the new migration.');
-      process.exitCode = 1;
-    } else {
-      console.log(`Migrations in ${values.migrations} match ${values.schema}.`);
-    }
+    return 1;
   }
+
+  const added = (await listFiles(copy)).filter((file) => !before.includes(file));
+  if (added.length > 0) {
+    console.error(
+      `The schema in ${values.schema} has changes that no migration holds (${added.join(', ')}).`,
+    );
+    console.error('Run `pnpm --filter @certlab/api db:generate` and commit the new migration.');
+    return 1;
+  }
+
+  console.log(`Migrations in ${values.migrations} match ${values.schema}.`);
+  return 0;
+}
+
+const workDir = await mkdtemp(join(tmpdir(), 'certlab-migration-drift-'));
+try {
+  process.exitCode = await check(workDir);
 } finally {
   await rm(workDir, { recursive: true, force: true });
 }

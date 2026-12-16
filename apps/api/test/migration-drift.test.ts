@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 const apiRoot = join(import.meta.dirname, '..');
 
 function checkDrift(...args: string[]) {
-  return spawnSync('node', ['scripts/check-migration-drift.mjs', ...args], {
+  return spawnSync(process.execPath, ['scripts/check-migration-drift.mjs', ...args], {
     cwd: apiRoot,
     encoding: 'utf8',
   });

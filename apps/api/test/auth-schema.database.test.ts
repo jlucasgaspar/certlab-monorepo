@@ -53,25 +53,26 @@ function only<Row>(rows: Row[]): Row {
 
 describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
   let database: TestDatabase;
+  let db: ReturnType<typeof drizzle>;
 
   const query = async <Row extends object>(text: string, values?: unknown[]) =>
     (await database.pool.query<Row>(text, values)).rows;
 
   /** Catalog fingerprint of the public schema: tables, columns, constraints and indexes. */
   const fingerprint = async () => ({
-    columns: await query(
+    columns: await query<ColumnRow>(
       `SELECT table_name, column_name, data_type, is_nullable, column_default
          FROM information_schema.columns WHERE table_schema = 'public'
         ORDER BY table_name, column_name`,
     ),
-    constraints: await query(
+    constraints: await query<{ table_name: string; conname: string; definition: string }>(
       `SELECT conrelid::regclass::text AS table_name, conname, pg_get_constraintdef(oid) AS definition
          FROM pg_constraint
         -- PostgreSQL 18 also lists NOT NULL here (contype 'n'); the columns cover it.
         WHERE connamespace = 'public'::regnamespace AND contype <> 'n'
         ORDER BY 1, 2`,
     ),
-    indexes: await query(
+    indexes: await query<{ tablename: string; indexname: string; indexdef: string }>(
       `SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
         ORDER BY 1, 2`,
     ),
@@ -79,6 +80,7 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
 
   beforeAll(async () => {
     database = await createTestDatabase();
+    db = drizzle({ client: database.pool });
   });
 
   afterAll(async () => {
@@ -94,7 +96,7 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
       await query(`SELECT 1 FROM information_schema.tables WHERE table_schema = 'public'`),
     ).toEqual([]);
 
-    await migrate(drizzle({ client: database.pool }), { migrationsFolder });
+    await migrate(db, { migrationsFolder });
 
     const tables = await query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
@@ -104,8 +106,7 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
   });
 
   it('creates the columns Better Auth 1.7.30 and the invite admission need', async () => {
-    const { columns } = await fingerprint();
-    const rows = columns as ColumnRow[];
+    const { columns: rows } = await fingerprint();
     const timestamp = 'timestamp without time zone';
     const timestamptz = 'timestamp with time zone';
 
@@ -218,10 +219,8 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
     ]);
 
     // Indexes that back no constraint; each one is cited in src/auth/schema.ts.
-    const constraintNames = new Set(constraints.map((row) => (row as { conname: string }).conname));
-    expect(
-      indexes.filter((row) => !constraintNames.has((row as { indexname: string }).indexname)),
-    ).toEqual([
+    const constraintNames = new Set(constraints.map((row) => row.conname));
+    expect(indexes.filter((row) => !constraintNames.has(row.indexname))).toEqual([
       {
         tablename: 'account',
         indexname: 'account_userId_idx',
@@ -252,21 +251,21 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
     const appliedBefore = await query(journal);
     expect(appliedBefore).toHaveLength(1);
 
-    await migrate(drizzle({ client: database.pool }), { migrationsFolder });
+    await migrate(db, { migrationsFolder });
 
     expect(await query(journal)).toEqual(appliedBefore);
     expect(await fingerprint()).toEqual(before);
   });
 
   it('stores an invite as normalized email, token hash, expiry and consumption time', async () => {
-    const db = drizzle({ client: database.pool });
     const token = randomBytes(32).toString('base64url');
+    const tokenHash = sha256Hex(token);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const invite = only(
       await db
         .insert(stageInvite)
-        .values({ email: 'tester@example.com', tokenHash: sha256Hex(token), expiresAt })
+        .values({ email: 'tester@example.com', tokenHash, expiresAt })
         .returning(),
     );
     expect(invite.consumedAt).toBeNull();
@@ -276,7 +275,7 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
       database.pool.query(
         `UPDATE stage_invite SET consumed_at = now()
           WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()`,
-        [sha256Hex(token)],
+        [tokenHash],
       );
     expect((await consume()).rowCount).toBe(1);
     expect((await consume()).rowCount).toBe(0);
@@ -284,7 +283,7 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
     const stored = only(await db.select().from(stageInvite).where(eq(stageInvite.id, invite.id)));
     expect(stored).toMatchObject({
       email: 'tester@example.com',
-      tokenHash: sha256Hex(token),
+      tokenHash,
       expiresAt,
     });
     expect(stored.consumedAt).toBeInstanceOf(Date);
@@ -336,7 +335,6 @@ describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
   });
 
   it('enforces the unique keys and cascades a user deletion', async () => {
-    const db = drizzle({ client: database.pool });
     await db.insert(user).values({ id: 'user-1', name: 'Tester', email: 'user1@example.com' });
 
     await expect(
