@@ -1,7 +1,7 @@
 # Error alarms of the stage API (LAB-50): four CloudWatch alarms to inspect in the console during
-# tests and investigations. They have no actions: no SNS topic, no subscription and no email. The
-# signals, thresholds and the maintainer steps are in docs/stage-api-deploy.md#error-alarms, and the
-# CI permissions in docs/github-oidc-runbook.md#phase-14-alarm-permissions.
+# tests and investigations. They have no actions. The signals, thresholds and the maintainer steps
+# are in docs/stage-api-deploy.md#error-alarms, and the CI permissions in
+# docs/github-oidc-runbook.md#phase-14-alarm-permissions.
 
 locals {
   # One 5-minute period, one datapoint: stage traffic is low, so a single failure is worth a look.
@@ -11,12 +11,10 @@ locals {
   api_duration_threshold_ms = aws_lambda_function.api.timeout * 1000 * 0.8
 
   api_alarm_runbook = "Runbook: docs/stage-api-deploy.md#error-alarms in the certlab-monorepo repository."
-}
 
-# The four error alarms, keyed by the suffix of their name ("<api_name>-<key>"). They share one
-# 5-minute period, one datapoint, ">= threshold" and missing data as not breaching. The CI role may
-# write only alarms whose names start with "<api_name>-" (infra/modules/github-oidc).
-locals {
+  # The four error alarms, keyed by the suffix of their name ("<api_name>-<key>"). They share one
+  # 5-minute period, one datapoint, ">= threshold" and missing data as not breaching. The CI role
+  # may write only alarms whose names start with "<api_name>-" (infra/modules/github-oidc).
   api_alarms = {
     # Invocation errors: timeouts, runtime crashes and unhandled rejections. An error that the Hono
     # handler turns into a 500 response is a successful invocation, so http-5xx covers it instead.

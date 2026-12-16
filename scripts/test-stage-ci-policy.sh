@@ -3,8 +3,8 @@
 # policy with scripts/render-stage-ci-policy.sh (no credentials, no AWS call) and checks that:
 # - the three alarm statements are Allow statements with exactly the expected actions, resources and
 #   condition, and PutMetricAlarm is allowed only without alarm actions;
-# - no statement can grant an SNS action and no other statement a CloudWatch action, by name or by
-#   wildcard, and no Allow statement uses NotAction or NotResource.
+# - no other statement can grant an SNS or CloudWatch action, by name or by wildcard, so SNS is
+#   granted nowhere, and no Allow statement uses NotAction or NotResource.
 # It needs terraform and jq; `terraform init` downloads the pinned provider unless
 # TF_PLUGIN_CACHE_DIR already holds it.
 

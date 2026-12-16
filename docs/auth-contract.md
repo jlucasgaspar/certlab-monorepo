@@ -360,7 +360,6 @@ Technical choices on this page that are not product decisions, and are reviewed 
 | Ticket | What it takes from this page |
 |---|---|
 | LAB-43 | The common error contract (delivered separately) |
-| LAB-50 | CloudWatch error alarms that support the investigation; not a gate of the exposure |
 | LAB-51 | Tables for users, accounts, sessions, verifications, the rate limit and `stage_invite` |
 | LAB-52 | Roles, grants and parameters per consumer; the runtime role reads and consumes invites but cannot create them |
 | LAB-53 | Tip check, migrate in one transaction, tip check again, apply; fail closed; the states after a partial run |

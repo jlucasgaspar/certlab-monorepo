@@ -552,7 +552,7 @@ The contract for the HTTP behaviour of 1.3 is delivered by LAB-31 and LAB-32. Th
 
 ## Error alarms
 
-Phase 1.4 adds the CloudWatch error alarms of the stage API (LAB-50), deferred from 1.3 by the maintainer on 2026-12-03. They are signals to inspect in the CloudWatch console during tests and investigations. On 2026-12-16 the maintainer removed the active delivery from the MVP: the alarms have no actions, and there is no SNS topic, subscription or email. The results of the tests and of the smoke decide whether a rollout is validated, not the alarms ([auth-contract.md](auth-contract.md#what-blocks-exposure)).
+Phase 1.4 adds the CloudWatch error alarms of the stage API (LAB-50), deferred from 1.3 by the maintainer on 2026-12-03. They are signals to inspect in the CloudWatch console during tests and investigations, with no actions: the maintainer kept notifications out of the MVP on 2026-12-16. The results of the tests and of the smoke decide whether a rollout is validated, not the alarms ([auth-contract.md](auth-contract.md#what-blocks-exposure)).
 
 The code is `infra/envs/stage/alarms.tf`, the CI permissions are in [github-oidc-runbook.md](github-oidc-runbook.md#phase-14-alarm-permissions), `infra/envs/stage/tests/alarms.tftest.hcl` checks offline that the names stay inside that scope and that no alarm has an action, and `scripts/test-stage-ci-policy.sh` checks the rendered CI policy. Access logs are out of scope (see [Access logs](#access-logs-deferred-to-phase-3)), and so are the production alarms and dashboards.
 
@@ -586,7 +586,7 @@ If the apply of the merge fails with `AccessDenied`, follow the rule for [read a
 
 ### Alarm checks
 
-Read-only, in bash, with the profile of [Correlate a call](#correlate-a-call-in-cloudwatch-logs). The query leaves out the dimensions, so the private API id is not printed, and the `sed` drops the account ID. Record in the issue only these values and the date.
+Read-only, in bash, with the profile of [Correlate a call](#correlate-a-call-in-cloudwatch-logs). The query prints no ARN and no dimension, so neither the account ID nor the private API id appears. Record in the issue only these values and the date.
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
@@ -594,7 +594,7 @@ aws cloudwatch describe-alarms --alarm-name-prefix stage-certlab-api- \
   --query 'MetricAlarms[].{name: AlarmName, state: StateValue, namespace: Namespace, metric: MetricName,
     statistic: Statistic, threshold: Threshold, period: Period, missing: TreatMissingData,
     actions: length(AlarmActions), ok: length(OKActions), insufficient: length(InsufficientDataActions)}' \
-  --output json | sed -E 's/[0-9]{12}/<account-id>/g'
+  --output json
 # Only the state changes, never an action, for one alarm.
 aws cloudwatch describe-alarm-history --alarm-name stage-certlab-api-http-5xx --max-items 10 \
   --query 'AlarmHistoryItems[].[Timestamp, HistoryItemType, HistorySummary]' --output text
@@ -605,7 +605,7 @@ Expect the four alarms of the [table](#signals-and-thresholds) with `actions`, `
 ### Change or remove
 
 - **Change a threshold or a period.** A pull request that edits `alarms.tf`: an in-place update through `PutMetricAlarm`, applied by the push run.
-- **Add an action.** Not allowed to the CI role: `PutMetricAlarm` requires a request without `cloudwatch:AlarmActions`. Notifications need their own decision and a change of the CI policy.
+- **Add an action.** The CI role cannot ([No alarm actions](github-oidc-runbook.md#phase-14-alarm-permissions)). Notifications need their own decision and a change of the CI policy.
 - **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks the plan. Follow [Delete and recreate a resource](#delete-and-recreate-a-resource), or [Forget a resource](#forget-a-resource) to keep it in AWS. A `git revert` of LAB-50 alone also fails at the guard. Then restore the previous CI policy in the console, as in [Failure, drift and rollback limits](#failure-drift-and-rollback-limits).
 
 ## Access logs deferred to phase 3
