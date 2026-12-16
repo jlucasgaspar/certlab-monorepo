@@ -45,12 +45,13 @@ expected="$(jq -n \
 }')"
 
 # Action, Resource and condition values can be a string or a list in a rendered document, so both
-# sides are normalized to sorted lists.
+# sides are normalized to sorted lists. IAM matches action names without regard to case, so actions
+# are compared in lower case.
 report="$(jq -r --argjson expected "$expected" '
   def list: if . == null then [] elif type == "array" then . else [.] end;
   def normalize: {
     Effect,
-    Action: (.Action | list | sort),
+    Action: (.Action | list | map(ascii_downcase) | sort),
     Resource: (.Resource | list | sort),
     Condition: (if .Condition == null then null
       else .Condition | map_values(map_values(list | sort)) end),
@@ -58,7 +59,7 @@ report="$(jq -r --argjson expected "$expected" '
   } | with_entries(select(.value != null or .key == "Condition"));
   # True when an action pattern (with IAM wildcards * and ?) can match an SNS or CloudWatch action.
   def reaches_alarm_services:
-    (split(":")[0] | gsub("\\?"; ".") | gsub("\\*"; ".*")) as $service
+    (ascii_downcase | split(":")[0] | gsub("\\?"; ".") | gsub("\\*"; ".*")) as $service
     | ("sns" | test("^" + $service + "$")) or ("cloudwatch" | test("^" + $service + "$"));
 
   (.Statement | map({key: (.Sid // ""), value: .}) | group_by(.key)
@@ -66,7 +67,7 @@ report="$(jq -r --argjson expected "$expected" '
   ($expected | to_entries[] | .key as $sid | .value as $want
     | [$policy.Statement[] | select(.Sid == $sid)] as $found
     | if ($found | length) != 1 then "\($sid): expected one statement, found \($found | length)"
-      elif ($found[0] | normalize) != $want then "\($sid): \($found[0] | normalize | tojson) differs from \($want | tojson)"
+      elif ($found[0] | normalize) != ($want | .Action |= (map(ascii_downcase) | sort)) then "\($sid): \($found[0] | normalize | tojson) differs from \($want | tojson)"
       else empty end),
   (.Statement[] | select((.Sid // "") as $sid | $expected | has($sid) | not)
     | (.Sid // "<no Sid>") as $sid
