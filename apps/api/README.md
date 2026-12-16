@@ -101,6 +101,46 @@ The OpenAPI 3.1 document is generated from the route definitions and the Zod sch
 
 The Lambda entry point does not serve them. The 404 documented on `GET /health` describes the Hono not-found behavior for any unknown route; `/health` itself never returns it.
 
+## Database
+
+The auth tables live in `src/auth/schema.ts` (Drizzle ORM, PostgreSQL) and their versioned SQL in `migrations/`, which `drizzle-kit generate` writes. They follow [docs/auth-contract.md](../../docs/auth-contract.md). The app does not connect to a database yet.
+
+| Table | Holds |
+| --- | --- |
+| `user`, `session`, `account`, `verification` | The Better Auth 1.7.30 core schema, as its Drizzle generator writes it for PostgreSQL |
+| `rate_limit` | The Better Auth limiter counters (`rateLimit` model): `key`, `count`, `last_request` (epoch milliseconds) |
+| `stage_invite` | The stage admission invites: lower-cased `email`, `token_hash` (lower-case hex SHA-256 of the token), `expires_at`, `consumed_at` (empty until used) and `created_at`. The token itself is never stored |
+
+The TypeScript names are the Better Auth model and field names (`rateLimit.lastRequest`), which the Drizzle adapter resolves; the SQL names are their snake_case form (`rate_limit.last_request`). The schema uses standard PostgreSQL only: `gen_random_uuid()` is built in since PostgreSQL 13, and no extension is needed.
+
+Primary keys, unique columns (`user.email`, `session.token`, `rate_limit.key`, `stage_invite.token_hash`) and foreign keys (`session.user_id` and `account.user_id` to `user.id`, `ON DELETE CASCADE`) are constraints. `stage_invite` also checks that `email` equals `lower(btrim(email))`, that `token_hash` is 64 lower-case hex characters, and that `expires_at` is after `created_at`. Every other index serves one access pattern:
+
+| Index | Access pattern |
+| --- | --- |
+| `session_userId_idx` on `session(user_id)` | Listing and revoking the sessions of a user (password reset, account deletion), and the cascade from `user` |
+| `account_userId_idx` on `account(user_id)` | Reading the accounts of a user (credential account on sign-in, reset and deletion, password update), and the cascade from `user` |
+| `verification_identifier_idx` on `verification(identifier)` | Finding, consuming and deleting a verification value, such as a reset token, by its identifier |
+
+Add an index only with the query it serves, in the schema comment and in this table.
+
+### Change the schema
+
+1. Edit `src/auth/schema.ts`.
+2. Run `pnpm --filter @certlab/api db:generate` and commit the new file under `migrations/` with the schema change. Never edit a migration that is already on `main`.
+3. `pnpm --filter @certlab/api db:check` fails while the schema has a change that no migration holds. It runs `drizzle-kit check` and generates into a temporary copy of `migrations/`; it never connects to a database. The `Test` job of CI runs it.
+
+Migrations hold only statements that run inside a transaction, because the drizzle-orm migrator applies all pending ones in a single transaction and records them in `drizzle.__drizzle_migrations`. Applying them in stage is LAB-53.
+
+### Database tests
+
+`test/auth-schema.database.test.ts` applies the migrations to a new, empty database with the `drizzle-orm/node-postgres` migrator, checks the tables, columns, constraints and indexes in the catalog, runs the migrator again and checks that nothing changes, and exercises the `stage_invite` constraints, the unique keys and the cascades. It runs only when `CERTLAB_TEST_DATABASE_URL` points to a local PostgreSQL 18 (a loopback host; any other host is refused); otherwise it is skipped. It creates a database with a random name on that server and drops it at the end. The `Test` job of CI provides a `postgres:18.7` service. Locally, with Docker:
+
+```sh
+docker run -d --rm --name certlab-pg18 -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54318:5432 postgres:18.7
+CERTLAB_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:54318/postgres pnpm --filter @certlab/api test
+docker rm -f certlab-pg18
+```
+
 ## Test and build
 
 ```sh
