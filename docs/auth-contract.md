@@ -12,16 +12,16 @@ The integration contract of Better Auth in `apps/api` and the order in which pha
 | Topic | Contract |
 |---|---|
 | Handler mount | Better Auth answers under `/auth/*`, outside `/v1`, only for the methods and paths of the route matrix (explicit allowlist). Application routes stay under `/v1` and keep `GET /health` |
-| Response classes | API Gateway, the Better Auth handler and the application each own their responses. Only application responses use the shared envelope and localization |
+| Response classes | API Gateway, the Better Auth handler and the application each own their responses. Application responses use the shared envelope and localization. Two auth responses use the envelope too: the Better Auth 429, rewritten to `rate_limited`, and the 500 `internal_error` of a request without a trusted IP. Every other auth response, the admission, reset and deletion rejections included, keeps the Better Auth shape with a stable upper-case `code` |
 | Cookies | Set by the API host only, host-only (no `Domain`), `Secure`, `HttpOnly`, `SameSite=Lax`, with a cookie prefix per environment |
 | Origins and CORS | Stage trusts `https://stage.certlab.app` only. CORS is handled in the application, with the same allowlist as Better Auth |
 | Session | Database sessions, 7 days, refreshed daily, revoked on sign-out, password reset and deletion (D4, D5) |
 | Rate limits | Better Auth limiter with a custom database storage keyed by the API Gateway `sourceIp` and the route pattern, never the concrete path; requests without a valid IP are rejected before the handler; per-route rules (D8) |
 | Email | Amazon SES in sandbox mode, domain identity `stage.certlab.app` (D7) |
-| Admission | Stage accepts new accounts only for allowlisted testers, enforced on the server for email sign-up and OAuth (D3). OAuth never links to an existing account automatically (D2) |
+| Admission | Stage creates an account only with a single-use invite that the maintainer issued for that email, checked and consumed on the server in the transaction that creates the user, for email sign-up and OAuth (D3). OAuth also needs a provider-verified email and never links to an existing account automatically (D2) |
 | Deletion | Immediate, with explicit confirmation and the current password, or a new sign-in with the OAuth provider for an OAuth-only account (D6) |
 | Credentials | SSM `SecureString` per consumer: the Lambda reads runtime values, the migration job reads only the migration URL |
-| Rollout | Plan, guard and tip check, then migrate, apply and smoke, only on a run that applies. Auth routes are exposed by API Gateway routes added in LAB-64, after every gate passes |
+| Rollout | Plan, guard and tip check, then migrate, tip check again, apply and smoke, only on a run that applies. Auth routes are exposed by API Gateway routes added in LAB-64, after every gate passes |
 
 ## Common error contract (LAB-43)
 
@@ -41,15 +41,15 @@ Better Auth exposes more endpoints than phase 1.4 needs. The mount is an explici
 | Method and path | Owner | Session | Ticket | Purpose |
 |---|---|---|---|---|
 | `GET /health` | Application | — | LAB-31 | Liveness, unchanged |
-| `POST /auth/sign-up/email` | Better Auth | — | LAB-54 | Create an account with email and password, for an allowlisted tester only ([Admission](#admission-in-stage)) |
+| `POST /auth/sign-up/email` | Better Auth | — | LAB-54 | Create an account with email and password, only with a valid invite for that email ([Admission](#admission-in-stage)) |
 | `POST /auth/sign-in/email` | Better Auth | — | LAB-54 | Sign in with email and password |
 | `GET /auth/get-session` | Better Auth | Cookie | LAB-54 | Read the current session |
 | `POST /auth/sign-out` | Better Auth | Cookie | LAB-54 | Revoke the current session |
-| `POST /auth/request-password-reset` | Better Auth | — | LAB-58 | Send a reset link |
+| `POST /auth/request-password-reset` | Better Auth | — | LAB-58 | Send a reset link, only to an account with a password ([Password reset](#password-reset)) |
 | `GET /auth/reset-password/:token` | Better Auth | — | LAB-58 | Link target: checks the token and redirects to the trusted reset page |
-| `POST /auth/reset-password` | Better Auth | — | LAB-58 | Set a new password with a token |
-| `POST /auth/sign-in/social` | Better Auth | — | LAB-59, LAB-60 | Start Google or GitHub sign-in |
-| `GET /auth/callback/:providerId` | Better Auth | — | LAB-59, LAB-60 | OAuth callback for `google` and `github`. Creates an account only for an allowlisted tester, never links to an existing account ([OAuth account linking](#oauth-account-linking)) |
+| `POST /auth/reset-password` | Better Auth | — | LAB-58 | Set a new password with a token, only on an account that already has a password |
+| `POST /auth/sign-in/social` | Better Auth | — | LAB-59, LAB-60 | Start Google or GitHub sign-in. A first sign-in carries the invite ([Admission](#admission-in-stage)) |
+| `GET /auth/callback/:providerId` | Better Auth | — | LAB-59, LAB-60 | OAuth callback for `google` and `github`. Creates an account only with a valid invite and a provider-verified email, never links to an existing account ([OAuth account linking](#oauth-account-linking)) |
 | `POST /auth/delete-user` | Better Auth | Cookie | LAB-61 | Delete the signed-in account, with explicit confirmation and re-authentication ([Account deletion](#account-deletion)) |
 | `GET /v1/me` | Application | Required | LAB-55 | Minimal protected route: returns the authenticated user id |
 
@@ -71,7 +71,7 @@ Three layers can answer a request to `api.stage.certlab.app`. Evidence and smoke
 
 Rules for the handler boundary:
 
-- **One exception, the 429.** The mount wrapper rewrites a Better Auth 429 into the shared envelope with code `rate_limited`, a localized message and `Retry-After` set from the library's `X-Retry-After` header, so every rate-limit response of the Lambda has one shape. Every other Better Auth response passes through unchanged. LAB-56 implements and tests this.
+- **Two exceptions use the envelope.** The mount wrapper rewrites a Better Auth 429 into the shared envelope with code `rate_limited`, a localized message and `Retry-After` set from the library's `X-Retry-After` header, so every rate-limit response of the Lambda has one shape. A request without a trusted IP is rejected before the handler with 500 `internal_error` ([Rate limits](#rate-limits)). Every other Better Auth response passes through unchanged, including the rejections that this page adds with Better Auth hooks (`SIGN_UP_NOT_ALLOWED`, `PASSWORD_REQUIRED` and the other upper-case codes). LAB-56 implements and tests the two exceptions.
 - **Logs.** The request line logs the route pattern `/auth/*`, never the path, because a reset path carries a token. Better Auth's own logger goes through the application logger at level `warn` or higher and never logs a body, a cookie, a token, an email address or a password. LAB-54 tests the sanitization with sentinel values.
 - **User id.** On application routes behind the session check, the request line adds `userId`, the opaque Better Auth user id, as [design.md §10](design.md#10-observability) plans. It never logs the email address or the session token.
 - **Unexpected errors.** An exception that escapes the handler goes to the LAB-32 path: 500 `internal_error`, with only `errorType` logged. A 500 that Better Auth builds itself passes through; LAB-54 checks that its body carries no internal detail.
@@ -87,12 +87,12 @@ Rules for the handler boundary:
 | Production (phase 3) | `https://api.certlab.app` | `https://certlab.app` |
 
 - Stage never trusts a production origin or `localhost`, and production never trusts a stage origin. The hosts of [design.md §6.1](design.md#61-domain) are the same site (`certlab.app`), so `SameSite` does not separate stage from production; the origin allowlist and the cookie scope do.
-- `callbackURL`, `redirectTo`, `errorCallbackURL` and `newUserCallbackURL` must match a trusted origin. The URL validation of Better Auth stays on (no `disableOriginCheck`), and so does its CSRF check (no `disableCSRFCheck`): cookie-bearing mutations need a trusted `Origin`.
+- `callbackURL`, `redirectTo`, `errorCallbackURL` and `newUserCallbackURL` must match a trusted origin. Without an `errorCallbackURL`, Better Auth 1.7 redirects an OAuth error to its own `/auth/error` page, which the mount allowlist does not serve; the configuration therefore sets `onAPIError.errorURL` to the trusted page `https://stage.certlab.app/auth/error`, and the redirect keeps the code in the `error` query parameter (for example `error=account_not_linked`). The Web UI builds that page in phase 1.6; until then the smoke reads the code from the `Location` header. LAB-59 and LAB-60 test an OAuth error with and without `errorCallbackURL`. The URL validation of Better Auth stays on (no `disableOriginCheck`), and so does its CSRF check (no `disableCSRFCheck`): cookie-bearing mutations need a trusted `Origin`.
 - A future application mutation that uses the session cookie checks `Origin` against the same list before its handler runs (LAB-55 provides the check for application routes).
 
 ### CORS
 
-- The application answers CORS, with Hono's `cors` middleware on `/auth/*` and `/v1/*`: the origin list above, `credentials: true`, methods `GET`, `POST` and `OPTIONS`, the request headers `Content-Type` and `Accept-Language`, and `exposeHeaders` `X-Request-ID`, `Retry-After` and `Content-Language`, the response headers the Web UI reads. The HTTP API has no `cors_configuration`, so one layer owns CORS and tests cover it.
+- The application answers CORS, with Hono's `cors` middleware on `/auth/*` and `/v1/*`: the origin list above, `credentials: true`, methods `GET`, `POST` and `OPTIONS`, the request headers `Content-Type`, `Accept-Language` and `X-Certlab-Invite` ([Admission](#admission-in-stage)), and `exposeHeaders` `X-Request-ID`, `Retry-After` and `Content-Language`, the response headers the Web UI reads. The HTTP API has no `cors_configuration`, so one layer owns CORS and tests cover it.
 - A preflight must reach the Lambda, so every exposed path has an API Gateway route that accepts `OPTIONS`: `ANY /auth/{proxy+}` covers the auth paths, and `/v1/me` gets `OPTIONS /v1/me` next to `GET /v1/me` (LAB-64). A preflight answers without a session.
 - A request from an origin outside the list gets no `Access-Control-Allow-Origin` header, and a mutation from it is rejected by the origin check. LAB-54 tests one allowed and one disallowed origin.
 
@@ -102,7 +102,7 @@ Rules for the handler boundary:
 |---|---|---|
 | Set by | `api.stage.certlab.app` only | The session belongs to the API host |
 | `Domain` | None (host-only, `crossSubDomainCookies` disabled) | The browser sends the cookie only to the host that set it, so production cookies never reach stage hosts and stage cookies never reach production hosts |
-| `Secure` | Always in stage and production (`useSecureCookies: true`) | Better Auth adds `Secure` by default only when `NODE_ENV` is `production`, which the Lambda does not set |
+| `Secure` | Always in stage and production (`useSecureCookies: true`) | Better Auth 1.7 infers `Secure` from the request protocol, then from an `https://` `baseURL`, then from `NODE_ENV`. Stage would get it from its `baseURL`, but the explicit setting keeps it independent of that inference, and of a proxy or a test that changes the protocol |
 | `HttpOnly` | Yes | The Web UI never reads the token |
 | `SameSite` | `Lax` | The Web UI and the API are the same site. `Lax` keeps the OAuth state cookie on the top-level callback, which `Strict` would drop |
 | Prefix | `cookiePrefix` `certlab-stage` in stage, `certlab` in production, `certlab-local` locally. Better Auth adds `__Secure-` when cookies are secure | Names never collide between environments |
@@ -121,10 +121,10 @@ Production (phase 3) also evaluates the `__Host-` prefix, which forbids a `Domai
 
 | Event | Behavior |
 |---|---|
-| Sign-up or sign-in | Creates a database session row and sets the cookie. Password sign-up needs no email verification while stage access is restricted to authorized testers by the [admission control](#admission-in-stage); the policy is reviewed before access opens (D3) |
+| Sign-up or sign-in | Creates a database session row and sets the cookie. Password sign-up needs no email verification while stage account creation is restricted to invited testers by the [admission control](#admission-in-stage); the policy is reviewed before access opens (D3) |
 | Use | `expiresIn` 7 days, refreshed once a day of use (`updateAge` 1 day), so an active session slides (D4). `cookieCache` stays off, so a revoked session fails on the next request |
 | Sign-out | Deletes the session row and clears the cookie |
-| Password reset | Revokes every session of the user (`revokeSessionsOnPasswordReset: true`) |
+| Password reset | Only for an account with a password. Revokes every session of the user (`revokeSessionsOnPasswordReset: true`) |
 | Account deletion | Deletes every session with the user |
 | Sensitive action | Deletion needs explicit confirmation and the current password, or, for an account without a password, a sign-in with the OAuth provider in the last 5 minutes (D6, [Account deletion](#account-deletion)) |
 | Expiry | An expired, revoked or unknown session is treated as no session: 401 `unauthorized` on application routes (LAB-55) |
@@ -144,19 +144,21 @@ Non-secret values are Lambda environment variables declared in Terraform. Secret
 | GitHub client ID and secret | Optional local OAuth app | `/certlab/stage/auth/github-client-id`, `/certlab/stage/auth/github-client-secret` | SSM |
 | Database | Disposable PostgreSQL 18 | `/certlab/stage/database/runtime-url` | SSM ([Neon handoff](neon-stage-runbook.md#handoff-to-phase-14)) |
 | Email transport | Test transport that keeps messages in memory | SES, sender `no-reply@stage.certlab.app` (D7) | Terraform environment variable for the sender |
-| Admission allowlist | Test fixtures | `/certlab/stage/auth/admission-allowlist` (tester email addresses) | SSM |
+| Admission invites | Test fixtures | Rows of the `stage_invite` table: email, token hash, expiry, consumption time (never the token) | Database, issued by the maintainer |
 
 Tests never use stage values. A missing or empty required setting stops the Lambda at cold start with a log line that names the setting, never its value.
 
 ## Password reset
 
-1. `POST /auth/request-password-reset` takes the email and a `redirectTo` on a trusted origin. It always answers `200` with the same body, whether the account exists or not.
-2. For a known account with a password, the API emails a link to `https://api.stage.certlab.app/auth/reset-password/<token>?callbackURL=<redirectTo>`. The token is single use and expires after 1 hour (D5).
+Decision D5. Better Auth 1.7 issues a reset token for any user it finds by email and, when the user has no credential account, creates one on reset, which would let a reset add a password to an OAuth-only account. The application restricts both steps to accounts that already have a password:
+
+1. `POST /auth/request-password-reset` takes the email and a `redirectTo` on a trusted origin. It always answers `200` with the library's generic body, whether the account exists, has a password or not.
+2. **Request check.** A `databaseHooks.verification.create.before` hook vetoes (returns `false` for) a `reset-password:` row whose user has no `credential` account. The library then answers the same generic body and sends no email. For a known account with a password, the API emails a link to `https://api.stage.certlab.app/auth/reset-password/<token>?callbackURL=<redirectTo>`. The token is single use and expires after 1 hour (D5).
 3. Opening the link checks the token and redirects to `redirectTo` with the token, or with an error when it is invalid or expired. In stage the reset page is `https://stage.certlab.app/reset-password`, which the Web UI builds in phase 1.6. Until then, the smoke reads the token from the redirect and calls step 4 directly.
-4. `POST /auth/reset-password` takes the token and the new password. On success, the old password stops working and every session of the user is revoked. A used, expired or unknown token is rejected.
+4. **Consume check.** A `hooks.before` middleware on `POST /reset-password` reads the token row and rejects with the library code `INVALID_TOKEN`, before the endpoint runs, when the user of the token has no `credential` account, so the library never creates one. Otherwise the endpoint takes the token and the new password: the old password stops working and every session of the user is revoked. A used, expired or unknown token is rejected.
 5. The link and the token never appear in logs, in the CI output or in tickets. Stage sends resets only to approved test recipients.
 
-The route rate limits below apply to steps 1 and 4. LAB-58 tests every case.
+The route rate limits below apply to steps 1 and 4. LAB-58 tests every case, including two regressions for an OAuth-only account: the request answers the generic body, creates no `verification` row and sends no email; a reset token planted for that account in a fixture is rejected with `INVALID_TOKEN` and no `credential` account is created.
 
 ## Account deletion
 
@@ -168,29 +170,29 @@ Decision D6. Better Auth 1.7 accepts `POST /auth/delete-user` without a password
   - An account with a credential (password) must send its current password. A request without `password` is rejected even when the session is fresh. The endpoint then verifies the password, and a wrong one keeps the library code `INVALID_PASSWORD`.
   - An account that only uses OAuth must sign in again with its provider right before: the hook accepts only a session created in the last 5 minutes (`session.createdAt`), independent of the global `freshAge`.
 - **Responses.** Rejections are Better Auth-class responses with a stable upper-case `code`: `DELETE_CONFIRMATION_REQUIRED`, `PASSWORD_REQUIRED` or `REAUTHENTICATION_REQUIRED`. Clients map the code to a translated message, like the library codes.
-- **Deleted records.** The library deletes the `user` row, its `account` rows (password and OAuth links) and its `session` rows, and clears the cookie. An `afterDelete` hook (`user.deleteUser.afterDelete`) deletes every `verification` row whose `value` is the user id, such as pending reset tokens. Other accounts are untouched.
+- **Deleted records, in one transaction.** The library deletes the `user` row, its `account` rows (password and OAuth links) and its `session` rows inside one database transaction, and clears the cookie after it. A `databaseHooks.user.delete.before` hook runs inside that transaction, before those deletes, and deletes every `verification` row whose `value` is the user id, such as pending reset tokens, through the transaction-bound adapter (`getCurrentAdapter` of `@better-auth/core/context`). If the cleanup fails, the hook throws, the transaction rolls back and the account stays whole, so the request can be repeated with the same session. The hook never returns `false`, which would skip the deletion without an error. The `afterDelete` callback, which runs after the commit, is not used for cleanup. Other accounts are untouched.
 - **Out of scope.** Data outside the auth tables (learning data, backups, logs) goes to the privacy handoff: phase 1.5 defines retention and deletion across data classes, and phase 3 covers backups and production. LAB-61 records the handoff.
 
-LAB-61 tests: deletion with confirmation and the right password; rejection without confirmation, without a password on a fresh session of a password account, with a wrong password, with a `token` field and without a session; an OAuth-only account with a session older than 5 minutes is rejected and one that just signed in is deleted; after a deletion no `user`, `account`, `session` or `verification` row of the user remains and a pending reset token fails.
+LAB-61 tests: deletion with confirmation and the right password; rejection without confirmation, without a password on a fresh session of a password account, with a wrong password, with a `token` field and without a session; an OAuth-only account with a session older than 5 minutes is rejected and one that just signed in is deleted; after a deletion no `user`, `account`, `session` or `verification` row of the user remains and a pending reset token fails; when the `verification` cleanup fails (an injected adapter error), the request fails, and the `user`, `account`, `session` and `verification` rows and the session cookie all stay, so a repeat with the same session succeeds.
 
 ## OAuth account linking
 
 Decision D2. A Google or GitHub sign-in never links automatically to an existing account with the same email, even when the provider reports the email as verified. The person signs in with the original method.
 
-- Configuration: `account.accountLinking.enabled: false` and no `trustedProviders`. Better Auth 1.7 then rejects the sign-in and redirects to the error callback URL with `error=account_not_linked`, the stable code that clients map to a message pointing to the original sign-in method.
+- Configuration: `account.accountLinking.enabled: false` and no `trustedProviders`. Better Auth 1.7 then rejects the sign-in and redirects to the error callback URL (or the configured `onAPIError.errorURL`, see [Origins](#origins)) with `error=account_not_linked`, the stable code that clients map to a message pointing to the original sign-in method.
 - The existing account is unchanged and no `account` row is added. Linking a provider from a signed-in session (`linkSocial`) is not in the route matrix in phase 1.4.
-- LAB-59 and LAB-60 test, for each provider: an existing password account and a provider sign-in with the same email, with and without a verified email claim, answer `account_not_linked` and add no row; a new allowlisted email creates the account.
+- LAB-59 and LAB-60 test, for each provider: an existing password account and a provider sign-in with the same email, with and without a verified email claim, answer `account_not_linked` and add no row; a new email with a valid invite and a provider-verified email creates the account.
 
 ## Admission in stage
 
-Decision D3 waives email verification only while stage access is restricted to authorized testers, so the restriction is a server-side requirement of the exposure, not a convention:
+Decision D3 waives email verification only while stage access is restricted to authorized testers. A list of addresses would check only the address a person types, and password sign-up without verification never proves that the person owns it. So the restriction is a server-side admission proof that the maintainer issues, required by the exposure. It is the technical enforcement of the approved D3, not a new product decision.
 
-- The allowlist of tester email addresses lives in SSM as `/certlab/stage/auth/admission-allowlist` (`SecureString`), read at cold start like the other auth settings. It is never written in the repository, tickets, CI output or logs.
-- A `databaseHooks.user.create.before` hook rejects the creation of a user whose email (lower-cased, exact match) is not on the list, with a Better Auth `APIError` 403 and the code `SIGN_UP_NOT_ALLOWED`. One hook covers both paths that create users in phase 1.4: `POST /auth/sign-up/email` and the first OAuth sign-in, where the callback redirects to the error callback URL with that code.
-- Signing in to an existing allowlisted account is unaffected. Removing an address from the list blocks new accounts only; the maintainer deletes an existing one.
-- An empty list creates no account. A missing parameter stops the Lambda at cold start, like any required setting.
-- LAB-54 (email) and LAB-59, LAB-60 (OAuth) test that an allowlisted address creates the account, that any other address gets `SIGN_UP_NOT_ALLOWED` and no `user` row, and that the match ignores case.
-- Opening stage beyond the testers needs the D3 review (email verification) and the stage privacy notice of phase 1.5.
+- **Invite.** The maintainer issues one invite per tester with a maintainer-only command that LAB-54 adds and that runs outside the Lambda, with a maintainer database credential. The command takes the email, generates a random token (32 bytes), prints it once for the maintainer to hand to the tester privately, and stores a row in the `stage_invite` table: the lower-cased email, the SHA-256 hash of the token, an expiry (7 days) and an empty consumption time. The token itself is never stored, written in the repository, tickets, CI output or logs. The runtime role reads invites and sets the consumption time only (LAB-52); it cannot create one.
+- **Where the proof travels.** Email sign-up sends the token in the `X-Certlab-Invite` header of `POST /auth/sign-up/email`. A first OAuth sign-in sends it in the same header of `POST /auth/sign-in/social`; a `hooks.before` middleware on that path hashes it and stores the hash with `addOAuthServerContext`, the server-trusted part of the OAuth state that the client cannot change, so it reaches the callback. The client-controlled `additionalData` is never read for admission.
+- **Check and consumption, in the user transaction.** Better Auth creates the user inside a database transaction on both paths (sign-up and the OAuth callback). A `databaseHooks.user.create.before` hook runs in that transaction and accepts the creation only when the invite hash matches a row with the same email as the new user, not expired and not consumed, and, on the OAuth path, the provider reported the email as verified. It consumes the row in the same transaction with a conditional update (consumption time still empty, one row affected), so two concurrent sign-ups cannot use one invite, and a later failure in the transaction rolls the consumption back. Otherwise it throws a Better Auth `APIError` 403 with the code `SIGN_UP_NOT_ALLOWED`; on the OAuth path the callback redirects to the error URL with that code.
+- Signing in to an existing account is unaffected. An unused invite expires; the maintainer can also delete it. Removing access from an existing tester means deleting the account.
+- LAB-54 (email) and LAB-59, LAB-60 (OAuth) test: a valid invite creates the account and is consumed; an email with no invite, a wrong token, a token issued for another email, an expired invite and a consumed invite each get `SIGN_UP_NOT_ALLOWED` and no `user` row; the same invite used twice in parallel creates one account; an OAuth sign-in with a valid invite but an unverified provider email is rejected; an OAuth state whose `additionalData` claims an invite without the server context is rejected; a failure after the consumption (an injected error) leaves the invite unconsumed; the token and its hash never reach the logs.
+- Opening stage beyond invited testers needs the D3 review (email verification) and the stage privacy notice of phase 1.5.
 
 ## Rate limits
 
@@ -257,15 +259,21 @@ Every merge to `main` runs `Stage Terraform` one at a time (concurrency group `s
 
 1. **Build** the Lambda package of the commit.
 2. **Plan and guard.** The existing plan and plan guard, and the reviewed plan digest for a dispatch with apply.
-3. **Tip check.** The existing check that the revision is still the tip of `main`.
-4. **Migrate**, only when the tip check passed on a run that applies: a push run of the tip of `main`, or a dispatch with apply and the reviewed digest. It applies the versioned SQL with the migrator credential. A failed migration stops the run: no apply and no smoke. A migration that is already applied is a no-op.
-5. **Apply** the reviewed plan.
-6. **Smoke.** `GET /health` as today; LAB-64 adds the auth smoke.
+3. **Tip check before the migration.** The existing check that the revision is still the tip of `main`.
+4. **Migrate**, only when that check passed on a run that applies: a push run of the tip of `main`, or a dispatch with apply and the reviewed digest. It applies the versioned SQL with the migrator credential. A failed migration stops the run: no apply and no smoke. A migration that is already applied is a no-op.
+5. **Tip check again, right before the apply.** The concurrency group keeps other runs out, but it does not stop a merge: `main` can advance while the migration runs. The same check repeats immediately before the apply, back to back with it, and follows the existing rule: a superseded push run skips the apply and the smoke, and a dispatch fails.
+6. **Apply** the reviewed plan.
+7. **Smoke.** `GET /health` as today; LAB-64 adds the auth smoke.
 
-- The migration is the first write of a run and comes after every read-only check. A dispatch without apply and a superseded push run (the tip check skips its apply) never migrate and never read the migrator credential; pull requests never run the workflow.
-- Only the migrate step reads the migrator credential. The tip check, the migration and the apply run back to back in the same job, and the concurrency group keeps other runs out in between.
+- The migration is the first write of a run and comes after every read-only check. A dispatch without apply and a push run already superseded at step 3 never migrate and never read the migrator credential; pull requests never run the workflow. Only the migrate step reads the migrator credential.
+- Migrations are additive (expand first, contract in a later release): the running Lambda keeps the previous code until an apply ends, so the previous code must work on the new schema.
 
-Migrations are additive (expand first, contract in a later release), because the running Lambda keeps the previous code until the apply ends, and a failed apply leaves it on the new schema.
+| State after a run | What it means | What happens next |
+|---|---|---|
+| Migration failed | Nothing applied; schema and code unchanged | Fix the migration in a new pull request |
+| Migration applied, apply skipped (superseded at step 5) | Schema ahead of the live code, which still works because the migration is additive | The run of the newer tip migrates (the applied migration is a no-op) and applies |
+| Migration applied, apply failed | Schema ahead of the live code, as above; the run fails | Fix the cause, then a re-run while the commit is the tip, a dispatch with apply, or the next merge migrates (no-op) and applies |
+| Migration and apply passed, smoke failed | New schema and code live; the run fails | Roll back the code (below); the migration stays |
 
 ### Exposure point
 
@@ -276,14 +284,14 @@ Stage keeps a single API Gateway route, `GET /health`, until LAB-64. Code for au
 LAB-64 opens the routes only when all of these hold, each with evidence in its ticket:
 
 - [x] The product decisions are approved and recorded in [Approved decisions](#approved-decisions) (LAB-49, 2026-12-16).
-- [ ] The admission allowlist is in SSM and its tests pass for email sign-up and for OAuth (LAB-54, LAB-59, LAB-60).
-- [ ] A versioned migration was applied by the pipeline, not by hand (LAB-51, LAB-53).
+- [ ] The invite admission passes its tests for email sign-up and for OAuth, and the maintainer command issues invites (LAB-51, LAB-52, LAB-54, LAB-59, LAB-60).
+- [ ] A versioned migration was applied by the pipeline, not by hand, after both tip checks (LAB-51, LAB-53).
 - [ ] `certlab_app` and `certlab_migrator` exist with their grants, each consumer reads only its parameter, and the owner credentials are replaced (LAB-52).
 - [ ] Sign-up, sign-in, session, sign-out, cookie attributes and CORS pass their tests (LAB-54); the mount answers 404 outside the matrix (LAB-54); protected routes reject missing, invalid, expired and revoked sessions (LAB-55); the rate limits pass with a shared counter, path-free keys and the IP rejection (LAB-56).
-- [ ] The SES identity is verified and a controlled send reached a test recipient (LAB-57), before the reset flow is smoked (LAB-58).
+- [ ] The SES identity is verified and a controlled send reached a test recipient (LAB-57), before the reset flow is smoked; the reset is refused for an OAuth-only account (LAB-58).
 - [ ] The Google and GitHub stage apps exist with the stage callbacks and the no-linking rule passes its tests (LAB-59, LAB-60); deletion passes its confirmation, re-authentication and cleanup tests (LAB-61).
 - [ ] The stage error alarms deliver to the private destination (LAB-50).
-- [ ] Only allowlisted testers can create accounts. Opening stage to anyone else waits for the D3 review and the stage privacy notice of phase 1.5.
+- [ ] Only invited testers can create accounts. Opening stage to anyone else waits for the D3 review and the stage privacy notice of phase 1.5.
 
 ### Maintainer steps
 
@@ -291,15 +299,16 @@ Before the tickets that need them:
 
 1. Done: the product decisions are approved (LAB-49, 2026-12-16).
 2. Create the Neon roles and the two database parameters, verify them, then replace the owner credentials (LAB-52).
-3. Generate the auth secret and store it as `/certlab/stage/auth/secret`, and store the tester email addresses as `/certlab/stage/auth/admission-allowlist` (LAB-54).
+3. Generate the auth secret and store it as `/certlab/stage/auth/secret` (LAB-54).
 4. Create the SES domain identity, add its DKIM records on Cloudflare, verify the test recipients (LAB-57).
 5. Register the Google and GitHub stage OAuth apps with the callbacks above and store their IDs and secrets in SSM (LAB-59, LAB-60).
 6. Apply in the console each reviewed widening of the execution role (SSM reads, SES send) and of the CI role (migration parameter), before the merge whose plan needs it.
 
 During and after the exposure (LAB-64):
 
-7. Review and merge the exposure pull request, then confirm that its push run applied and passed the smoke.
-8. Run the auth smoke with test accounts and record sanitized evidence: which layer answered each check, request IDs, never tokens, cookies, links or addresses.
+7. Issue one invite per tester with the maintainer command and hand each token over privately (LAB-54).
+8. Review and merge the exposure pull request, then confirm that its push run applied and passed the smoke.
+9. Run the auth smoke with test accounts and record sanitized evidence: which layer answered each check, request IDs, never tokens, invites, cookies, links or addresses.
 
 ### Roll back
 
@@ -315,7 +324,7 @@ The maintainer approved these decisions on 2026-12-16, in LAB-49. Changing one l
 |---|---|---|---|
 | D1 | OAuth providers in phase 1.4 | Google and GitHub, as ADR-0005 and the roadmap state. Sign in with Apple stays in phase 3 | LAB-59, LAB-60 |
 | D2 | OAuth sign-in with the email of an existing account | Never link automatically, even when the provider verified the email. Reject with `account_not_linked`; the person uses the original sign-in method ([OAuth account linking](#oauth-account-linking)) | LAB-59, LAB-60 |
-| D3 | Email verification before sign-in | Not required for password sign-up while stage access is restricted to authorized testers ([Admission in stage](#admission-in-stage)). Reviewed before access opens | LAB-54, LAB-57, LAB-64 |
+| D3 | Email verification before sign-in | Not required for password sign-up while stage access is restricted to authorized testers, enforced by maintainer-issued invites ([Admission in stage](#admission-in-stage)). Reviewed before access opens | LAB-54, LAB-57, LAB-64 |
 | D4 | Session length | 7 days, refreshed once a day of use, no cookie cache | LAB-54, LAB-55 |
 | D5 | Reset token lifetime and sessions after a reset | 1 hour, single use; a reset revokes every session | LAB-58 |
 | D6 | Account deletion | Immediate deletion of the auth data. Explicit confirmation and the current password, or a new sign-in with the OAuth provider for an OAuth-only account. No confirmation email ([Account deletion](#account-deletion)) | LAB-61 |
@@ -323,7 +332,7 @@ The maintainer approved these decisions on 2026-12-16, in LAB-49. Changing one l
 | D8 | Initial rate limits per IP and route | The table in [Policy](#policy-decision-d8) | LAB-56 |
 | D9 | Trusted origins in stage | `https://stage.certlab.app` only; the local Web UI talks to the local API, never to stage | LAB-54 |
 
-Technical choices on this page that are not product decisions, and are reviewed with the code: the `/auth` mount outside `/v1` and its allowlist, CORS in the application, the 429 rewrite, the custom limiter storage and its path-free key, the `sourceIp` key and the IP rejection, the fail-closed rule, the admission hook and the 5-minute re-authentication window for OAuth-only deletion.
+Technical choices on this page that are not product decisions, and are reviewed with the code: the `/auth` mount outside `/v1` and its allowlist, CORS in the application, the 429 rewrite, the custom limiter storage and its path-free key, the `sourceIp` key and the IP rejection, the fail-closed rule, the invite admission (its proof, storage, 7-day expiry and transaction), the reset and deletion hooks, the OAuth error URL, the second tip check, and the 5-minute re-authentication window for OAuth-only deletion.
 
 ## Ticket map
 
@@ -331,13 +340,13 @@ Technical choices on this page that are not product decisions, and are reviewed 
 |---|---|
 | LAB-43 | The common error contract (delivered separately) |
 | LAB-50 | Alarms that gate the exposure |
-| LAB-51 | Tables for users, accounts, sessions, verifications and the rate limit |
-| LAB-52 | Roles, grants and parameters per consumer |
-| LAB-53 | Migrate before the apply, fail closed, serialized runs |
-| LAB-54 | Mount and its allowlist, cookies, origins, CORS, session lifecycle, admission for email sign-up, log sanitization |
+| LAB-51 | Tables for users, accounts, sessions, verifications, the rate limit and `stage_invite` |
+| LAB-52 | Roles, grants and parameters per consumer; the runtime role reads and consumes invites but cannot create them |
+| LAB-53 | Tip check, migrate, tip check again, apply; fail closed; the states after a partial run |
+| LAB-54 | Mount and its allowlist, cookies, origins, CORS, session lifecycle, invite admission and its maintainer command, log sanitization |
 | LAB-55 | Session check, 401 and 403, `userId` in the log line, `GET /v1/me` |
 | LAB-56 | Rate-limit policy and window, key source and IP rejection, path-free storage key, 429 shape |
-| LAB-57, LAB-58 | Email transport, reset flow |
-| LAB-59, LAB-60 | OAuth apps, callbacks, no implicit linking (D2), admission on the first sign-in |
-| LAB-61 | Deletion confirmation, server-side password and re-authentication, verification cleanup, privacy handoff |
+| LAB-57, LAB-58 | Email transport, reset flow restricted to accounts with a password |
+| LAB-59, LAB-60 | OAuth apps, callbacks, no implicit linking (D2), invite and verified email on the first sign-in, OAuth error URL |
+| LAB-61 | Deletion confirmation, server-side password and re-authentication, verification cleanup in the deletion transaction, privacy handoff |
 | LAB-64 | Exposure point and preflight routes, gates, smoke, rollback |
