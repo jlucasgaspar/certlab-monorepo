@@ -330,12 +330,12 @@ During and after the exposure (LAB-64):
   3. A check confirms that a cookie signed with the old secret is rejected: `GET /auth/get-session` returns no session and `GET /v1/me` answers 401.
 
   Every user is signed out only after step 3 passes. LAB-54 adds the variable and tests the procedure. If a failed migration blocks the push run, step 2 cannot deploy, and the rotation waits until the migration is fixed. Until then, the manual shutdown of the API (see **Exposure** above) is the only way to stop old cookies, because a stopped API accepts no cookie at all.
-- **Resume after a manual shutdown.** Fixing the migration does not bring the API back by itself: the workflow is disabled, and resources may have been deleted and removed from the state. The API comes back with the new secret before any auth traffic:
+- **Resume after a manual shutdown.** Fixing the migration does not bring the API back by itself: the workflow is disabled, and resources may have been deleted and removed from the state. The API comes back with auth off first, and auth reopens in a second deploy:
   1. With the workflow still disabled, merge the migration fix. In the same pull request, set `AUTH_ENABLED` to `false`, and when the secret was rotated, change `AUTH_SECRET_VERSION`. The new value is already in SSM.
   2. Restore in the console the CI policy that this code expects, if the shutdown restored an older one. Then enable `Stage Terraform` again.
-  3. Run a dispatch with apply and the reviewed digest. It migrates, recreates the deleted resources and deploys the code with auth off. Every route that is already exposed answers the application 404.
-  4. Turn auth on in a pull request that sets `AUTH_ENABLED` to `true`. Its push run replaces every execution environment, and the new environments read the new secret.
-  5. Right after that push run, run step 3 of the rotation: a cookie signed with the old secret gets no session and a 401. Auth traffic resumes only after this check passes.
+  3. Run a dispatch with apply and the reviewed digest. It migrates, recreates the deleted resources and deploys the code with auth off. The auth routes (`/auth/*` and `/v1/me`) answer the application 404, and `GET /health` still answers 200.
+  4. Turn auth on in a pull request that sets `AUTH_ENABLED` to `true`. Its apply reopens auth on the public domain at once: stage has no control that keeps auth traffic out while it allows only the smoke. That is accepted for stage, where only invited testers have accounts. The push run replaces every execution environment, so every request after the apply reaches an environment that read the current secret.
+  5. Right after that push run, run the auth smoke. When the secret was rotated, the smoke includes step 3 of the rotation: a cookie signed with the old secret gets no session and a 401. If any check fails, turn auth off again at once with a pull request that sets `AUTH_ENABLED` to `false`, or stop the API by hand when a deploy cannot run.
 
 ## Approved decisions
 
