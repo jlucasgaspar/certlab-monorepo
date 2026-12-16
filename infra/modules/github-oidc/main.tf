@@ -8,7 +8,7 @@
 # Phase 1.3 adds the permissions that Terraform needs for the stage API (Lambda function, HTTP API,
 # log group, and read access plus iam:PassRole for the execution role). They name exact resources
 # and include no delete action. LAB-37 adds the ACM certificate and the custom domain of the API.
-# Phase 1.4 (LAB-50) adds the SNS topic and the CloudWatch alarms of the API, also without delete.
+# Phase 1.4 (LAB-50) adds the CloudWatch alarms of the API, without actions and without delete.
 
 locals {
   github_oidc_host = "token.actions.githubusercontent.com"
@@ -89,7 +89,6 @@ locals {
   api_domain_arn         = "${local.api_gateway_arn_prefix}/domainnames/${var.api_domain_name}"
 
   # Error alarms of the stage API (phase 1.4, LAB-50). The names are fixed in infra/envs/stage/alarms.tf.
-  api_alarm_topic_arn  = "arn:${local.partition}:sns:${local.region}:${local.account_id}:${var.api_name}-alarms"
   api_alarm_arn_prefix = "arn:${local.partition}:cloudwatch:${local.region}:${local.account_id}:alarm:${var.api_name}-"
 }
 
@@ -395,24 +394,6 @@ data "aws_iam_policy_document" "permissions" {
     resources = ["${local.api_gateway_arn_prefix}/domainnames", local.api_domain_arn]
   }
 
-  # LAB-50. The alarm topic of the API, created with the provider default tags and the topic policy.
-  # There is no sns:DeleteTopic, sns:Subscribe, sns:Unsubscribe or sns:Publish: the maintainer
-  # subscribes the private destination in the console, and CI can neither add nor read a
-  # subscription.
-  statement {
-    sid    = "ManageApiAlarmTopic"
-    effect = "Allow"
-    actions = [
-      "sns:CreateTopic",
-      "sns:GetTopicAttributes",
-      "sns:SetTopicAttributes",
-      "sns:ListTagsForResource",
-      "sns:TagResource",
-      "sns:UntagResource",
-    ]
-    resources = [local.api_alarm_topic_arn]
-  }
-
   # LAB-50. Metric alarms whose names start with "<api_name>-". There is no cloudwatch:DeleteAlarms.
   statement {
     sid    = "ReadApiAlarms"
@@ -425,10 +406,10 @@ data "aws_iam_policy_document" "permissions" {
   }
 
   # PutMetricAlarm creates and updates an alarm. cloudwatch:AlarmActions holds the actions of every
-  # state (ALARM, OK, INSUFFICIENT_DATA) in the CloudWatch guide, and it is multivalued, so
-  # ForAllValues: each one must be the alarm topic. A request without actions also matches, which
-  # makes an alarm that notifies nobody, never one that acts elsewhere (EC2, Auto Scaling, Systems
-  # Manager). scripts/test-stage-ci-policy.sh checks this statement on the rendered policy.
+  # state (ALARM, OK, INSUFFICIENT_DATA) in the CloudWatch guide. The alarms have no actions, so the
+  # key must be absent: CI can write an alarm that only changes state, never one that notifies or acts
+  # elsewhere (SNS, EC2, Auto Scaling, Systems Manager). scripts/test-stage-ci-policy.sh checks this
+  # statement on the rendered policy.
   statement {
     sid       = "WriteApiAlarms"
     effect    = "Allow"
@@ -436,9 +417,9 @@ data "aws_iam_policy_document" "permissions" {
     resources = ["${local.api_alarm_arn_prefix}*"]
 
     condition {
-      test     = "ForAllValues:StringEquals"
+      test     = "Null"
       variable = "cloudwatch:AlarmActions"
-      values   = [local.api_alarm_topic_arn]
+      values   = ["true"]
     }
   }
 

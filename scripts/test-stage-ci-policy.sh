@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Offline regression of the stage CI permission policy for the error alarms (LAB-50). It renders the
 # policy with scripts/render-stage-ci-policy.sh (no credentials, no AWS call) and checks that:
-# - the four alarm statements are Allow statements with exactly the expected actions, resources and
-#   condition;
-# - no other statement can grant an SNS or CloudWatch action, by name or by wildcard, and no Allow
-#   statement uses NotAction or NotResource.
+# - the three alarm statements are Allow statements with exactly the expected actions, resources and
+#   condition, and PutMetricAlarm is allowed only without alarm actions;
+# - no statement can grant an SNS action and no other statement a CloudWatch action, by name or by
+#   wildcard, and no Allow statement uses NotAction or NotResource.
 # It needs terraform and jq; `terraform init` downloads the pinned provider unless
 # TF_PLUGIN_CACHE_DIR already holds it.
 
@@ -15,15 +15,7 @@ cd "$(dirname "$0")/.."
 policy="$(scripts/render-stage-ci-policy.sh)"
 
 expected="$(jq -n \
-  --arg topic 'arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms' \
   --arg alarms 'arn:aws:cloudwatch:us-east-1:<account-id>:alarm:stage-certlab-api-*' '{
-  ManageApiAlarmTopic: {
-    Effect: "Allow",
-    Action: ["sns:CreateTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource",
-      "sns:SetTopicAttributes", "sns:TagResource", "sns:UntagResource"],
-    Resource: [$topic],
-    Condition: null
-  },
   ReadApiAlarms: {
     Effect: "Allow",
     Action: ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"],
@@ -34,7 +26,7 @@ expected="$(jq -n \
     Effect: "Allow",
     Action: ["cloudwatch:PutMetricAlarm"],
     Resource: [$alarms],
-    Condition: {"ForAllValues:StringEquals": {"cloudwatch:AlarmActions": [$topic]}}
+    Condition: {"Null": {"cloudwatch:AlarmActions": ["true"]}}
   },
   TagApiAlarms: {
     Effect: "Allow",

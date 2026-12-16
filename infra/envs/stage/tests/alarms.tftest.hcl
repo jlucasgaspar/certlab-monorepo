@@ -1,7 +1,7 @@
-# Offline checks of the error alarms (LAB-50). The CI role may write only the topic
-# "<api_name>-alarms" and the alarms whose names start with "<api_name>-" (infra/modules/github-oidc),
-# so a renamed alarm or topic would fail the apply with AccessDenied after the merge. These runs
-# catch it in the pull request. The aws provider is mocked, so no credentials or network are used.
+# Offline checks of the error alarms (LAB-50). The CI role may write only the alarms whose names
+# start with "<api_name>-", and only without actions (infra/modules/github-oidc), so a renamed alarm
+# or an alarm action would fail the apply with AccessDenied after the merge. These runs catch it in
+# the pull request. The aws provider is mocked, so no credentials or network are used.
 
 mock_provider "aws" {
   override_data {
@@ -57,15 +57,6 @@ mock_provider "aws" {
     }
   }
 
-  # A known topic ARN at plan time, so the runs below can check every alarm action.
-  override_resource {
-    target          = aws_sns_topic.api_alarms
-    override_during = plan
-    values = {
-      arn = "arn:aws:sns:us-east-1:111111111111:stage-certlab-api-alarms"
-    }
-  }
-
   override_resource {
     target          = aws_iam_role.api_execution
     override_during = plan
@@ -95,20 +86,10 @@ run "alarms_stay_inside_the_ci_scope" {
   command = plan
 
   assert {
-    condition     = aws_sns_topic.api_alarms.name == "stage-certlab-api-alarms"
-    error_message = "The alarm topic must be named <api_name>-alarms, the only topic the CI role may write."
-  }
-
-  assert {
     condition = alltrue([
       for alarm in values(aws_cloudwatch_metric_alarm.api) : startswith(alarm.alarm_name, "stage-certlab-api-")
     ])
     error_message = "Every alarm name must start with <api_name>-, the prefix the CI role may write."
-  }
-
-  assert {
-    condition     = local.api_alarm_topic_arn == "arn:aws:sns:us-east-1:111111111111:stage-certlab-api-alarms"
-    error_message = "The topic ARN in the topic policy must be the ARN of the alarm topic."
   }
 
   assert {
@@ -126,15 +107,10 @@ run "alarms_stay_inside_the_ci_scope" {
   assert {
     condition = alltrue([
       for alarm in values(aws_cloudwatch_metric_alarm.api) :
-      alarm.alarm_actions == toset([local.api_alarm_topic_arn]) &&
-      alarm.ok_actions == toset([local.api_alarm_topic_arn]) &&
+      length(coalesce(alarm.alarm_actions, [])) == 0 &&
+      length(coalesce(alarm.ok_actions, [])) == 0 &&
       length(coalesce(alarm.insufficient_data_actions, [])) == 0
     ])
-    error_message = "Every alarm must notify only the alarm topic, on ALARM and OK, the only target the CI role may set."
-  }
-
-  assert {
-    condition     = aws_sns_topic.api_alarms.arn == local.api_alarm_topic_arn
-    error_message = "The topic ARN that the alarms and the CI policy use must be the ARN of the alarm topic."
+    error_message = "No alarm may have an action: the CI role may write alarms only without actions."
   }
 }

@@ -1,17 +1,9 @@
-# Error alarms of the stage API (LAB-50): four CloudWatch alarms that notify one SNS topic. The
-# signals, thresholds and the maintainer steps are in docs/stage-api-deploy.md#error-alarms, and
-# the CI permissions in docs/github-oidc-runbook.md#phase-14-alarm-permissions.
-#
-# The private destination is not declared here. The maintainer subscribes it to the topic in the
-# console and confirms it, so the address stays out of the repository, the state and the plan.
+# Error alarms of the stage API (LAB-50): four CloudWatch alarms to inspect in the console during
+# tests and investigations. They have no actions: no SNS topic, no subscription and no email. The
+# signals, thresholds and the maintainer steps are in docs/stage-api-deploy.md#error-alarms, and the
+# CI permissions in docs/github-oidc-runbook.md#phase-14-alarm-permissions.
 
 locals {
-  # The CI role may write only this topic and the alarms whose names start with "<api_name>-"
-  # (infra/modules/github-oidc). Both ARNs are built from names, like api_log_group_arn.
-  api_alarm_topic_name = "${local.api_name}-alarms"
-  api_alarm_topic_arn  = "arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:${local.api_alarm_topic_name}"
-  api_alarm_arn_prefix = "arn:${data.aws_partition.current.partition}:cloudwatch:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:alarm:${local.api_name}-"
-
   # One 5-minute period, one datapoint: stage traffic is low, so a single failure is worth a look.
   api_alarm_period_seconds = 300
 
@@ -21,45 +13,9 @@ locals {
   api_alarm_runbook = "Runbook: docs/stage-api-deploy.md#error-alarms in the certlab-monorepo repository."
 }
 
-# Only CloudWatch alarms of this API, in this account, may publish. No other principal is named:
-# the maintainer manages the subscription with an IAM permission of the account.
-data "aws_iam_policy_document" "api_alarm_topic" {
-  statement {
-    sid       = "AllowApiAlarmsToPublish"
-    effect    = "Allow"
-    actions   = ["sns:Publish"]
-    resources = [local.api_alarm_topic_arn]
-
-    principals {
-      type        = "Service"
-      identifiers = ["cloudwatch.amazonaws.com"]
-    }
-
-    condition {
-      test     = "ArnLike"
-      variable = "aws:SourceArn"
-      values   = ["${local.api_alarm_arn_prefix}*"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [data.aws_caller_identity.current.account_id]
-    }
-  }
-}
-
-# No server-side encryption: CloudWatch cannot publish to a topic encrypted with the AWS managed
-# key, and a customer managed key is a cost and a key policy that this alarm scope does not need.
-# The messages hold alarm metadata only. See docs/stage-api-deploy.md#error-alarms.
-resource "aws_sns_topic" "api_alarms" {
-  name   = local.api_alarm_topic_name
-  policy = data.aws_iam_policy_document.api_alarm_topic.json
-}
-
 # The four error alarms, keyed by the suffix of their name ("<api_name>-<key>"). They share one
-# 5-minute period, one datapoint, ">= threshold", missing data as not breaching, and the topic for
-# both ALARM and OK.
+# 5-minute period, one datapoint, ">= threshold" and missing data as not breaching. The CI role may
+# write only alarms whose names start with "<api_name>-" (infra/modules/github-oidc).
 locals {
   api_alarms = {
     # Invocation errors: timeouts, runtime crashes and unhandled rejections. An error that the Hono
@@ -123,7 +79,4 @@ resource "aws_cloudwatch_metric_alarm" "api" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   threshold           = each.value.threshold
   treat_missing_data  = "notBreaching"
-
-  alarm_actions = [aws_sns_topic.api_alarms.arn]
-  ok_actions    = [aws_sns_topic.api_alarms.arn]
 }

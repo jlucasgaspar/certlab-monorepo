@@ -27,7 +27,7 @@ The repository is public. It contains no account IDs, bucket names, state or cre
 scripts/validate-terraform.sh
 ```
 
-It runs `terraform fmt -check`, then `init -backend=false -lockfile=readonly`, `validate` and, for roots that have a `tests/` directory, `terraform test` (mocked provider, no credentials) for every root. `envs/stage/tests/imports-known.tftest.hcl` fails if an imported resource would plan an in-place update, which CI could not apply. `envs/stage/tests/alarms.tftest.hcl` fails if an alarm or the alarm topic is renamed outside the names that the CI role may write. It never contacts AWS and CI runs the same script in the `Terraform` job.
+It runs `terraform fmt -check`, then `init -backend=false -lockfile=readonly`, `validate` and, for roots that have a `tests/` directory, `terraform test` (mocked provider, no credentials) for every root. `envs/stage/tests/imports-known.tftest.hcl` fails if an imported resource would plan an in-place update, which CI could not apply. `envs/stage/tests/alarms.tftest.hcl` fails if an alarm is renamed outside the names that the CI role may write or gets an action. It never contacts AWS and CI runs the same script in the `Terraform` job.
 
 ## Private values
 
