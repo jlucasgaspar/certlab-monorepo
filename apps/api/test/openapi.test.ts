@@ -1,3 +1,4 @@
+import { errorCodes } from '@certlab/contracts/errors';
 import { describe, expect, it } from 'vitest';
 
 import { createApp } from '../src/app';
@@ -47,6 +48,12 @@ describe('generated OpenAPI document', () => {
       '#/components/schemas/ErrorEnvelope',
     );
     expect(notFound?.description).toMatch(/Hono not-found/);
+  });
+
+  it('lists every shared error code in the ErrorCode schema', async () => {
+    const document = await loadDocument();
+
+    expect(document.components.schemas.ErrorCode).toMatchObject({ enum: [...errorCodes] });
   });
 
   it('serves a Swagger UI that loads the generated specification', async () => {

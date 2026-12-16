@@ -51,7 +51,7 @@ The API logs with [pino](https://getpino.io): one JSON object per line on stdout
 - `level` is `info` below 400, `warn` for 4xx and `error` for 5xx. The default level is `info`; set `LOG_LEVEL` (for example `silent` or `debug`) to change it.
 - `route` is the registered route pattern (`/items/:id`), or `unmatched` when no route matched, never the request path. Only the fields above are logged: never headers (`Authorization`, `Cookie`, `Set-Cookie`), the query string or the body.
 - In the Lambda adapter (`src/lambda.ts`), `apiGatewayRequestId` and `lambdaRequestId` carry the API Gateway request id and the Lambda invocation id when the event has them. Values with unexpected characters are dropped.
-- A thrown error becomes a `500` with the generic `internal_error` envelope. The log line adds only `errorType` (the error name), never the message or stack.
+- A thrown `HTTPException` with a 4xx status keeps its status and logs at `warn`. Any other thrown error becomes a `500` with the generic `internal_error` envelope; its log line adds only `errorType` (the error class name), never the message or stack.
 
 Locally, the lines go to the terminal that runs `pnpm --filter @certlab/api dev`. In stage they go to the CloudWatch log group of the function. The tests keep them quiet with `LOG_LEVEL=silent`.
 
@@ -63,7 +63,26 @@ Every error produced by the application uses one envelope, defined in `@certlab/
 { "error": { "code": "not_found", "message": "The requested resource was not found." } }
 ```
 
-- A path that matches no route answers `404` through the Hono not-found handler. An error thrown by a handler answers `500` with code `internal_error` and a generic, localized message.
+- A path that matches no route answers `404` through the Hono not-found handler.
+- A handler or middleware that throws `HTTPException` with a 4xx status gets that status back with a fixed code (`src/http/errors.ts`):
+
+  | Status        | `code`              |
+  | ------------- | ------------------- |
+  | 400           | `bad_request`       |
+  | 401           | `unauthorized`      |
+  | 403           | `forbidden`         |
+  | 404           | `not_found`         |
+  | 409           | `conflict`          |
+  | 413           | `payload_too_large` |
+  | 422           | `unprocessable`     |
+  | 429           | `rate_limited`      |
+  | any other 4xx | `request_failed`    |
+
+  The message of the exception and the body of its custom response never reach the client or the logs. Of its custom headers, only `WWW-Authenticate` on a `401` and `Retry-After` on a `429` are kept.
+
+- An input that fails the Zod schema of an OpenAPI route answers `400` with code `validation_failed`. `details.issues` lists only the path and the Zod issue code of each failure, never the submitted value. A body that is not valid JSON answers `400` `bad_request`.
+- Any other thrown error, a 5xx `HTTPException` included, answers `500` with code `internal_error` and a generic, localized message.
+- The codes are defined once in `@certlab/contracts/errors` (`errorCodes`). The API has one message per code in each language, and the typecheck fails when the two lists diverge. A flow that needs its own code adds it to the contract in the ticket of that flow.
 - `code` is stable and the same in every language. Clients branch on `code`, never on `message`.
 - `message` follows the `Accept-Language` request header (`en` or `pt-BR`) and `Content-Language` states the language delivered. A missing header, or one without a supported language, falls back to `en`. The wildcard `*` selects `en` unless an explicit supported language has a higher quality.
 

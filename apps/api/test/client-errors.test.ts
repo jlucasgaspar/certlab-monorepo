@@ -1,0 +1,309 @@
+import {
+  errorCodes,
+  errorEnvelopeSchema,
+  validationFailedDetailsSchema,
+  type ErrorCode,
+} from '@certlab/contracts/errors';
+import { createRoute, z } from '@hono/zod-openapi';
+import { HTTPException } from 'hono/http-exception';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+
+import { createApp } from '../src/app';
+import { clientErrorCodes, errorMessages } from '../src/http/errors';
+import { captureLogs } from './helpers/log-capture';
+
+const itemRoute = createRoute({
+  method: 'post',
+  path: '/items',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({ name: z.string().min(1), count: z.number().int() }),
+        },
+      },
+    },
+  },
+  responses: { 201: { description: 'Created.' } },
+});
+
+function setup() {
+  const logs = captureLogs();
+  const app = createApp({ logger: logs.logger });
+
+  app.get('/throw/:status', (c) => {
+    throw new HTTPException(Number(c.req.param('status')) as ContentfulStatusCode);
+  });
+  app.get('/plain-error', () => {
+    throw new Error('SENTINEL_PLAIN_ERROR');
+  });
+  app.get('/custom', () => {
+    throw new HTTPException(403, {
+      message: 'SENTINEL_EXCEPTION_MESSAGE',
+      res: new Response('SENTINEL_CUSTOM_BODY', {
+        headers: {
+          'X-Custom': 'SENTINEL_CUSTOM_HEADER',
+          'Set-Cookie': 'sid=SENTINEL_CUSTOM_COOKIE',
+          'Retry-After': '30',
+          'WWW-Authenticate': 'Bearer realm="certlab"',
+        },
+      }),
+    });
+  });
+  app.get('/with-headers/:status', (c) => {
+    throw new HTTPException(Number(c.req.param('status')) as ContentfulStatusCode, {
+      message: 'SENTINEL_EXCEPTION_MESSAGE',
+      res: new Response('SENTINEL_CUSTOM_BODY', {
+        headers: {
+          'Retry-After': '120',
+          'WWW-Authenticate': 'Bearer realm="certlab"',
+          'X-Custom': 'SENTINEL_CUSTOM_HEADER',
+        },
+      }),
+    });
+  });
+  app.openapi(itemRoute, (c) => c.body(null, 201));
+
+  return { app, logs };
+}
+
+async function readEnvelope(response: Response) {
+  return errorEnvelopeSchema.parse(await response.json());
+}
+
+describe('HTTPException 401', () => {
+  it('keeps the status with the unauthorized code and the logged request id', async () => {
+    const { app, logs } = setup();
+
+    const response = await app.request('/throw/401');
+    const id = response.headers.get('X-Request-ID');
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('Content-Type')).toContain('application/json');
+    expect(await readEnvelope(response)).toEqual({
+      error: { code: 'unauthorized', message: 'Authentication is required.' },
+    });
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(logs.lines()).toHaveLength(1);
+    expect(logs.lines()[0]).toMatchObject({ level: 'warn', requestId: id, status: 401 });
+  });
+});
+
+describe('4xx status table', () => {
+  it.each([
+    [400, 'bad_request'],
+    [401, 'unauthorized'],
+    [403, 'forbidden'],
+    [404, 'not_found'],
+    [409, 'conflict'],
+    [413, 'payload_too_large'],
+    [422, 'unprocessable'],
+    [429, 'rate_limited'],
+    [418, 'request_failed'],
+    [405, 'request_failed'],
+  ])('HTTPException(%i) answers %s with the same status', async (status, code) => {
+    const { app, logs } = setup();
+
+    const response = await app.request(`/throw/${String(status)}`);
+
+    expect(response.status).toBe(status);
+    expect((await readEnvelope(response)).error.code).toBe(code);
+    expect(logs.lines()[0]).toMatchObject({ level: 'warn', status });
+    expect(logs.lines()[0]).not.toHaveProperty('errorType');
+  });
+});
+
+describe('language of a 4xx', () => {
+  it.each([
+    [undefined, 'en', 'Authentication is required.'],
+    ['en-US', 'en', 'Authentication is required.'],
+    ['pt-BR', 'pt-BR', 'É preciso se autenticar.'],
+    ['pt-BR,pt;q=0.9,en;q=0.8', 'pt-BR', 'É preciso se autenticar.'],
+    ['fr-FR', 'en', 'Authentication is required.'],
+  ])('negotiates Accept-Language %j', async (acceptLanguage, language, message) => {
+    const { app } = setup();
+
+    const response = await app.request('/throw/401', {
+      headers: acceptLanguage === undefined ? {} : { 'Accept-Language': acceptLanguage },
+    });
+
+    expect(response.headers.get('Content-Language')).toBe(language);
+    expect(response.headers.get('Vary')).toBe('Accept-Language');
+    expect((await readEnvelope(response)).error).toEqual({ code: 'unauthorized', message });
+  });
+
+  it('keeps the code and the request id independent of the language', async () => {
+    const { app } = setup();
+    const headers = { 'X-Request-ID': 'lang-check-1' };
+
+    const en = await app.request('/throw/403', { headers });
+    const pt = await app.request('/throw/403', {
+      headers: { ...headers, 'Accept-Language': 'pt-BR' },
+    });
+
+    expect(en.headers.get('X-Request-ID')).toBe('lang-check-1');
+    expect(pt.headers.get('X-Request-ID')).toBe('lang-check-1');
+    const [enBody, ptBody] = [await readEnvelope(en), await readEnvelope(pt)];
+    expect(ptBody.error.code).toBe(enBody.error.code);
+    expect(ptBody.error.message).not.toBe(enBody.error.message);
+  });
+});
+
+describe('custom HTTPException response', () => {
+  it('keeps the message, body and headers of the exception out of the response and logs', async () => {
+    const { app, logs } = setup();
+
+    const response = await app.request('/custom');
+    const text = await response.text();
+
+    expect(response.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(JSON.parse(text)).error.code).toBe('forbidden');
+    for (const sentinel of [
+      'SENTINEL_EXCEPTION_MESSAGE',
+      'SENTINEL_CUSTOM_BODY',
+      'SENTINEL_CUSTOM_HEADER',
+      'SENTINEL_CUSTOM_COOKIE',
+    ]) {
+      expect(text).not.toContain(sentinel);
+      expect(logs.raw()).not.toContain(sentinel);
+    }
+    expect(response.headers.get('X-Custom')).toBeNull();
+    expect(response.headers.get('Set-Cookie')).toBeNull();
+    // Neither header belongs to a 403.
+    expect(response.headers.get('Retry-After')).toBeNull();
+    expect(response.headers.get('WWW-Authenticate')).toBeNull();
+  });
+
+  it('keeps Retry-After on a 429 and only there', async () => {
+    const { app } = setup();
+
+    const response = await app.request('/with-headers/429');
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('Retry-After')).toBe('120');
+    expect(response.headers.get('WWW-Authenticate')).toBeNull();
+    expect(response.headers.get('X-Custom')).toBeNull();
+    expect(await response.text()).not.toContain('SENTINEL');
+  });
+
+  it('keeps WWW-Authenticate on a 401 and only there', async () => {
+    const { app } = setup();
+
+    const response = await app.request('/with-headers/401');
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('WWW-Authenticate')).toBe('Bearer realm="certlab"');
+    expect(response.headers.get('Retry-After')).toBeNull();
+    expect(response.headers.get('X-Custom')).toBeNull();
+  });
+
+  it('adds neither header when the exception provides none', async () => {
+    const { app } = setup();
+
+    for (const status of [401, 429]) {
+      const response = await app.request(`/throw/${String(status)}`);
+      expect(response.headers.get('Retry-After')).toBeNull();
+      expect(response.headers.get('WWW-Authenticate')).toBeNull();
+    }
+  });
+});
+
+describe('5xx', () => {
+  it.each([
+    ['HTTPException(503)', '/throw/503', 'HTTPException'],
+    ['HTTPException(500)', '/throw/500', 'HTTPException'],
+    ['Error', '/plain-error', 'Error'],
+  ])('%s answers the generic 500 and logs at error level', async (_name, path, errorType) => {
+    const { app, logs } = setup();
+
+    const response = await app.request(path, { headers: { 'Accept-Language': 'pt-BR' } });
+    const text = await response.text();
+
+    expect(response.status).toBe(500);
+    expect(errorEnvelopeSchema.parse(JSON.parse(text))).toEqual({
+      error: { code: 'internal_error', message: 'Ocorreu um erro inesperado.' },
+    });
+    expect(text).not.toContain('SENTINEL');
+    expect(logs.lines()[0]).toMatchObject({
+      level: 'error',
+      requestId: response.headers.get('X-Request-ID'),
+      status: 500,
+      errorType,
+    });
+    expect(logs.raw()).not.toContain('SENTINEL');
+  });
+});
+
+describe('OpenAPI input validation', () => {
+  it('answers 400 validation_failed with paths and codes only', async () => {
+    const { app, logs } = setup();
+
+    const response = await app.request('/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept-Language': 'pt-BR' },
+      body: JSON.stringify({ name: '', count: 'SENTINEL_SUBMITTED_VALUE' }),
+    });
+    const text = await response.text();
+    const body = errorEnvelopeSchema.parse(JSON.parse(text));
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get('Content-Language')).toBe('pt-BR');
+    expect(body.error.code).toBe('validation_failed');
+    expect(body.error.message).toBe('Os dados da requisição não passaram na validação.');
+    const details = validationFailedDetailsSchema.parse(body.error.details);
+    expect(details.issues).toEqual([
+      { path: ['name'], code: 'too_small' },
+      { path: ['count'], code: 'invalid_type' },
+    ]);
+    expect(text).not.toContain('SENTINEL_SUBMITTED_VALUE');
+    expect(logs.lines()[0]).toMatchObject({
+      level: 'warn',
+      requestId: response.headers.get('X-Request-ID'),
+      route: '/items',
+      status: 400,
+    });
+    expect(logs.raw()).not.toContain('SENTINEL_SUBMITTED_VALUE');
+  });
+
+  it('answers 400 bad_request for a body that is not JSON', async () => {
+    const { app, logs } = setup();
+
+    const response = await app.request('/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"name": SENTINEL_MALFORMED',
+    });
+    const text = await response.text();
+
+    expect(response.status).toBe(400);
+    expect(errorEnvelopeSchema.parse(JSON.parse(text)).error.code).toBe('bad_request');
+    expect(text).not.toContain('SENTINEL_MALFORMED');
+    expect(logs.raw()).not.toContain('SENTINEL_MALFORMED');
+  });
+
+  it('accepts a valid body', async () => {
+    const { app } = setup();
+
+    const response = await app.request('/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'ok', count: 1 }),
+    });
+
+    expect(response.status).toBe(201);
+  });
+});
+
+describe('error code contract', () => {
+  it('has a message in every language for each shared code, and no other', () => {
+    expectTypeOf<keyof typeof errorMessages>().toEqualTypeOf<ErrorCode>();
+    expect(Object.keys(errorMessages).sort()).toEqual([...errorCodes].sort());
+  });
+
+  it('maps statuses only to shared codes', () => {
+    for (const code of Object.values(clientErrorCodes)) {
+      expect(errorCodes).toContain(code);
+    }
+  });
+});
