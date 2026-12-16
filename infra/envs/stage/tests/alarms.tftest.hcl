@@ -57,6 +57,15 @@ mock_provider "aws" {
     }
   }
 
+  # A known topic ARN at plan time, so the runs below can check every alarm action.
+  override_resource {
+    target          = aws_sns_topic.api_alarms
+    override_during = plan
+    values = {
+      arn = "arn:aws:sns:us-east-1:111111111111:stage-certlab-api-alarms"
+    }
+  }
+
   override_resource {
     target          = aws_iam_role.api_execution
     override_during = plan
@@ -112,5 +121,20 @@ run "alarms_stay_inside_the_ci_scope" {
       for alarm in values(aws_cloudwatch_metric_alarm.api) : alarm.treat_missing_data == "notBreaching" && alarm.period == 300 && alarm.evaluation_periods == 1
     ])
     error_message = "Every alarm uses one 5-minute period and treats missing data as not breaching."
+  }
+
+  assert {
+    condition = alltrue([
+      for alarm in values(aws_cloudwatch_metric_alarm.api) :
+      alarm.alarm_actions == toset([local.api_alarm_topic_arn]) &&
+      alarm.ok_actions == toset([local.api_alarm_topic_arn]) &&
+      length(coalesce(alarm.insufficient_data_actions, [])) == 0
+    ])
+    error_message = "Every alarm must notify only the alarm topic, on ALARM and OK, the only target the CI role may set."
+  }
+
+  assert {
+    condition     = aws_sns_topic.api_alarms.arn == local.api_alarm_topic_arn
+    error_message = "The topic ARN that the alarms and the CI policy use must be the ARN of the alarm topic."
   }
 }

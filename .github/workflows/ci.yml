@@ -110,6 +110,7 @@ jobs:
       - run: scripts/test-mask-stage-api.sh
       - run: scripts/test-redact-terraform-output.sh
       - run: scripts/test-check-stage-plan.sh
+      - run: scripts/test-stage-ci-policy.sh
       - run: scripts/test-smoke-stage-api.sh
 
   audit:

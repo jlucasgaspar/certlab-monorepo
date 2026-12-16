@@ -424,9 +424,11 @@ data "aws_iam_policy_document" "permissions" {
     resources = ["${local.api_alarm_arn_prefix}*"]
   }
 
-  # PutMetricAlarm creates and updates an alarm. The only alarm action it may set is the alarm topic:
-  # the key is multivalued, so ForAllValues. A request without actions also matches, which makes an
-  # alarm that notifies nobody, never one that acts elsewhere (EC2, Auto Scaling, Systems Manager).
+  # PutMetricAlarm creates and updates an alarm. cloudwatch:AlarmActions holds the actions of every
+  # state (ALARM, OK, INSUFFICIENT_DATA) in the CloudWatch guide, and it is multivalued, so
+  # ForAllValues: each one must be the alarm topic. A request without actions also matches, which
+  # makes an alarm that notifies nobody, never one that acts elsewhere (EC2, Auto Scaling, Systems
+  # Manager). scripts/test-stage-ci-policy.sh checks this statement on the rendered policy.
   statement {
     sid       = "WriteApiAlarms"
     effect    = "Allow"

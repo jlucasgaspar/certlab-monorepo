@@ -552,7 +552,7 @@ The contract for the HTTP behaviour of 1.3 is delivered by LAB-31 and LAB-32. Th
 
 ## Error alarms
 
-Phase 1.4 adds the CloudWatch error alarms of the stage API (LAB-50), deferred from 1.3 by the maintainer on 2026-12-03. The code is `infra/envs/stage/alarms.tf`, the CI permissions are in [github-oidc-runbook.md](github-oidc-runbook.md#phase-14-alarm-permissions), and `infra/envs/stage/tests/alarms.tftest.hcl` checks offline that the names stay inside that scope. Access logs are out of scope (see [Access logs](#access-logs-deferred-to-phase-3)), and so are the production alarms and dashboards.
+Phase 1.4 adds the CloudWatch error alarms of the stage API (LAB-50), deferred from 1.3 by the maintainer on 2026-12-03. The code is `infra/envs/stage/alarms.tf`, the CI permissions are in [github-oidc-runbook.md](github-oidc-runbook.md#phase-14-alarm-permissions), `infra/envs/stage/tests/alarms.tftest.hcl` checks offline that the names stay inside that scope and that every alarm notifies only the topic, and `scripts/test-stage-ci-policy.sh` checks the rendered CI policy. Access logs are out of scope (see [Access logs](#access-logs-deferred-to-phase-3)), and so are the production alarms and dashboards.
 
 ### Signals and thresholds
 
@@ -576,7 +576,7 @@ One failure can trigger more than one alarm: a timeout counts in `Errors`, in `D
 
 ### Maintainer steps
 
-The CI role cannot change its own policy ([Permission boundary](github-oidc-runbook.md#permission-boundary)), and every merge to `main` applies at once ([Triggers](#triggers)). So the console policy and the merge must be close together:
+The CI role cannot change its own policy ([Permission boundary](github-oidc-runbook.md#permission-boundary)), and every merge to `main` applies at once ([Triggers](#triggers)). So the console policy and the merge must be close together. No plan of this change can run before the merge: a dispatch runs `main`, which still lacks the new policy, so after the console change it stops at the deletion guard on the policy drift. The plan to review is the one of the push run of the merge, which the guard checks before its apply, together with the offline tests of the pull request:
 
 | When | Who | Step | Expected result |
 |---|---|---|---|
@@ -585,8 +585,9 @@ The CI role cannot change its own policy ([Permission boundary](github-oidc-runb
 | Merge | Maintainer | Approve and merge the pull request. | The push run plans `5 to add, 0 to change, 0 to destroy` (the topic and four alarms), the guard passes, the apply creates them and the smoke test passes. |
 | After the merge | Agent, read-only | Run the [alarm checks](#alarm-checks) below. | One topic with the four alarms as their only action target, every alarm in `OK` or `INSUFFICIENT_DATA`, and the next dispatch without apply plans no change. |
 | After the merge | Maintainer | In the console, **SNS → Topics → `stage-certlab-api-alarms` → Create subscription**, protocol **Email**, endpoint the private address. Open the confirmation message and confirm. | `SubscriptionsConfirmed` = 1 and `SubscriptionsPending` = 0 in the [alarm checks](#alarm-checks). |
+| After the merge | Agent, read-only | Right before the test, confirm with the [alarm checks](#alarm-checks) that `stage-certlab-api-lambda-errors` is in `OK`, and note the UTC start time of the test. | The alarm is in `OK`, so the test produces one change to `ALARM` and one back to `OK`. If it is in `ALARM` or `INSUFFICIENT_DATA`, wait or investigate first. |
 | After the merge | Maintainer | Controlled test, in AWS CloudShell of `certlab-stage` as `admin` with `certlab-stage-read-write`: `aws cloudwatch set-alarm-state --alarm-name stage-certlab-api-lambda-errors --state-value ALARM --state-reason 'LAB-50 controlled test'`. The next evaluation, within 5 minutes, sets the alarm back to `OK`. | Two messages arrive at the private destination: `ALARM` and then `OK`. |
-| After the test | Agent, read-only | Record the sanitized evidence of [alarm checks](#alarm-checks) in the issue: the alarm history and the SNS delivery metric. The maintainer adds only that the two messages arrived and when, never the address. | The issue shows the link alarm → topic → delivery. |
+| After the test | Agent, read-only | Record the sanitized evidence of [alarm checks](#alarm-checks) in the issue, from the start time of the test: the alarm history and the SNS delivery metric. The maintainer adds only that the two messages arrived and when, never the address. | The issue shows the link alarm → topic → delivery. |
 
 If the apply of the merge fails with `AccessDenied`, follow the rule for [read actions discovered later](github-oidc-runbook.md#phase-13-permission-matrix): stop, and open a pull request with that one action.
 
@@ -604,19 +605,20 @@ aws sns get-topic-attributes --topic-arn "$TOPIC_ARN" \
 aws cloudwatch describe-alarms --alarm-name-prefix stage-certlab-api- \
   --query 'MetricAlarms[].{name: AlarmName, state: StateValue, alarm: AlarmActions, ok: OKActions}' --output json |
   sed -E 's/[0-9]{12}/<account-id>/g'
-# After the controlled test: the state changes and the SNS action of each one.
+# After the controlled test: TEST_START is the UTC start time noted before it, for example
+# TEST_START=2026-12-17T14:00:00Z. Only the changes and deliveries since then count.
 aws cloudwatch describe-alarm-history --alarm-name stage-certlab-api-lambda-errors \
-  --start-date "$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)" \
+  --start-date "$TEST_START" \
   --query 'AlarmHistoryItems[].[Timestamp, HistoryItemType, HistorySummary]' --output text |
   sed -E 's/[0-9]{12}/<account-id>/g'
-# Messages that SNS delivered from the topic in the last day.
+# Messages that SNS delivered from the topic, per minute, since the start of the test.
 aws cloudwatch get-metric-statistics --namespace AWS/SNS --metric-name NumberOfNotificationsDelivered \
-  --dimensions Name=TopicName,Value=stage-certlab-api-alarms --statistics Sum --period 86400 \
-  --start-time "$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)" \
-  --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --query 'Datapoints[].Sum' --output text
+  --dimensions Name=TopicName,Value=stage-certlab-api-alarms --statistics Sum --period 60 \
+  --start-time "$TEST_START" --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --query 'sort_by(Datapoints, &Timestamp)[].[Timestamp, Sum]' --output text
 ```
 
-Expect `confirmed` 1 and `pending` 0, four alarms whose `alarm` and `ok` lists hold only the topic, the history lines `Alarm updated from OK to ALARM`, `Successfully executed action arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms` and the return to `OK`, and at least 2 delivered notifications.
+Expect `confirmed` 1 and `pending` 0, four alarms whose `alarm` and `ok` lists hold only the topic, the history lines `Alarm updated from OK to ALARM`, `Successfully executed action arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms` and the return to `OK`, and, after the start time of the test, 2 delivered notifications whose minutes match the `ALARM` and `OK` history lines. Before the test, the alarm must be in `OK`.
 
 ### Mute, change or remove
 
