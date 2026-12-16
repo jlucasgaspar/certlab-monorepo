@@ -49,7 +49,7 @@ Goal: a repository where AI agents can safely open PRs, and a login that works o
 - [ ] Better Auth: email + password, Google, GitHub; sessions; password reset; account deletion.
 - [ ] Drizzle schema + SQL migrations; query-driven indexes only (each non-constraint index must serve a documented access pattern); migration step in CI/CD.
 - [ ] Rate limiting on auth endpoints.
-- [ ] CloudWatch error alarms for the stage API, with an SNS topic, a private destination, a manually confirmed subscription and the CloudWatch and SNS permissions on the CI role (deferred from phase 1.3 by the maintainer on 2026-12-03).
+- [ ] CloudWatch error alarms for the stage API, with an SNS topic and a private destination (deferred from phase 1.3 by the maintainer on 2026-12-03; scope in [stage-api-deploy.md](stage-api-deploy.md#alarms-deferred-to-phase-14)).
 - [ ] Read-only database access for agents: a dedicated `certlab_readonly` role in stage and a local, git-ignored PostgreSQL MCP configuration, so agents can inspect tables, columns and indexes. Stage only, never production; the Neon MCP and `NEON_API_KEY` stay out of use. Schema diagrams are generated from the Drizzle schema, not from the database.
 
 **1.5 Data protection and privacy baseline**
