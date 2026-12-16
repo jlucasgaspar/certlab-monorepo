@@ -7,10 +7,10 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { stageInvite, user } from '../src/auth/schema';
-import { createTestDatabase, testDatabaseUrl, type TestDatabase } from './helpers/test-database';
+import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
 
-// Runs only when CERTLAB_TEST_DATABASE_URL names a local PostgreSQL 18 (the CI
-// `Test` job provides one). See "Database" in apps/api/README.md.
+// Runs when CERTLAB_TEST_DATABASE_URL names a local PostgreSQL 18, and always in
+// CI (the `Test` job provides one). See "Database" in apps/api/README.md.
 
 const migrationsFolder = join(import.meta.dirname, '..', 'migrations');
 const authTables = ['account', 'rate_limit', 'session', 'stage_invite', 'user', 'verification'];
@@ -51,7 +51,7 @@ function only<Row>(rows: Row[]): Row {
   return row;
 }
 
-describe.skipIf(!testDatabaseUrl)('auth schema on PostgreSQL', () => {
+describe.skipIf(!runDatabaseTests)('auth schema on PostgreSQL', () => {
   let database: TestDatabase;
   let db: ReturnType<typeof drizzle>;
 

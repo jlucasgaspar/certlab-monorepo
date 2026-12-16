@@ -133,7 +133,7 @@ Migrations hold only statements that run inside a transaction, because the drizz
 
 ### Database tests
 
-`test/auth-schema.database.test.ts` applies the migrations to a new, empty database with the `drizzle-orm/node-postgres` migrator, checks the tables, columns, constraints and indexes in the catalog, runs the migrator again and checks that nothing changes, and exercises the `stage_invite` constraints, the unique keys and the cascades. It runs only when `CERTLAB_TEST_DATABASE_URL` points to a local PostgreSQL 18 (a loopback host; any other host is refused); otherwise it is skipped. It creates a database with a random name on that server and drops it at the end. The `Test` job of CI provides a `postgres:18.7` service. Locally, with Docker:
+`test/auth-schema.database.test.ts` applies the migrations to a new, empty database with the `drizzle-orm/node-postgres` migrator, checks the tables, columns, constraints and indexes in the catalog, runs the migrator again and checks that nothing changes, and exercises the `stage_invite` constraints, the unique keys and the cascades. It runs when `CERTLAB_TEST_DATABASE_URL` is set, in the form `postgres://user[:password]@<loopback host>[:port]/database` with no query string (any other host or form is refused); locally, without it, it is skipped. In CI (`CI=true`) it always runs, so a missing URL fails the job instead of skipping the tests. It creates a database with a random name on that server and drops it at the end. The `Test` job of CI provides a `postgres:18.7` service, published only on the loopback interface of the runner. Locally, with Docker:
 
 ```sh
 docker run -d --rm --name certlab-pg18 -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54318:5432 postgres:18.7

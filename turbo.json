@@ -8,7 +8,7 @@
     "lint": {},
     "typecheck": {},
     "test": {
-      "env": ["CERTLAB_TEST_DATABASE_URL"]
+      "env": ["CERTLAB_TEST_DATABASE_URL", "CI"]
     }
   }
 }
