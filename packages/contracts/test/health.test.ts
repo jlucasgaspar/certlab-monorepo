@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { errorEnvelopeSchema } from '../src/errors';
+import { errorCodes, errorEnvelopeSchema, validationFailedDetailsSchema } from '../src/errors';
 import { healthResponseSchema } from '../src/health';
 
 describe('healthResponseSchema', () => {
@@ -19,15 +19,40 @@ describe('errorEnvelopeSchema', () => {
       errorEnvelopeSchema.safeParse({ error: { code: 'not_found', message: 'Nope' } }).success,
     ).toBe(true);
     expect(
-      errorEnvelopeSchema.safeParse({ error: { code: 'x', message: 'y', details: { field: 'a' } } })
-        .success,
+      errorEnvelopeSchema.safeParse({
+        error: { code: 'bad_request', message: 'y', details: { field: 'a' } },
+      }).success,
     ).toBe(true);
   });
 
-  it.each([{}, { error: {} }, { error: { code: '', message: 'm' } }, { error: { code: 'c' } }])(
+  it.each(errorCodes)('accepts the shared code %s', (code) => {
+    expect(errorEnvelopeSchema.safeParse({ error: { code, message: 'm' } }).success).toBe(true);
+  });
+
+  it.each([
+    {},
+    { error: {} },
+    { error: { code: '', message: 'm' } },
+    { error: { code: 'not_a_shared_code', message: 'm' } },
+    { error: { code: 'not_found' } },
+  ])('rejects %j', (body) => {
+    expect(errorEnvelopeSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('validationFailedDetailsSchema', () => {
+  it('accepts paths and codes', () => {
+    expect(
+      validationFailedDetailsSchema.safeParse({
+        issues: [{ path: ['items', 0, 'name'], code: 'too_small' }],
+      }).success,
+    ).toBe(true);
+  });
+
+  it.each([{}, { issues: [{ path: ['a'] }] }, { issues: [{ path: 'a', code: 'x' }] }])(
     'rejects %j',
-    (body) => {
-      expect(errorEnvelopeSchema.safeParse(body).success).toBe(false);
+    (details) => {
+      expect(validationFailedDetailsSchema.safeParse(details).success).toBe(false);
     },
   );
 });

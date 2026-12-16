@@ -2,6 +2,8 @@ import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import { healthResponseSchema } from '@certlab/contracts/health';
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
 
+import { withValidationHooks } from '../http/validation';
+
 export const healthRoute = createRoute({
   method: 'get',
   path: '/health',
@@ -23,5 +25,7 @@ export const healthRoute = createRoute({
 });
 
 export function createHealthRoutes() {
-  return new OpenAPIHono().openapi(healthRoute, (c) => c.json({ status: 'ok' as const }, 200));
+  return withValidationHooks(new OpenAPIHono()).openapi(healthRoute, (c) =>
+    c.json({ status: 'ok' as const }, 200),
+  );
 }

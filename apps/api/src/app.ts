@@ -1,8 +1,9 @@
 import { swaggerUI } from '@hono/swagger-ui';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 
-import { errorResponse } from './http/errors';
+import { clientErrorResponse, errorResponse, isClientErrorStatus } from './http/errors';
 import { createHealthRoutes } from './health/routes';
 import {
   requestLogging,
@@ -10,6 +11,7 @@ import {
   type RequestLoggingVariables,
 } from './http/request-logging';
 import { errorTypeOf, normalizeThrownValues } from './http/thrown-values';
+import { maskedValidationHook, withValidationHooks } from './http/validation';
 import { createLogger, type Logger } from './observability/logger';
 import { openApiConfig } from './openapi';
 
@@ -31,7 +33,10 @@ export interface AppEnv {
  * only adapt it to a runtime; nothing here depends on one.
  */
 export function createApp(options: AppOptions = {}) {
-  const app = new OpenAPIHono<AppEnv>();
+  // Each route defined with `app.openapi` gets a validation hook bound to its own request schemas.
+  // A route of a sub-app that skipped `withValidationHooks` falls back to the default hook, which
+  // hides every path segment.
+  const app = withValidationHooks(new OpenAPIHono<AppEnv>({ defaultHook: maskedValidationHook }));
 
   // Every request carries a request id (`X-Request-Id`): a valid incoming value is
   // kept, otherwise one is generated. It is also exposed as `c.get('requestId')`.
@@ -42,9 +47,14 @@ export function createApp(options: AppOptions = {}) {
   app.route('/', createHealthRoutes());
   app.notFound((c) => errorResponse(c, 404, 'not_found'));
 
-  // Any error thrown by a handler becomes a generic 500. The exception itself
-  // never reaches the response or the logs, only its type for diagnosis.
+  // An `HTTPException` with a 4xx status keeps its status with a stable code.
+  // Any other error thrown by a handler, a 5xx `HTTPException` included, becomes a
+  // generic 500. The exception itself never reaches the response or the logs,
+  // only its type for diagnosis of the 500.
   app.onError((error, c) => {
+    if (error instanceof HTTPException && isClientErrorStatus(error.status)) {
+      return clientErrorResponse(c, error, error.status);
+    }
     c.set('errorType', errorTypeOf(error));
     return errorResponse(c, 500, 'internal_error');
   });
