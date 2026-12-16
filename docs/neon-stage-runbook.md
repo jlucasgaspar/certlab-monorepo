@@ -96,6 +96,93 @@ Phase 1.4 defines schema, roles and consumers. Until then this project only has 
 - Replace the initial owner credentials once the roles exist and are verified.
 - If Terraform ever provisions these values, use Terraform 1.11 or later with `value_wo` fed by an ephemeral input ([Neon and secrets](stage-bootstrap.md#neon-and-secrets)).
 
+LAB-52 implements this handoff: see [Database roles](#database-roles).
+
+## Database roles
+
+The roles, grants and parameters of phase 1.4 (LAB-52), for the [credentials per consumer](auth-contract.md#credentials-per-consumer) of the auth contract. The SQL is versioned apart from the migrations, in `apps/api/db/roles`, next to the schema whose tables it names. Drizzle applies only the files its journal lists, so these files never run as migrations.
+
+| File | Runs as | When | What it does |
+|---|---|---|---|
+| `apps/api/db/roles/bootstrap.sql` | The database owner, by the maintainer | Once, before the first migration. Safe to run again | Creates `certlab_migrator` and `certlab_app` without a password, checks that neither has an extra attribute or role membership, and sets the database and `public` schema privileges |
+| `apps/api/db/roles/grants.sql` | `certlab_migrator`, in the migration step of the pipeline (LAB-53) | After every migration batch, in its own transaction. Safe to run again | Removes every table privilege of `certlab_app` on the tables of `certlab_migrator`, then grants the list in the file |
+
+### Ownership and privileges
+
+- **Status:** Proposed (LAB-52). No approved strategy existed. The maintainer approves it with the pull request, before the first bootstrap.
+- `certlab_migrator` creates and owns every table, through the migrations. It has `CONNECT` and `CREATE` on the database and `USAGE` and `CREATE` on `public`. It cannot create roles or databases, become another role, or reach objects that it does not own, such as anything that the owner creates.
+- `certlab_app` has `CONNECT` on the database and `USAGE` on `public`. It owns nothing, so it cannot create, alter or drop a table, and it cannot create a temporary table.
+- `PUBLIC` keeps no privilege on the database or on `public`, and functions that the migrator creates are not executable by `PUBLIC`.
+- Table privileges of `certlab_app`, from the access patterns of the [auth contract](auth-contract.md):
+
+| Table | `certlab_app` | Why |
+|---|---|---|
+| `user`, `account`, `session`, `verification`, `rate_limit` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Better Auth writes them at runtime: sign-up, sessions, reset, deletion and the shared rate-limit counter. No `TRUNCATE`, `REFERENCES` or `TRIGGER` |
+| `stage_invite` | `SELECT` and `UPDATE (consumed_at)` | The admission hook reads an invite and consumes it with a conditional update. No `INSERT` or `DELETE`, and no update of any other column |
+| Any other table | None | A new table stays closed until a reviewed change adds it to `grants.sql` |
+
+Why this shape:
+
+- **Grants after each migration, not default privileges.** `ALTER DEFAULT PRIVILEGES` would give a new table its runtime privileges as it is created, and so it would also give full DML on `stage_invite` until something revoked it. An explicit list fails closed instead: a table that a migration adds has no runtime privilege until it is listed, and `scripts/test-db-roles.sh` fails when a table of the migrations is missing from the list. `grants.sql` revokes first, column privileges included, and then grants, so every run gives the same result.
+- **The migrator runs the grants.** It owns the tables, so it is the role that can grant on them without a superuser (Neon has none). The migration step already holds its credential, and a failure there stops the run before the apply, so new code never runs before its grants.
+- **`CREATE` on the database for the migrator.** The Drizzle migrator runs `CREATE SCHEMA IF NOT EXISTS` for its journal schema on every run, and PostgreSQL checks `CREATE` on the database before it checks whether the schema exists. The residual scope is that the migrator can create other schemas and install trusted extensions in this database. The runtime cannot reach either.
+- **SQL, not the console, creates the roles.** Neon adds roles created in the console, API or CLI to `neon_superuser`. A role created with SQL is not a member, and `bootstrap.sql` refuses to continue when either role has a membership or an extra attribute.
+
+### Maintainer procedure
+
+Run these steps in this order. Steps 1 to 3 touch only Neon and SSM and can happen while the pull request is in review. Steps 4 and 5 are tied to the merge.
+
+1. **Create the roles.** Open `psql` as the owner on the direct endpoint of the `stage` branch, connected to the application database, with the connection string from the password manager and never in the shell history or a file of the repository. Run `\set ON_ERROR_STOP on`, then `\i apps/api/db/roles/bootstrap.sql` from a checkout of the reviewed commit, inside `BEGIN;` and `COMMIT;`. Do not create the roles in the console.
+2. **Set the passwords.** In the Neon console, on the `stage` branch, reset the password of `certlab_app` and of `certlab_migrator` and keep each one in the password manager. Do not set a password with SQL: Neon rejects `\password`, and an `ALTER ROLE ... PASSWORD` statement stays in `pg_stat_statements` and in the SQL Editor history. Then run `bootstrap.sql` again as in step 1: it must succeed, which shows that neither role gained a membership.
+3. **Create the two parameters.** In the AWS console, as `admin` with `certlab-stage-read-write` on `certlab-stage`: **Systems Manager → Parameter Store → Create parameter**, tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, the [standard tags](stage-bootstrap.md#naming-and-tags) with `managed-by = manual`, and no description with a host or user:
+   - `/certlab/stage/database/runtime-url`: the **pooled** URL of `certlab_app`, with TLS required.
+   - `/certlab/stage/database/migration-url`: the **direct** URL of `certlab_migrator`, with TLS required.
+
+   Paste each value into the console field only. Never pass it on a command line.
+4. **Apply the IAM policies in the console, right before the merge.** Two inline policies change, and the CI role can change neither:
+   - CI role `stage-certlab-ci-deploy`: render the document from the head of the pull request and apply it as [Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator) describes. It adds `ReadMigrationDatabaseUrl`.
+   - Execution role `stage-certlab-api`, inline policy `stage-certlab-api`: replace it with the document in [Execution role and bootstrap](stage-api-deploy.md#execution-role-and-bootstrap). It adds `ReadRuntimeDatabaseUrl`.
+
+   Then merge at once. Between this console change and the merge, no other pull request merges: its push run would plan the old documents as an update of console-managed IAM, and the [deletion guard](stage-api-deploy.md#deletion-guard) would fail it. A pull request that also changes the CI policy, such as LAB-50, merges first with its own console window; this pull request is then updated from `main`, and its document is rendered again from the updated head.
+5. **Confirm the push run.** The `Stage Terraform` run of the merge must pass the plan guard with `no-op` for the two policies.
+6. **Verify each consumer**, with the evidence below.
+7. **Replace the owner credentials.** Remove the owner connection strings from the local `.env` and any other local copy, reset the owner password in the Neon console, and keep the new one only in the password manager. Record the date of the reset, not the password.
+
+### Hand-offs
+
+- **LAB-53** runs `grants.sql` as `certlab_migrator` in the migration step, right after the migrator and before the second tip check, and fails the run when it fails. `grants.sql` names the tables, so it fails before the first migration; the table evidence below waits for the first run of LAB-53.
+- **LAB-54** reads `runtime-url` in the Lambda. Its maintainer command issues invites, which `certlab_app` cannot do. The owner cannot either, because `certlab_migrator` owns `stage_invite`. Which credential the command uses is an open decision of LAB-54.
+- **Tests.** `scripts/test-db-roles.sh` checks the two files in a disposable PostgreSQL with the real migrations: the owner without superuser runs the bootstrap, `certlab_migrator` applies the migrations and the grants, and each role tries what it may and may not do. `apps/api/test/db-roles.database.test.ts` runs it in `pnpm test`, with the PostgreSQL service of the CI `Test` job, and both skip without `CERTLAB_TEST_DATABASE_URL`. The script needs `psql` and `jq`.
+
+### Evidence to record
+
+Only booleans, counts and dates. No host, user name beyond the two role names, URL, password or ARN with an account ID.
+
+| Check | How | Expected |
+|---|---|---|
+| Roles exist with no membership or extra attribute | Step 2, second run of `bootstrap.sql` | It succeeds |
+| `certlab_app` connects through the pooled endpoint | `SELECT current_user = 'certlab_app', has_database_privilege(current_database(), 'CREATE'), has_schema_privilege('public', 'CREATE');` with the pooled URL | `t`, `f`, `f` |
+| `certlab_migrator` connects through the direct endpoint | `SELECT current_user = 'certlab_migrator', has_database_privilege(current_database(), 'CREATE'), has_schema_privilege('public', 'CREATE');` with the direct URL | `t`, `t`, `t` |
+| The Lambda role reads only its parameter | IAM policy simulator for role `stage-certlab-api`, action `ssm:GetParameter`, on each of the two parameter ARNs | `allowed` for `runtime-url`, `implicitDeny` for `migration-url` |
+| The CI role reads only its parameter | IAM policy simulator for role `stage-certlab-ci-deploy`, same action and ARNs | `allowed` for `migration-url`, `implicitDeny` for `runtime-url` |
+| The parameters are SecureString with `aws/ssm` | Parameter Store list | Both `SecureString`, key `alias/aws/ssm` |
+| Runtime table privileges, after the first migration of LAB-53 | The query below, as any role | Each line `t` |
+| Owner password reset | Neon console | Date only |
+
+```sql
+SELECT
+  has_table_privilege('certlab_app', 'public.user', 'SELECT, INSERT, UPDATE, DELETE') AS app_dml_user,
+  has_table_privilege('certlab_app', 'public.rate_limit', 'SELECT, INSERT, UPDATE, DELETE') AS app_dml_rate_limit,
+  has_table_privilege('certlab_app', 'public.stage_invite', 'SELECT') AS app_reads_invites,
+  has_column_privilege('certlab_app', 'public.stage_invite', 'consumed_at', 'UPDATE') AS app_consumes_invites,
+  NOT has_table_privilege('certlab_app', 'public.stage_invite', 'INSERT') AS app_cannot_create_invites,
+  NOT has_table_privilege('certlab_app', 'public.stage_invite', 'DELETE') AS app_cannot_delete_invites,
+  NOT has_table_privilege('certlab_app', 'public.stage_invite', 'UPDATE') AS app_cannot_update_other_columns,
+  (SELECT count(*) = 0 FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'certlab_migrator') AS migrator_owns_all;
+```
+
+The real reads happen in the tickets that use them: the migration step of LAB-53 reads `migration-url`, and the Lambda of LAB-54 reads `runtime-url`. Each records that the read succeeded, never the value.
+
 ## Decisions
 
 | Decision                                       | Reason                                                                                                  | Review when                                                                                                          |
