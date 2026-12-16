@@ -587,7 +587,7 @@ The CI role cannot change its own policy ([Permission boundary](github-oidc-runb
 | After the merge | Maintainer | In the console, **SNS → Topics → `stage-certlab-api-alarms` → Create subscription**, protocol **Email**, endpoint the private address. Open the confirmation message and confirm. | `SubscriptionsConfirmed` = 1 and `SubscriptionsPending` = 0 in the [alarm checks](#alarm-checks). |
 | After the merge | Agent, read-only | Right before the test, confirm with the [alarm checks](#alarm-checks) that `stage-certlab-api-lambda-errors` is in `OK`, and note the UTC start time of the test. | The alarm is in `OK`, so the test produces one change to `ALARM` and one back to `OK`. If it is in `ALARM` or `INSUFFICIENT_DATA`, wait or investigate first. |
 | After the merge | Maintainer | Controlled test, in AWS CloudShell of `certlab-stage` as `admin` with `certlab-stage-read-write`: `aws cloudwatch set-alarm-state --alarm-name stage-certlab-api-lambda-errors --state-value ALARM --state-reason 'LAB-50 controlled test'`. The next evaluation, within 5 minutes, sets the alarm back to `OK`. | Two messages arrive at the private destination: `ALARM` and then `OK`. |
-| After the test | Agent, read-only | Record the sanitized evidence of [alarm checks](#alarm-checks) in the issue, from the start time of the test: the alarm history and the SNS delivery metric. The maintainer adds only that the two messages arrived and when, never the address. | The issue shows the link alarm → topic → delivery. |
+| After the test | Agent, read-only | Record the sanitized evidence of [alarm checks](#alarm-checks) in the issue, from the start time of the test: the alarm history and the subscription counts as direct evidence, and the SNS delivery total of the bounded window as support. The maintainer adds only that the two messages arrived and when, never the address. | The issue shows the link alarm → topic → delivery. |
 
 If the apply of the merge fails with `AccessDenied`, follow the rule for [read actions discovered later](github-oidc-runbook.md#phase-13-permission-matrix): stop, and open a pull request with that one action.
 
@@ -611,14 +611,16 @@ aws cloudwatch describe-alarm-history --alarm-name stage-certlab-api-lambda-erro
   --start-date "$TEST_START" \
   --query 'AlarmHistoryItems[].[Timestamp, HistoryItemType, HistorySummary]' --output text |
   sed -E 's/[0-9]{12}/<account-id>/g'
-# Messages that SNS delivered from the topic, per minute, since the start of the test.
+# Supporting evidence only: messages that SNS delivered from the topic between TEST_START and
+# TEST_END, a few minutes after the alarm is back in OK and at most 15 minutes after TEST_START (for
+# example TEST_END=2026-12-17T14:10:00Z). CloudWatch rounds the start time down to the minute, and a
+# delivery can fall in the minute after its state change, so read only the total of this window.
 aws cloudwatch get-metric-statistics --namespace AWS/SNS --metric-name NumberOfNotificationsDelivered \
-  --dimensions Name=TopicName,Value=stage-certlab-api-alarms --statistics Sum --period 60 \
-  --start-time "$TEST_START" --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --query 'sort_by(Datapoints, &Timestamp)[].[Timestamp, Sum]' --output text
+  --dimensions Name=TopicName,Value=stage-certlab-api-alarms --statistics Sum --period 900 \
+  --start-time "$TEST_START" --end-time "$TEST_END" --query 'Datapoints[].Sum' --output text
 ```
 
-Expect `confirmed` 1 and `pending` 0, four alarms whose `alarm` and `ok` lists hold only the topic, the history lines `Alarm updated from OK to ALARM`, `Successfully executed action arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms` and the return to `OK`, and, after the start time of the test, 2 delivered notifications whose minutes match the `ALARM` and `OK` history lines. Before the test, the alarm must be in `OK`.
+Expect `confirmed` 1 and `pending` 0, four alarms whose `alarm` and `ok` lists hold only the topic, the history lines `Alarm updated from OK to ALARM`, `Successfully executed action arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms` and the return to `OK`, after the start time of the test. Before the test, the alarm must be in `OK`. The direct evidence is that history, with the two `Successfully executed action` lines for the topic, and the maintainer's note that the `ALARM` and `OK` messages arrived at the confirmed subscription. The SNS metric supports it: a total of at least 2 in the bounded window, never a daily total, which can include other deliveries.
 
 ### Mute, change or remove
 

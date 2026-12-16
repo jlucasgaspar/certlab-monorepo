@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Offline regression of the stage CI permission policy for the error alarms (LAB-50). It renders the
-# policy with scripts/render-stage-ci-policy.sh (no credentials, no AWS call) and checks that the
-# alarm statements keep their scope: the alarm topic only, the alarm name prefix only, alarm actions
-# limited to the topic, and no delete, subscribe, unsubscribe or publish action anywhere.
+# policy with scripts/render-stage-ci-policy.sh (no credentials, no AWS call) and checks that:
+# - the four alarm statements are Allow statements with exactly the expected actions, resources and
+#   condition;
+# - no other statement can grant an SNS or CloudWatch action, by name or by wildcard, and no Allow
+#   statement uses NotAction or NotResource.
 # It needs terraform and jq; `terraform init` downloads the pinned provider unless
 # TF_PLUGIN_CACHE_DIR already holds it.
 
@@ -10,44 +12,73 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-topic='arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms'
-alarms='arn:aws:cloudwatch:us-east-1:<account-id>:alarm:stage-certlab-api-*'
-
 policy="$(scripts/render-stage-ci-policy.sh)"
-failures=0
 
-check() { # <description> <jq filter that must output true>
-  if [[ "$(jq --arg topic "$topic" --arg alarms "$alarms" "$2" <<<"$policy")" != true ]]; then
-    printf 'FAIL: %s\n' "$1" >&2
-    failures=$((failures + 1))
-  fi
-}
+expected="$(jq -n \
+  --arg topic 'arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms' \
+  --arg alarms 'arn:aws:cloudwatch:us-east-1:<account-id>:alarm:stage-certlab-api-*' '{
+  ManageApiAlarmTopic: {
+    Effect: "Allow",
+    Action: ["sns:CreateTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource",
+      "sns:SetTopicAttributes", "sns:TagResource", "sns:UntagResource"],
+    Resource: [$topic],
+    Condition: null
+  },
+  ReadApiAlarms: {
+    Effect: "Allow",
+    Action: ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"],
+    Resource: [$alarms],
+    Condition: null
+  },
+  WriteApiAlarms: {
+    Effect: "Allow",
+    Action: ["cloudwatch:PutMetricAlarm"],
+    Resource: [$alarms],
+    Condition: {"ForAllValues:StringEquals": {"cloudwatch:AlarmActions": [$topic]}}
+  },
+  TagApiAlarms: {
+    Effect: "Allow",
+    Action: ["cloudwatch:TagResource", "cloudwatch:UntagResource"],
+    Resource: [$alarms],
+    Condition: null
+  }
+}')"
 
-# Action and Resource can be a string or a list in a rendered document.
-helpers='def list: if type == "array" then . else [.] end;
-  def statement($sid): [.Statement[] | select(.Sid == $sid)] | if length == 1 then .[0] else null end;'
+# Action, Resource and condition values can be a string or a list in a rendered document, so both
+# sides are normalized to sorted lists.
+report="$(jq -r --argjson expected "$expected" '
+  def list: if . == null then [] elif type == "array" then . else [.] end;
+  def normalize: {
+    Effect,
+    Action: (.Action | list | sort),
+    Resource: (.Resource | list | sort),
+    Condition: (if .Condition == null then null
+      else .Condition | map_values(map_values(list | sort)) end),
+    NotAction, NotResource, Principal, NotPrincipal
+  } | with_entries(select(.value != null or .key == "Condition"));
+  # True when an action pattern (with IAM wildcards * and ?) can match an SNS or CloudWatch action.
+  def reaches_alarm_services:
+    (split(":")[0] | gsub("\\?"; ".") | gsub("\\*"; ".*")) as $service
+    | ("sns" | test("^" + $service + "$")) or ("cloudwatch" | test("^" + $service + "$"));
 
-check 'ManageApiAlarmTopic names only the alarm topic' "$helpers"'
-  statement("ManageApiAlarmTopic") | . != null and (.Resource | list) == [$topic]'
-check 'ManageApiAlarmTopic has no delete, subscription or publish action' "$helpers"'
-  statement("ManageApiAlarmTopic") | (.Action | list | sort) == ["sns:CreateTopic", "sns:GetTopicAttributes",
-    "sns:ListTagsForResource", "sns:SetTopicAttributes", "sns:TagResource", "sns:UntagResource"]'
-check 'ReadApiAlarms and TagApiAlarms name only the alarm prefix' "$helpers"'
-  [statement("ReadApiAlarms"), statement("TagApiAlarms")] | all(. != null and (.Resource | list) == [$alarms])'
-check 'WriteApiAlarms allows only PutMetricAlarm on the alarm prefix' "$helpers"'
-  statement("WriteApiAlarms") | . != null and (.Action | list) == ["cloudwatch:PutMetricAlarm"]
-    and (.Resource | list) == [$alarms]'
-check 'WriteApiAlarms limits every alarm action to the alarm topic' "$helpers"'
-  statement("WriteApiAlarms") | .Condition == {"ForAllValues:StringEquals": {"cloudwatch:AlarmActions": $topic}}
-    or .Condition == {"ForAllValues:StringEquals": {"cloudwatch:AlarmActions": [$topic]}}'
-check 'No statement grants an SNS delete, subscription or publish action, or a CloudWatch alarm delete' "$helpers"'
-  [.Statement[] | .Action | list[]] | all(test("^(sns:(DeleteTopic|Subscribe|Unsubscribe|Publish|\\*)|cloudwatch:(DeleteAlarms|\\*))$") | not)'
-check 'No other statement names the alarm topic or the alarm prefix' "$helpers"'
-  [.Statement[] | select(.Sid | IN("ManageApiAlarmTopic", "ReadApiAlarms", "WriteApiAlarms", "TagApiAlarms") | not)
-    | .Resource | list[] | select(. == $topic or . == $alarms)] | length == 0'
+  (.Statement | map({key: (.Sid // ""), value: .}) | group_by(.key)
+    | map(select(length > 1) | "duplicate statement Sid \(.[0].key)")[]),
+  ($expected | to_entries[] | .key as $sid | .value as $want
+    | [$policy.Statement[] | select(.Sid == $sid)] as $found
+    | if ($found | length) != 1 then "\($sid): expected one statement, found \($found | length)"
+      elif ($found[0] | normalize) != $want then "\($sid): \($found[0] | normalize | tojson) differs from \($want | tojson)"
+      else empty end),
+  (.Statement[] | select((.Sid // "") as $sid | $expected | has($sid) | not)
+    | (.Sid // "<no Sid>") as $sid
+    | (if .Effect == "Allow" and (has("NotAction") or has("NotResource"))
+        then "\($sid): an Allow statement uses NotAction or NotResource" else empty end),
+      (.Action | list[] | select(reaches_alarm_services)
+        | "\($sid): \(.) grants an SNS or CloudWatch action outside the alarm statements"))
+' --argjson policy "$policy" <<<"$policy")"
 
-if ((failures > 0)); then
-  printf '%d stage CI policy check(s) failed.\n' "$failures" >&2
+if [[ -n "$report" ]]; then
+  printf 'FAIL: %s\n' "$report" >&2
+  printf 'Stage CI policy checks failed.\n' >&2
   exit 1
 fi
 printf 'Stage CI policy checks passed.\n'
