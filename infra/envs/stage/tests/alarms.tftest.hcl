@@ -92,12 +92,7 @@ run "alarms_stay_inside_the_ci_scope" {
 
   assert {
     condition = alltrue([
-      for alarm in [
-        aws_cloudwatch_metric_alarm.api_lambda_errors,
-        aws_cloudwatch_metric_alarm.api_lambda_throttles,
-        aws_cloudwatch_metric_alarm.api_lambda_duration,
-        aws_cloudwatch_metric_alarm.api_http_5xx,
-      ] : startswith(alarm.alarm_name, "stage-certlab-api-")
+      for alarm in values(aws_cloudwatch_metric_alarm.api) : startswith(alarm.alarm_name, "stage-certlab-api-")
     ])
     error_message = "Every alarm name must start with <api_name>-, the prefix the CI role may write."
   }
@@ -108,18 +103,13 @@ run "alarms_stay_inside_the_ci_scope" {
   }
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.api_lambda_duration.threshold == 8000
+    condition     = aws_cloudwatch_metric_alarm.api["lambda-duration"].threshold == 8000
     error_message = "The duration alarm must fire at 80% of the 10 s function timeout."
   }
 
   assert {
     condition = alltrue([
-      for alarm in [
-        aws_cloudwatch_metric_alarm.api_lambda_errors,
-        aws_cloudwatch_metric_alarm.api_lambda_throttles,
-        aws_cloudwatch_metric_alarm.api_lambda_duration,
-        aws_cloudwatch_metric_alarm.api_http_5xx,
-      ] : alarm.treat_missing_data == "notBreaching" && alarm.period == 300 && alarm.evaluation_periods == 1
+      for alarm in values(aws_cloudwatch_metric_alarm.api) : alarm.treat_missing_data == "notBreaching" && alarm.period == 300 && alarm.evaluation_periods == 1
     ])
     error_message = "Every alarm uses one 5-minute period and treats missing data as not breaching."
   }
