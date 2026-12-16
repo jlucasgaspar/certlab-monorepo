@@ -38,6 +38,8 @@ const labelsRoute = createRoute({
           schema: z.object({
             labels: z.record(z.string(), z.object({ weight: z.number() })),
             tags: z.array(z.string()),
+            pair: z.tuple([z.string()], z.number()).optional(),
+            meta: z.object({ author: z.string() }).optional(),
           }),
         },
       },
@@ -308,6 +310,49 @@ describe('OpenAPI input validation', () => {
       expect(text).not.toContain(sentinel);
       expect(logs.raw()).not.toContain(sentinel);
     }
+  });
+
+  it('hides a record key that collides with a key declared elsewhere', async () => {
+    const { app } = setup();
+
+    // `labels` and `weight` are declared in this body, `name` and `count` by POST /items,
+    // `page` by this route's query and `author` by a sibling object: none is declared at
+    // the position of a record key, so each one is caller input there.
+    const response = await app.request('/labels?page=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        labels: Object.fromEntries(
+          ['labels', 'weight', 'name', 'count', 'page', 'author'].map((key) => [
+            key,
+            { weight: 'x' },
+          ]),
+        ),
+        tags: [],
+      }),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(response.status).toBe(400);
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual(
+      Array.from({ length: 6 }, () => ({ path: ['labels', '*', 'weight'], code: 'invalid_type' })),
+    );
+  });
+
+  it('keeps indexes of tuples and arrays and keys declared at their position', async () => {
+    const { app } = setup();
+
+    const response = await app.request('/labels?page=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ labels: {}, tags: [], pair: ['a', 1, 'x'], meta: { author: 1 } }),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+      { path: ['pair', 2], code: 'invalid_type' },
+      { path: ['meta', 'author'], code: 'invalid_type' },
+    ]);
   });
 
   it('answers validation_failed for an invalid query parameter', async () => {
