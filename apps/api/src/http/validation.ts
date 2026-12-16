@@ -1,7 +1,8 @@
 import type { ValidationFailedDetails } from '@certlab/contracts/errors';
-import type { Context } from 'hono';
+import type { Hook } from '@hono/zod-openapi';
 import type { ZodError } from 'zod';
 
+import type { AppEnv } from '../app';
 import { errorResponse } from './errors';
 
 /** A path segment is kept only when it looks like a schema key, so caller values stay out. */
@@ -15,7 +16,7 @@ const maxIssues = 20;
  * values and extra issue fields (`keys`, `expected`) are left out, because
  * they can carry what the caller sent.
  */
-export function validationDetails(error: ZodError): ValidationFailedDetails {
+function validationDetails(error: ZodError): ValidationFailedDetails {
   return {
     issues: error.issues.slice(0, maxIssues).map((issue) => ({
       path: issue.path.map((segment) =>
@@ -33,11 +34,7 @@ export function validationDetails(error: ZodError): ValidationFailedDetails {
  * Default hook of every OpenAPI route: an input that fails its Zod schema
  * answers 400 `validation_failed` in the shared envelope.
  */
-export function validationHook(
-  result: { success: true } | { success: false; error: ZodError },
-  c: Context,
-): Response | undefined {
-  return result.success
+export const validationHook: Hook<unknown, AppEnv, string, Response | undefined> = (result, c) =>
+  result.success
     ? undefined
     : errorResponse(c, 400, 'validation_failed', validationDetails(result.error));
-}

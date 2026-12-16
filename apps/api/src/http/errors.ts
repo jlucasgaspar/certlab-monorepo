@@ -79,10 +79,6 @@ export function isClientErrorStatus(status: number): status is ClientErrorStatus
   return status >= 400 && status <= 499;
 }
 
-export function clientErrorCode(status: ClientErrorStatusCode): ErrorCode {
-  return clientErrorCodes[status] ?? 'request_failed';
-}
-
 /**
  * Builds the API error response for any error the application produces.
  * The `code` is the same in every language; `message` follows
@@ -120,8 +116,10 @@ export function clientErrorResponse(
   status: ClientErrorStatusCode,
 ): Response {
   const header = forwardedHeaders[status];
-  const value = header === undefined ? null : (error.res?.headers.get(header) ?? null);
-  if (header !== undefined && value !== null) c.header(header, value);
+  if (header !== undefined) {
+    const value = error.res?.headers.get(header);
+    if (typeof value === 'string') c.header(header, value);
+  }
 
-  return errorResponse(c, status, clientErrorCode(status));
+  return errorResponse(c, status, clientErrorCodes[status] ?? 'request_failed');
 }
