@@ -280,7 +280,7 @@ Every merge to `main` runs `Stage Terraform` one at a time (concurrency group `s
 
 | State after a run | What it means | What happens next |
 |---|---|---|
-| Migration failed | The batch rolled back (one transaction, step 4): schema, journal and code unchanged | Fix the migration in a new pull request |
+| Migration failed | The batch rolled back (one transaction, step 4): the migrations and their journal entries are not applied, and the code is unchanged. On the first run, the journal schema and table that the migrator creates before the transaction can remain, empty; that is harmless and the next run reuses them | Fix the migration in a new pull request |
 | Migration applied, apply skipped (superseded at step 5) | Schema ahead of the live code, which still works because the migration is additive | The run of the newer tip migrates (the applied migration is a no-op) and applies |
 | Migration applied, apply failed | Schema ahead of the live code, as above; the run fails | Fix the cause, then a re-run while the commit is the tip, a dispatch with apply, or the next merge migrates (no-op) and applies |
 | Migration and apply passed, smoke failed | New schema and code live; the run fails | Roll back the code (below); the migration stays |
