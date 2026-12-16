@@ -11,7 +11,7 @@ import {
   type RequestLoggingVariables,
 } from './http/request-logging';
 import { errorTypeOf, normalizeThrownValues } from './http/thrown-values';
-import { createValidationHook } from './http/validation';
+import { maskedValidationHook, withValidationHooks } from './http/validation';
 import { createLogger, type Logger } from './observability/logger';
 import { openApiConfig } from './openapi';
 
@@ -33,11 +33,10 @@ export interface AppEnv {
  * only adapt it to a runtime; nothing here depends on one.
  */
 export function createApp(options: AppOptions = {}) {
-  // Routes mounted on this app inherit the hook, so every OpenAPI input error has the same envelope.
-  // The hook reads the app registry to know which path keys the request schemas declare.
-  const app: OpenAPIHono<AppEnv> = new OpenAPIHono<AppEnv>({
-    defaultHook: createValidationHook(() => app.openAPIRegistry),
-  });
+  // Each route defined with `app.openapi` gets a validation hook bound to its own request schemas.
+  // A route of a sub-app that skipped `withValidationHooks` falls back to the default hook, which
+  // hides every path segment.
+  const app = withValidationHooks(new OpenAPIHono<AppEnv>({ defaultHook: maskedValidationHook }));
 
   // Every request carries a request id (`X-Request-Id`): a valid incoming value is
   // kept, otherwise one is generated. It is also exposed as `c.get('requestId')`.

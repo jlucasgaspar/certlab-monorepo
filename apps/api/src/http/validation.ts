@@ -1,13 +1,11 @@
 import type { ValidationFailedDetails } from '@certlab/contracts/errors';
-import type { Hook, OpenAPIHono } from '@hono/zod-openapi';
+import type { Hook, OpenAPIHono, RouteConfig } from '@hono/zod-openapi';
 import type { ValidationTargets } from 'hono';
-import { routePath } from 'hono/route';
 import type { ZodError } from 'zod';
 
 import type { AppEnv } from '../app';
 import { errorResponse } from './errors';
 
-type Registry = OpenAPIHono['openAPIRegistry'];
 type ValidationTarget = keyof ValidationTargets;
 
 /** Upper bound of reported issues, so a huge invalid body yields a small response. */
@@ -211,37 +209,6 @@ function targetSchemas(request: RouteRequest | undefined, target: ValidationTarg
   return roots.flatMap((root) => expand(root));
 }
 
-/** OpenAPI path of a Hono route pattern: `/items/:id` becomes `/items/{id}`. */
-function openApiPath(routePattern: string): string {
-  return routePattern.replaceAll(/:(\w+)(\{[^}]*\})?/g, '{$1}');
-}
-
-/**
- * The request config of every registered route, by method and OpenAPI path,
- * rebuilt only when routes were added since the last call. A method and path
- * registered more than once map to `null`: which schema validated is unknown.
- */
-function routeRequestsOf(
-  getRegistry: () => Registry,
-): () => ReadonlyMap<string, RouteRequest | null> {
-  let cached: { definitions: number; requests: Map<string, RouteRequest | null> } | undefined;
-
-  return () => {
-    const { definitions } = getRegistry();
-    if (cached?.definitions !== definitions.length) {
-      const requests = new Map<string, RouteRequest | null>();
-      for (const definition of definitions) {
-        if (definition.type !== 'route') continue;
-        const { method, path, request } = definition.route;
-        const key = `${method.toUpperCase()} ${path}`;
-        requests.set(key, requests.has(key) ? null : ((request ?? {}) as RouteRequest));
-      }
-      cached = { definitions: definitions.length, requests };
-    }
-    return cached.requests;
-  };
-}
-
 /**
  * Where each input failed and with which Zod issue code. Each path segment is
  * checked against the schema of the failing input at that position; see
@@ -258,20 +225,44 @@ function validationDetails(error: ZodError, root: Candidate[]): ValidationFailed
 }
 
 /**
- * Default hook of every OpenAPI route of the app: an input that fails its Zod
- * schema answers 400 `validation_failed` in the shared envelope.
+ * The validation hook of one route, bound to its own request schemas: an
+ * input that fails answers 400 `validation_failed` in the shared envelope.
  */
-export function createValidationHook(
-  getRegistry: () => Registry,
+function requestValidationHook(
+  request: RouteRequest | undefined,
 ): Hook<unknown, AppEnv, string, Response | undefined> {
-  const routeRequests = routeRequestsOf(getRegistry);
+  return (result, c) =>
+    result.success
+      ? undefined
+      : errorResponse(
+          c,
+          400,
+          'validation_failed',
+          validationDetails(result.error, targetSchemas(request, result.target)),
+        );
+}
 
-  return (result, c) => {
-    if (result.success) return undefined;
-    // The route of the validator that is running (Hono's route index), not the last matched route,
-    // which can be another route with an overlapping pattern.
-    const request = routeRequests().get(`${c.req.method} ${openApiPath(routePath(c))}`);
-    const root = targetSchemas(request ?? undefined, result.target);
-    return errorResponse(c, 400, 'validation_failed', validationDetails(result.error, root));
-  };
+/**
+ * Default hook for a route registered without `withValidationHooks`: its
+ * schema is unknown here, so every path segment is hidden.
+ */
+export const maskedValidationHook = requestValidationHook(undefined);
+
+/**
+ * Makes `app.openapi` give each route a validation hook bound to the request
+ * schemas of that route, so the sanitizer never has to guess which route ran
+ * (overlapping patterns, `hide: true`, routes registered twice). A hook passed
+ * explicitly to `openapi` is kept. Apply it to every OpenAPIHono that defines
+ * routes.
+ */
+export function withValidationHooks<App extends OpenAPIHono<AppEnv> | OpenAPIHono>(app: App): App {
+  const openapi = app.openapi as (route: RouteConfig, handler: unknown, hook?: unknown) => App;
+  const bound = (route: RouteConfig, handler: unknown, hook?: unknown): App =>
+    openapi(
+      route,
+      handler,
+      hook ?? requestValidationHook(route.request as RouteRequest | undefined),
+    );
+  app.openapi = bound as unknown as App['openapi'];
+  return app;
 }

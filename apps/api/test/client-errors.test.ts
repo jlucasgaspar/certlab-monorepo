@@ -3,7 +3,7 @@ import {
   validationFailedDetailsSchema,
   type ErrorCode,
 } from '@certlab/contracts/errors';
-import { createRoute, z } from '@hono/zod-openapi';
+import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -479,28 +479,63 @@ describe('OpenAPI input validation', () => {
     ]);
   });
 
-  it('hides every segment when a method and path are registered twice', async () => {
+  it('uses the schema of a hidden route even when a visible route has the same path', async () => {
     const { app } = setup();
-    const route = createRoute({
-      method: 'post',
-      path: '/twice',
-      request: {
-        body: {
-          content: { 'application/json': { schema: z.object({ name: z.string() }) } },
-        },
-      },
-      responses: { 201: { description: 'Created.' } },
+    const route = (schema: z.ZodType, hide: boolean) => ({
+      ...createRoute({
+        method: 'post',
+        path: '/hidden',
+        request: { body: { content: { 'application/json': { schema } } } },
+        responses: { 201: { description: 'Created.' } },
+      }),
+      hide,
     });
-    app.openapi(route, (c) => c.body(null, 201));
-    app.openapi(route, (c) => c.body(null, 201));
+    // The hidden route is not in the OpenAPI registry, and its validator runs first.
+    app.openapi(
+      route(z.object({ labels: z.record(z.string(), z.object({ weight: z.number() })) }), true),
+      (c) => c.body(null, 201),
+    );
+    app.openapi(
+      route(z.object({ labels: z.object({ secret: z.object({ weight: z.number() }) }) }), false),
+      (c) => c.body(null, 201),
+    );
 
-    const response = await app.request('/twice', {
+    const response = await app.request('/hidden', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ labels: { secret: { weight: 'x' } } }),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+      { path: ['labels', '*', 'weight'], code: 'invalid_type' },
+    ]);
+  });
+
+  it('hides every segment for a route of a sub-app without bound hooks', async () => {
+    const { app } = setup();
+    const plain = new OpenAPIHono().openapi(
+      createRoute({
+        method: 'post',
+        path: '/plain',
+        request: {
+          body: { content: { 'application/json': { schema: z.object({ name: z.string() }) } } },
+        },
+        responses: { 201: { description: 'Created.' } },
+      }),
+      (c) => c.body(null, 201),
+    );
+    app.route('/', plain);
+
+    const response = await app.request('/plain', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 1 }),
     });
     const body = errorEnvelopeSchema.parse(await response.json());
 
+    expect(response.status).toBe(400);
+    expect(body.error.code).toBe('validation_failed');
     expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
       { path: ['*'], code: 'invalid_type' },
     ]);
