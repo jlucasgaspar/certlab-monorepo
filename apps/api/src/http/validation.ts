@@ -82,24 +82,31 @@ function hasCustomCheck(def: Record<string, unknown>): boolean {
  * very deep nesting) contributes `ambiguous`.
  */
 function expand(node: unknown, out: Candidate[] = [], depth = 0): Candidate[] {
+  // One entry per distinct schema: options of a union that share a child schema would otherwise
+  // multiply the candidates at every later path segment.
+  const add = (candidate: Candidate) => {
+    if (!out.includes(candidate)) out.push(candidate);
+  };
   if (!isZodNode(node) || depth > 32) {
-    out.push(ambiguous);
+    add(ambiguous);
     return out;
   }
   const { def } = node._zod;
   const type = String(def.type);
 
-  if (hasCustomCheck(def)) out.push(ambiguous);
+  if (hasCustomCheck(def)) add(ambiguous);
   else if (wrapperTypes.has(type)) expand(def.innerType, out, depth + 1);
-  else if (type === 'lazy' && typeof def.getter === 'function') {
-    expand((def.getter as () => unknown)(), out, depth + 1);
+  else if (type === 'lazy') {
+    // `innerType` is the getter result that Zod caches; calling `def.getter` again would build a
+    // new schema each time and defeat the deduplication above.
+    expand((node._zod as { innerType?: unknown }).innerType, out, depth + 1);
   } else if (type === 'union' && Array.isArray(def.options)) {
     for (const option of def.options) expand(option, out, depth + 1);
   } else if (type === 'pipe') {
     expand(def.in, out, depth + 1);
     expand(def.out, out, depth + 1);
-  } else if (leafTypes.has(type) || containerTypes.has(type)) out.push(node);
-  else out.push(ambiguous);
+  } else if (leafTypes.has(type) || containerTypes.has(type)) add(node);
+  else add(ambiguous);
   return out;
 }
 

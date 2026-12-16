@@ -72,6 +72,8 @@ export const clientErrorCodes: Partial<Record<ClientErrorStatusCode, ErrorCode>>
 /** Response headers of an `HTTPException` that are kept, each only with its status. */
 const forwardedHeaders: Partial<Record<ClientErrorStatusCode, string>> = {
   401: 'WWW-Authenticate',
+  // RFC 9110 §15.5.6: a 405 response must list the allowed methods.
+  405: 'Allow',
   429: 'Retry-After',
 };
 
@@ -108,7 +110,8 @@ export function errorResponse(
  * The response of an `HTTPException` with a 4xx status. It keeps the status
  * and maps it to a stable code. The exception message and the body of its
  * custom response never reach the client; of its headers, only
- * `WWW-Authenticate` on a 401 and `Retry-After` on a 429 are kept.
+ * `WWW-Authenticate` on a 401, `Allow` on a 405 and `Retry-After` on a 429
+ * are kept.
  */
 export function clientErrorResponse(
   c: Context,

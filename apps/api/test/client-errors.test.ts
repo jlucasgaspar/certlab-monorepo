@@ -2,6 +2,7 @@ import {
   errorEnvelopeSchema,
   validationFailedDetailsSchema,
   type ErrorCode,
+  type ErrorEnvelope,
 } from '@certlab/contracts/errors';
 import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
@@ -114,6 +115,7 @@ function setup() {
         headers: {
           'Retry-After': '120',
           'WWW-Authenticate': 'Bearer realm="certlab"',
+          Allow: 'GET, HEAD',
           'X-Custom': 'SENTINEL_CUSTOM_HEADER',
           'Set-Cookie': 'sid=SENTINEL_CUSTOM_COOKIE',
         },
@@ -127,6 +129,16 @@ function setup() {
   app.openapi(vendorRoute, (c) => c.body(null, 201));
 
   return { app, logs };
+}
+
+/**
+ * The `details.issues` exactly as the API sent them, unparsed, so `toEqual`
+ * also fails on an extra field. It also checks that clients can parse them.
+ */
+function wireIssues(body: ErrorEnvelope): { path: unknown; code: unknown }[] {
+  expect(validationFailedDetailsSchema.safeParse(body.error.details).success).toBe(true);
+  expect(Object.keys(body.error.details ?? {})).toEqual(['issues']);
+  return (body.error.details as { issues: { path: unknown; code: unknown }[] }).issues;
 }
 
 async function readEnvelope(response: Response) {
@@ -215,6 +227,7 @@ describe('custom HTTPException response', () => {
   it.each([
     [403, 'forbidden'],
     [401, 'unauthorized'],
+    [405, 'request_failed'],
     [429, 'rate_limited'],
   ])(
     'keeps the message, body and other headers of a %i out of the response and logs',
@@ -241,28 +254,32 @@ describe('custom HTTPException response', () => {
   );
 
   it.each([
-    [403, null, null],
-    [401, null, 'Bearer realm="certlab"'],
-    [429, '120', null],
+    [403, null, null, null],
+    [401, null, 'Bearer realm="certlab"', null],
+    [405, null, null, 'GET, HEAD'],
+    [429, '120', null, null],
   ])(
-    'a %i keeps Retry-After %j and WWW-Authenticate %j only',
-    async (status, retryAfter, wwwAuthenticate) => {
+    'a %i keeps Retry-After %j, WWW-Authenticate %j and Allow %j only',
+    async (status, retryAfter, wwwAuthenticate, allow) => {
       const { app } = setup();
 
       const response = await app.request(`/with-headers/${String(status)}`);
 
       expect(response.headers.get('Retry-After')).toBe(retryAfter);
       expect(response.headers.get('WWW-Authenticate')).toBe(wwwAuthenticate);
+      expect(response.headers.get('Allow')).toBe(allow);
+      expect(response.headers.get('X-Custom')).toBeNull();
     },
   );
 
-  it.each([401, 429])('adds neither header to a %i that provides none', async (status) => {
+  it.each([401, 405, 429])('adds no header to a %i that provides none', async (status) => {
     const { app } = setup();
 
     const response = await app.request(`/throw/${String(status)}`);
 
     expect(response.headers.get('Retry-After')).toBeNull();
     expect(response.headers.get('WWW-Authenticate')).toBeNull();
+    expect(response.headers.get('Allow')).toBeNull();
   });
 });
 
@@ -308,8 +325,7 @@ describe('OpenAPI input validation', () => {
     expect(response.headers.get('Content-Language')).toBe('pt-BR');
     expect(body.error.code).toBe('validation_failed');
     expect(body.error.message).toBe('Os dados da requisição não passaram na validação.');
-    const details = validationFailedDetailsSchema.parse(body.error.details);
-    expect(details.issues).toEqual([
+    expect(wireIssues(body)).toEqual([
       { path: ['name'], code: 'too_small' },
       { path: ['count'], code: 'invalid_type' },
     ]);
@@ -321,6 +337,55 @@ describe('OpenAPI input validation', () => {
       status: 400,
     });
     expect(logs.raw()).not.toContain('SENTINEL_SUBMITTED_VALUE');
+  });
+
+  it('answers 415 request_failed for a Content-Type that the route does not declare', async () => {
+    const { app } = setup();
+
+    const response = await app.request('/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: 'SENTINEL_PLAIN_BODY',
+    });
+    const text = await response.text();
+
+    expect(response.status).toBe(415);
+    expect(errorEnvelopeSchema.parse(JSON.parse(text)).error.code).toBe('request_failed');
+    expect(text).not.toContain('SENTINEL_PLAIN_BODY');
+  });
+
+  it('keeps one candidate per schema, so a deep recursive union stays fast', async () => {
+    const { app } = setup();
+    // Both options lead to the same child schema; without deduplication the candidates double at
+    // every level, 2^40 here.
+    const node: z.ZodType = z.lazy(() =>
+      z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('a'), next: node.optional() }),
+        z.object({ kind: z.literal('b'), next: node.optional() }),
+      ]),
+    );
+    app.openapi(
+      createRoute({
+        method: 'post',
+        path: '/tree',
+        request: { body: { content: { 'application/json': { schema: node } } } },
+        responses: { 201: { description: 'Created.' } },
+      }),
+      (c) => c.body(null, 201),
+    );
+    let input: unknown = 'x';
+    for (let level = 0; level < 40; level += 1) input = { kind: 'a', next: input };
+
+    const startedAt = performance.now();
+    const response = await app.request('/tree', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+    expect(wireIssues(body).map((issue) => issue.path)).toEqual([Array(40).fill('next')]);
   });
 
   it('answers 400 bad_request for a body that is not JSON', async () => {
@@ -354,7 +419,7 @@ describe('OpenAPI input validation', () => {
     const body = errorEnvelopeSchema.parse(JSON.parse(text));
 
     expect(response.status).toBe(400);
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+    expect(wireIssues(body)).toEqual([
       { path: ['labels', '*', 'weight'], code: 'invalid_type' },
       { path: ['tags', 1], code: 'invalid_type' },
     ]);
@@ -386,7 +451,7 @@ describe('OpenAPI input validation', () => {
     const body = errorEnvelopeSchema.parse(await response.json());
 
     expect(response.status).toBe(400);
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual(
+    expect(wireIssues(body)).toEqual(
       Array.from({ length: 6 }, () => ({ path: ['labels', '*', 'weight'], code: 'invalid_type' })),
     );
   });
@@ -401,7 +466,7 @@ describe('OpenAPI input validation', () => {
     });
     const body = errorEnvelopeSchema.parse(await response.json());
 
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+    expect(wireIssues(body)).toEqual([
       { path: ['pair', 2], code: 'invalid_type' },
       { path: ['meta', 'author'], code: 'invalid_type' },
     ]);
@@ -426,9 +491,7 @@ describe('OpenAPI input validation', () => {
     const body = errorEnvelopeSchema.parse(await response.json());
 
     expect(response.status).toBe(400);
-    expect(
-      validationFailedDetailsSchema.parse(body.error.details).issues.map((issue) => issue.path),
-    ).toEqual(paths);
+    expect(wireIssues(body).map((issue) => issue.path)).toEqual(paths);
   });
 
   it('follows the body schema of a media type that Hono matches without regard to case', async () => {
@@ -442,9 +505,7 @@ describe('OpenAPI input validation', () => {
     const body = errorEnvelopeSchema.parse(await response.json());
 
     expect(response.status).toBe(400);
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
-      { path: ['count'], code: 'invalid_type' },
-    ]);
+    expect(wireIssues(body)).toEqual([{ path: ['count'], code: 'invalid_type' }]);
   });
 
   it('uses the schema of the route whose validator ran, not of an overlapping route', async () => {
@@ -474,9 +535,7 @@ describe('OpenAPI input validation', () => {
     });
     const body = errorEnvelopeSchema.parse(await response.json());
 
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
-      { path: ['labels', '*', 'weight'], code: 'invalid_type' },
-    ]);
+    expect(wireIssues(body)).toEqual([{ path: ['labels', '*', 'weight'], code: 'invalid_type' }]);
   });
 
   it('uses the schema of a hidden route even when a visible route has the same path', async () => {
@@ -507,9 +566,7 @@ describe('OpenAPI input validation', () => {
     });
     const body = errorEnvelopeSchema.parse(await response.json());
 
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
-      { path: ['labels', '*', 'weight'], code: 'invalid_type' },
-    ]);
+    expect(wireIssues(body)).toEqual([{ path: ['labels', '*', 'weight'], code: 'invalid_type' }]);
   });
 
   it('hides every segment for a route of a sub-app without bound hooks', async () => {
@@ -536,9 +593,7 @@ describe('OpenAPI input validation', () => {
 
     expect(response.status).toBe(400);
     expect(body.error.code).toBe('validation_failed');
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
-      { path: ['*'], code: 'invalid_type' },
-    ]);
+    expect(wireIssues(body)).toEqual([{ path: ['*'], code: 'invalid_type' }]);
   });
 
   it('answers validation_failed for an invalid query parameter', async () => {
@@ -553,9 +608,7 @@ describe('OpenAPI input validation', () => {
     const body = errorEnvelopeSchema.parse(JSON.parse(text));
 
     expect(response.status).toBe(400);
-    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
-      { path: ['page'], code: 'invalid_type' },
-    ]);
+    expect(wireIssues(body)).toEqual([{ path: ['page'], code: 'invalid_type' }]);
     expect(text).not.toContain('SENTINEL_QUERY_VALUE');
   });
 
