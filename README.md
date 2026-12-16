@@ -2,7 +2,7 @@
 
 Certlab is a gamified, mobile-first learning platform for technical certifications: "Duolingo for certs". Users learn through short interactive exercises, mistakes come back for review, and progress is visible through XP and daily streaks. The first exam built end to end is AWS Certified Cloud Practitioner (CLF-C02). The product vision lives in [docs/vision.md](docs/vision.md).
 
-> **Status:** early foundation phase. The repository structure, toolchain and CI are in place; product features are not implemented yet. Follow the delivery plan in [docs/roadmap.md](docs/roadmap.md).
+> **Status:** phase 1. The toolchain, CI and the stage infrastructure are in place, and the API answers `GET /health` in stage. Product features are not implemented yet. Follow the delivery plan in [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -16,11 +16,12 @@ certlab/
 │   ├── core/         pure domain logic shared by clients
 │   ├── tokens/       design tokens
 │   └── config/       shared TypeScript, ESLint, Prettier and Vitest presets
+├── infra/            Terraform: state bootstrap, the stage environment and modules
 ├── docs/             design, roadmap, ADRs and contributor guides
-└── scripts/          repository scripts
+└── scripts/          repository, CI and deploy scripts
 ```
 
-`apps/mobile`, `packages/{ui-web,i18n}`, `content/` and `infra/` are planned for later roadmap phases. Apps may depend on packages; packages never depend on apps. See [docs/design.md](docs/design.md) and [ADR-0002](docs/adr/0002-monorepo.md).
+`apps/mobile`, `packages/{ui-web,i18n}` and `content/` are planned for later roadmap phases. Apps may depend on packages; packages never depend on apps. See [docs/design.md](docs/design.md) and [ADR-0002](docs/adr/0002-monorepo.md).
 
 ## Prerequisites
 
@@ -58,7 +59,9 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 
 ## Environments
 
-There are no deployed environments yet. Everything runs locally for now. A **stage** environment (AWS, with Neon PostgreSQL) comes in phase 1, and **production** in phase 3. See [docs/roadmap.md](docs/roadmap.md) and [ADR-0006](docs/adr/0006-infrastructure-aws-terraform.md).
+- **Local:** `pnpm --filter @certlab/api dev` runs the API on `http://localhost:3000`, with Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`. See [apps/api/README.md](apps/api/README.md).
+- **Stage:** the API runs on AWS Lambda behind an API Gateway HTTP API at `https://api.stage.certlab.app`, deployed by the GitHub Actions push run of each merge to `main` (a `[skip ci]` push starts no run, and a run superseded by a newer commit does not apply). Only `GET /health` is exposed. The stage Neon PostgreSQL project exists and is first used in phase 1.4. See [docs/stage-api-deploy.md](docs/stage-api-deploy.md).
+- **Production** comes in phase 3. See [docs/roadmap.md](docs/roadmap.md) and [ADR-0006](docs/adr/0006-infrastructure-aws-terraform.md).
 
 ## Contributing
 
@@ -78,6 +81,9 @@ There are no deployed environments yet. Everything runs locally for now. A **sta
 | [docs/ci.md](docs/ci.md)                                       | CI checks and branch protection                      |
 | [docs/issue-writing-standard.md](docs/issue-writing-standard.md) | How to write implementation issues                 |
 | [docs/maintainer-local-setup.md](docs/maintainer-local-setup.md) | Public and local configuration boundaries          |
+| [docs/stage-api-deploy.md](docs/stage-api-deploy.md)           | Stage API deploy contract and runbook                |
+| [docs/github-oidc-runbook.md](docs/github-oidc-runbook.md)     | CI access to AWS through OIDC                        |
+| [infra/README.md](infra/README.md)                             | Terraform layout and local commands                  |
 
 ## Project history and archived records
 
