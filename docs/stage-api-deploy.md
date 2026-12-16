@@ -20,7 +20,8 @@ The repository is public. This page uses placeholders such as `<account-id>`. Ne
 | Throttling | Rate 5 requests/s and burst 10 on the `$default` stage. No reserved concurrency. |
 | Routes | Only `GET /health`. No catch-all `$default` route. |
 | Domain | `api.stage.certlab.app`, the custom domain of the HTTP API, with all DNS of `certlab.app` on Cloudflare ([Domain sequence](#domain-sequence)). The default `execute-api` endpoint is disabled. |
-| Alarms and access logs | CloudWatch error alarms move to phase 1.4. API Gateway access logs move to phase 3, with the production alarms; stage has none. |
+| Alarms | Four CloudWatch error alarms on the Lambda and the HTTP API notify the SNS topic `stage-certlab-api-alarms`, and the maintainer subscribes a private destination (phase 1.4, LAB-50; [Error alarms](#error-alarms)). |
+| Access logs | API Gateway access logs move to phase 3, with the production alarms; stage has none. |
 
 ## Runtime, architecture and build target
 
@@ -549,11 +550,84 @@ The contract for the HTTP behaviour of 1.3 is delivered by LAB-31 and LAB-32. Th
 - **Fields.** `code` is stable and language independent. `message` is localized. A client branches on `code`, never on `message`.
 - **Evidence.** The local contract tests are `apps/api/test/app.test.ts`, `openapi.test.ts`, `lambda.test.ts` and `request-logging.test.ts`. The stage evidence, including the API Gateway 404 on the domain without a Lambda invocation, is recorded in the phase 1.3 wrap-up (LAB-35).
 
-## Alarms deferred to phase 1.4
+## Error alarms
 
-CloudWatch error alarms are not part of 1.3. Phase 1.4 (Authentication) delivers them with an SNS topic, a private destination, manual confirmation of the subscription and the CloudWatch and SNS permissions on the CI role. Observability in 1.3 is the pino logs with request ID and the 7-day retention in CloudWatch Logs. Throttling stays in 1.3. The phase 1.3 wrap-up (LAB-35) added the alarms to phase 1.4 of the [roadmap](roadmap.md) and aligned [design.md §10](design.md#10-observability).
+Phase 1.4 adds the CloudWatch error alarms of the stage API (LAB-50), deferred from 1.3 by the maintainer on 2026-12-03. The code is `infra/envs/stage/alarms.tf`, the CI permissions are in [github-oidc-runbook.md](github-oidc-runbook.md#phase-14-alarm-permissions), and `infra/envs/stage/tests/alarms.tftest.hcl` checks offline that the names stay inside that scope. Access logs are out of scope (see [Access logs](#access-logs-deferred-to-phase-3)), and so are the production alarms and dashboards.
 
-API Gateway access logs are not part of 1.3 either. The maintainer decided on 2026-12-16 to add them in phase 3, together with the production alarms. Stage keeps no access logs: each request that the application completes leaves its pino line. A request that API Gateway answers without invoking the Lambda, such as the 404 of an unknown path, leaves no line, and an invocation that times out (10 s) or crashes the runtime before the response can lack it (an error thrown by a handler still logs its `500` line); read the Lambda `REPORT` line and the `Invocations` and `Errors` metrics for those.
+### Signals and thresholds
+
+Every alarm evaluates one 5-minute period with one datapoint, treats missing data as not breaching (no traffic is not a failure) and sends both `ALARM` and `OK` to the topic.
+
+| Alarm | Metric | Statistic and threshold | What it catches |
+|---|---|---|---|
+| `stage-certlab-api-lambda-errors` | `AWS/Lambda` `Errors`, `FunctionName` = `stage-certlab-api` | Sum ≥ 1 | Invocations that fail: a timeout (10 s), a runtime crash or an unhandled rejection. An error that the Hono handler turns into a `500` is a successful invocation and does not count here. |
+| `stage-certlab-api-http-5xx` | `AWS/ApiGateway` `5xx`, `ApiId` of the HTTP API and `Stage` = `$default` | Sum ≥ 1 | Every 5xx response: the application `500` envelope, and the API Gateway 5xx when the integration fails or times out. |
+| `stage-certlab-api-lambda-duration` | `AWS/Lambda` `Duration`, same function | Maximum ≥ 8000 ms | The slowest invocation reached 80% of the 10 s timeout, before it times out. |
+| `stage-certlab-api-lambda-throttles` | `AWS/Lambda` `Throttles`, same function | Sum ≥ 1 | Lambda throttling. The function has no reserved concurrency, so this means the account concurrency limit. The `429` of the API Gateway throttling (rate 5, burst 10) is not an error alarm. |
+
+One failure can trigger more than one alarm: a timeout counts in `Errors`, in `Duration` and, through the API Gateway 5xx, in `http-5xx`. Read the alarms together, then correlate with the logs ([Correlate a call](#correlate-a-call-in-cloudwatch-logs), and the `REPORT` lines for an invocation without a pino line).
+
+### Topic and destination
+
+- **Topic.** `stage-certlab-api-alarms`, standard (not FIFO), with the provider default tags. Its policy allows only `sns:Publish` by `cloudwatch.amazonaws.com`, with `aws:SourceArn` limited to the alarms `stage-certlab-api-*` and `aws:SourceAccount` to `certlab-stage`. It names no other principal: the maintainer manages subscriptions with the IAM permissions of the account.
+- **No server-side encryption.** CloudWatch cannot publish to a topic encrypted with the AWS managed key `alias/aws/sns`, and a customer managed KMS key would add a monthly charge, a key policy and KMS permissions for CI that this scope does not need. A notification holds alarm metadata only: the alarm name and description, the metric, the threshold, the state change, the Region and the account ID. SNS uses TLS in transit.
+- **Private destination.** Not in Terraform. The maintainer subscribes it in the console after the merge and confirms it, so the address stays out of the repository, the state, the plan and the CI logs. Terraform does not manage subscriptions of this topic, so a subscription is never drift. The CI role has no `sns:Subscribe`, `sns:Unsubscribe` or `sns:Publish`.
+- **Cost.** Four standard-resolution alarms cost USD 0.10 each per month, USD 0.40 in total, and the CloudWatch free tier covers 10 alarms. SNS includes 1,000 email deliveries and 1 million publishes per month at no charge, far above the expected volume. The topic has no charge of its own.
+
+### Maintainer steps
+
+The CI role cannot change its own policy ([Permission boundary](github-oidc-runbook.md#permission-boundary)), and every merge to `main` applies at once ([Triggers](#triggers)). So the console policy and the merge must be close together:
+
+| When | Who | Step | Expected result |
+|---|---|---|---|
+| Before the merge | Maintainer | Wait until no `Stage Terraform` run is pending (the command in step 2 of [Delete and recreate a resource](#delete-and-recreate-a-resource) prints nothing), and hold other merges to `main` until the merge below. | Between the console change and this merge, the push run of any other merge plans an update of `module.github_oidc.aws_iam_role_policy.ci`, and the [deletion guard](#deletion-guard) fails it before the apply. Nothing breaks, but that merge is not deployed until the next run. |
+| Before the merge | Maintainer | On the head commit of the pull request, render the CI policy and replace it in the console, then [verify it](github-oidc-runbook.md#verify-the-policy-in-the-console) ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). | `IAM policies are equivalent` twice, and the role policies line. |
+| Merge | Maintainer | Approve and merge the pull request. | The push run plans `5 to add, 0 to change, 0 to destroy` (the topic and four alarms), the guard passes, the apply creates them and the smoke test passes. |
+| After the merge | Agent, read-only | Run the [alarm checks](#alarm-checks) below. | One topic with the four alarms as their only action target, every alarm in `OK` or `INSUFFICIENT_DATA`, and the next dispatch without apply plans no change. |
+| After the merge | Maintainer | In the console, **SNS → Topics → `stage-certlab-api-alarms` → Create subscription**, protocol **Email**, endpoint the private address. Open the confirmation message and confirm. | `SubscriptionsConfirmed` = 1 and `SubscriptionsPending` = 0 in the [alarm checks](#alarm-checks). |
+| After the merge | Maintainer | Controlled test, in AWS CloudShell of `certlab-stage` as `admin` with `certlab-stage-read-write`: `aws cloudwatch set-alarm-state --alarm-name stage-certlab-api-lambda-errors --state-value ALARM --state-reason 'LAB-50 controlled test'`. The next evaluation, within 5 minutes, sets the alarm back to `OK`. | Two messages arrive at the private destination: `ALARM` and then `OK`. |
+| After the test | Agent, read-only | Record the sanitized evidence of [alarm checks](#alarm-checks) in the issue: the alarm history and the SNS delivery metric. The maintainer adds only that the two messages arrived and when, never the address. | The issue shows the link alarm → topic → delivery. |
+
+If the apply of the merge fails with `AccessDenied`, follow the rule for [read actions discovered later](github-oidc-runbook.md#phase-13-permission-matrix): stop, and open a pull request with that one action.
+
+### Alarm checks
+
+Read-only, in bash, with the profile of [Correlate a call](#correlate-a-call-in-cloudwatch-logs). The output holds no address, and the `sed` drops the account ID from the ARNs. Record in the issue only these values and the date.
+
+```sh
+export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
+TOPIC_ARN="$(aws sns list-topics --query "Topics[?ends_with(TopicArn, ':stage-certlab-api-alarms')].TopicArn" --output text)"
+# Subscriptions: counts only, never the endpoint.
+aws sns get-topic-attributes --topic-arn "$TOPIC_ARN" \
+  --query 'Attributes.{confirmed: SubscriptionsConfirmed, pending: SubscriptionsPending}' --output json
+# Every alarm, its state and its action targets, with the account ID removed.
+aws cloudwatch describe-alarms --alarm-name-prefix stage-certlab-api- \
+  --query 'MetricAlarms[].{name: AlarmName, state: StateValue, alarm: AlarmActions, ok: OKActions}' --output json |
+  sed -E 's/[0-9]{12}/<account-id>/g'
+# After the controlled test: the state changes and the SNS action of each one.
+aws cloudwatch describe-alarm-history --alarm-name stage-certlab-api-lambda-errors \
+  --start-date "$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)" \
+  --query 'AlarmHistoryItems[].[Timestamp, HistoryItemType, HistorySummary]' --output text |
+  sed -E 's/[0-9]{12}/<account-id>/g'
+# Messages that SNS delivered from the topic in the last day.
+aws cloudwatch get-metric-statistics --namespace AWS/SNS --metric-name NumberOfNotificationsDelivered \
+  --dimensions Name=TopicName,Value=stage-certlab-api-alarms --statistics Sum --period 86400 \
+  --start-time "$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)" \
+  --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --query 'Datapoints[].Sum' --output text
+```
+
+Expect `confirmed` 1 and `pending` 0, four alarms whose `alarm` and `ok` lists hold only the topic, the history lines `Alarm updated from OK to ALARM`, `Successfully executed action arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms` and the return to `OK`, and at least 2 delivered notifications.
+
+### Mute, change or remove
+
+- **Mute for a while.** The maintainer runs `aws cloudwatch disable-alarm-actions` on the alarms (read-write session). The next push run plans an update of `actions_enabled` and turns the actions on again, so muting lasts only until the next merge. To keep them off, change `actions_enabled` in a pull request.
+- **Change a threshold or a period.** A pull request that edits `alarms.tf`: an in-place update through `PutMetricAlarm`, applied by the push run.
+- **Stop the notifications.** The maintainer deletes the subscription in the console. Terraform does not see it.
+- **Remove an alarm or the topic.** The CI role has no `cloudwatch:DeleteAlarms` or `sns:DeleteTopic`, and the guard blocks the plan. Follow [Delete and recreate a resource](#delete-and-recreate-a-resource), or [Forget a resource](#forget-a-resource) to keep it in AWS. A `git revert` of LAB-50 alone also fails at the guard. Then restore the previous CI policy in the console, as in [Failure, drift and rollback limits](#failure-drift-and-rollback-limits).
+
+## Access logs deferred to phase 3
+
+API Gateway access logs are not part of 1.3 or 1.4. The maintainer decided on 2026-12-16 to add them in phase 3, together with the production alarms. Stage keeps no access logs: each request that the application completes leaves its pino line. A request that API Gateway answers without invoking the Lambda, such as the 404 of an unknown path, leaves no line, and an invocation that times out (10 s) or crashes the runtime before the response can lack it (an error thrown by a handler still logs its `500` line); read the Lambda `REPORT` line and the `Invocations` and `Errors` metrics for those. The [error alarms](#error-alarms) notify a timeout or a crash, but they do not replace the missing line.
 
 ## Rules preserved from the existing pipeline
 

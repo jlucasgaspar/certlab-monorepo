@@ -42,7 +42,7 @@ The module rejects a subject that is not `repo:<owner>@<owner-id>/<repo>@<repo-i
 
 ## Permission boundary
 
-The inline policy grants only what Terraform needs to run `infra/envs/stage` today. The bullets below are the federation and the state; the phase 1.3 statements for the API (Lambda, HTTP API, log group and the execution role) are listed in the [matrix](#phase-13-permission-matrix) and are part of the same document:
+The inline policy grants only what Terraform needs to run `infra/envs/stage` today. The bullets below are the federation and the state; the phase 1.3 statements for the API (Lambda, HTTP API, log group and the execution role) are listed in the [matrix](#phase-13-permission-matrix), and the phase 1.4 statements for the error alarms in [Phase 1.4 alarm permissions](#phase-14-alarm-permissions). All of them are part of the same document:
 
 - `sts:GetCallerIdentity`. STS allows it without a policy; it is listed to make the check explicit.
 - `s3:ListBucket` on the state bucket, only with `s3:prefix` equal to `envs/stage/terraform.tfstate`.
@@ -50,7 +50,7 @@ The inline policy grants only what Terraform needs to run `infra/envs/stage` tod
 - `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on `envs/stage/terraform.tfstate.tflock`, the native lock file.
 - Read-only IAM actions on the role itself and on the OIDC provider (`iam:GetRole`, `iam:GetRolePolicy`, `iam:ListRolePolicies`, `iam:ListAttachedRolePolicies`, `iam:ListRoleTags`, `iam:GetOpenIDConnectProvider`, `iam:ListOpenIDConnectProviderTags`), so Terraform can import and refresh them.
 
-Beyond the phase 1.3 matrix it grants nothing else: no access to the bootstrap state, no IAM write, no delete action on any API resource, and no CloudFront, application bucket, Route 53 or SSM permission. ACM and the API Gateway custom domain are limited to the LAB-37 statements for `api.stage.certlab.app`.
+Beyond the phase 1.3 matrix and the phase 1.4 alarm statements it grants nothing else: no access to the bootstrap state, no IAM write, no delete action on any API or alarm resource, no SNS subscription or publish, and no CloudFront, application bucket, Route 53, KMS or SSM permission. ACM and the API Gateway custom domain are limited to the LAB-37 statements for `api.stage.certlab.app`.
 
 **The role cannot change its own trust or permissions.** It has no IAM write action. A role that could rewrite its own policy could grant itself administrator access from any workflow that reaches it. So every change to the trust policy, the inline policy, the tags or the provider follows this order:
 
@@ -159,6 +159,22 @@ Granted in advance, because each failed apply costs a pull request, a console ch
 | `route53:` actions | None. All DNS of `certlab.app` stays on Cloudflare ([design.md, Domain](design.md#61-domain)). |
 
 Production gets its own role and its own matrix in phase 3.
+
+### Phase 1.4 alarm permissions
+
+LAB-50 adds the [error alarms](stage-api-deploy.md#error-alarms) of the stage API: the SNS topic `stage-certlab-api-alarms` and four CloudWatch metric alarms named `stage-certlab-api-*`. The rules of the [phase 1.3 matrix](#phase-13-permission-matrix) apply: no delete action, read actions next to the write actions, one statement per purpose. The research behind each action is the pinned provider code (`aws_sns_topic` and `aws_cloudwatch_metric_alarm` in `hashicorp/aws` 6.74.0) and the Service Authorization Reference pages for [Amazon SNS](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonsns.html) and [CloudWatch](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatch.html).
+
+| Resource | Who applies | `Sid` | Read actions | Write actions | Resource and conditions |
+|---|---|---|---|---|---|
+| SNS topic `stage-certlab-api-alarms` and its topic policy | CI through Terraform | `ManageApiAlarmTopic` | `sns:GetTopicAttributes`, `sns:ListTagsForResource` | `sns:CreateTopic`, `sns:SetTopicAttributes`, `sns:TagResource`, `sns:UntagResource` | `arn:aws:sns:us-east-1:<account-id>:stage-certlab-api-alarms`. The provider creates the topic with its default tags (which also needs `sns:TagResource`), then sets the policy with `SetTopicAttributes`. No `sns:DeleteTopic`, `sns:Subscribe`, `sns:Unsubscribe` or `sns:Publish`. |
+| Metric alarms `stage-certlab-api-*` | CI through Terraform | `ReadApiAlarms` | `cloudwatch:DescribeAlarms`, `cloudwatch:ListTagsForResource` | None | `arn:aws:cloudwatch:us-east-1:<account-id>:alarm:stage-certlab-api-*`. The provider reads an alarm with `DescribeAlarms` filtered by its name and the metric alarm type; the CloudWatch guide requires a `*` scope only for composite alarms. |
+| Metric alarms `stage-certlab-api-*` | CI through Terraform | `WriteApiAlarms` | None | `cloudwatch:PutMetricAlarm` | Same prefix, condition `ForAllValues:StringEquals` `cloudwatch:AlarmActions` = the topic ARN above. |
+| Metric alarm tags | CI through Terraform | `TagApiAlarms` | None | `cloudwatch:TagResource`, `cloudwatch:UntagResource` | Same prefix. `PutMetricAlarm` with tags also needs `cloudwatch:TagResource`. No `cloudwatch:DeleteAlarms`. |
+
+- **Alarm name prefix.** Alarm names are chosen in the code, not generated by AWS, so the prefix names only the alarms of this API. A new alarm whose name does not start with `stage-certlab-api-` fails the apply with `AccessDenied`; `infra/envs/stage/tests/alarms.tftest.hcl` catches that in the pull request.
+- **Alarm actions.** `cloudwatch:AlarmActions` is multivalued, so the condition uses `ForAllValues`: every action of the request must be the alarm topic. The CI role cannot point an alarm at an EC2, Auto Scaling, Systems Manager or Lambda action, or at another topic. A request without actions also matches, which creates an alarm that notifies nobody. The reference does not say whether the key also covers `OKActions` and `InsufficientDataActions`; the code sets `ok_actions` to the same topic.
+- **Residual scope.** `sns:SetTopicAttributes` lets the CI role rewrite the policy of this one topic. A workflow that abused it could let another principal subscribe and read alarm notifications, which hold alarm metadata only. It cannot reach any other topic, and the CI role can already change the deployed code of stage.
+- **Subscriptions.** The maintainer creates and confirms the subscription in the console. Terraform does not declare it, so the CI role needs no subscription action, the private destination never reaches the state, and a subscription is never drift.
 
 ## Private values in GitHub
 
