@@ -1,6 +1,6 @@
 # Authentication contract and stage rollout (phase 1.4)
 
-The integration contract of Better Auth in `apps/api` and the order in which phase 1.4 turns authentication on in stage. The phase 1.4 tickets implement and test what this page defines. It changes no code and creates no credential.
+The integration contract of Better Auth in `apps/api` and the order in which phase 1.4 turns authentication on in stage. The phase 1.4 tickets implement and test what this page defines.
 
 - **Status:** Proposed. The technical contract is ready for review. The product decisions in [Decisions pending approval](#decisions-pending-approval) are recommendations until the maintainer approves them; each one is marked `Pending` where it is used.
 - **Scope:** stage and local development. Production follows in phase 3 and reuses the rules marked as such.
@@ -65,7 +65,7 @@ Three layers can answer a request to `api.stage.certlab.app`. Evidence and smoke
 | Zod | — | Better Auth validates its own bodies | Inputs and outputs use schemas from `packages/contracts` |
 | `Accept-Language` | Ignored | Ignored: messages stay in English. Clients map the Better Auth `code` to their own translation keys (Web UI, phase 1.6) | `message` in `en` or `pt-BR`, `Content-Language`, `Vary` |
 | `X-Request-ID` | Absent | Present: the `requestId()` middleware runs before the mount | Present |
-| Log line | None (no Lambda invocation, or none written on a timeout) | The request line of LAB-32, with route `/auth/*` and the status | The request line of LAB-32, with the route pattern, the status and, on protected routes, `userId` |
+| Log line | None (no Lambda invocation, or none written on a timeout) | The LAB-32 request line (see **Logs** below) | The LAB-32 request line (see **Logs** and **User id** below) |
 
 Rules for the handler boundary:
 
@@ -167,7 +167,7 @@ The route rate limits below apply to steps 1 and 4. LAB-58 tests every case.
 
 | Layer | Scope | Response |
 |---|---|---|
-| API Gateway stage throttling | Every route, 5 requests/s, burst 10 (unchanged, [stage-api-deploy.md](stage-api-deploy.md#logs-throttling-and-routes)) | API Gateway 429, no request ID, no log line |
+| API Gateway stage throttling | Every route, at the stage rate and burst of [stage-api-deploy.md](stage-api-deploy.md#logs-throttling-and-routes) (unchanged) | API Gateway 429, no request ID, no log line |
 | Better Auth limiter | The `/auth/*` routes, per rule below | 429 rewritten to the envelope (`rate_limited`, `Retry-After`) |
 | Application limiter | Application routes, when one needs a rule | 429 `rate_limited`, through the LAB-43 helper |
 
@@ -213,7 +213,7 @@ LAB-56 owns the tests: below the limit passes, above it is rejected, keys are is
 
 - Database roles follow the [Neon handoff](neon-stage-runbook.md#handoff-to-phase-14): `certlab_app` on the pooled endpoint for the runtime, `certlab_migrator` on the direct endpoint for migrations. LAB-52 versions the grants and the IAM policies.
 - Google and GitHub each get a stage OAuth app with the callback `https://api.stage.certlab.app/auth/callback/google` or `.../callback/github`. Production gets its own apps in phase 3.
-- The execution role is console managed ([stage-api-deploy.md](stage-api-deploy.md#execution-role-and-bootstrap)): every new permission goes first through a reviewed pull request, then the maintainer applies it in the console, then CI applies the rest. The same order holds for widening the CI role ([github-oidc-runbook.md](github-oidc-runbook.md)).
+- The execution role is console managed ([stage-api-deploy.md](stage-api-deploy.md#execution-role-and-bootstrap)): every new permission goes first through a reviewed pull request, then the maintainer applies it in the console, then CI applies the rest. The same order holds for widening the CI role ([Expanding the permissions](github-oidc-runbook.md#expanding-the-permissions)).
 
 ## Rollout in stage
 
@@ -264,7 +264,7 @@ During and after the exposure (LAB-64):
 ### Roll back
 
 - **Code.** Revert the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay.
-- **Exposure.** The fast path is the code revert: the routes stay in API Gateway, and the previous code answers them with the application 404. Removing the routes themselves is a delete, which the plan guard blocks. The pull request that removes them from the code fails at `Plan guard` after its merge, the maintainer deletes the routes and their Lambda permissions in the console, and a dispatch without apply confirms a plan with no change, following steps 1 to 4 of [Delete and recreate a resource](stage-api-deploy.md#delete-and-recreate-a-resource).
+- **Exposure.** The fast path is the code revert: the routes stay in API Gateway, and the previous code answers them with the application 404. Removing the routes themselves is a delete, which the plan guard blocks: follow [Delete and recreate a resource](stage-api-deploy.md#delete-and-recreate-a-resource) for the routes and their Lambda permissions.
 - **Credentials.** A leaked secret is rotated in SSM; a rotated auth secret signs every user out.
 
 ## Decisions pending approval
