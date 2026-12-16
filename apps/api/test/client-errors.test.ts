@@ -447,6 +447,65 @@ describe('OpenAPI input validation', () => {
     ]);
   });
 
+  it('uses the schema of the route whose validator ran, not of an overlapping route', async () => {
+    const { app } = setup();
+    const labels = (value: z.ZodType) =>
+      createRoute({
+        method: 'post',
+        path: '/overlap/{id}',
+        request: {
+          body: { content: { 'application/json': { schema: z.object({ labels: value }) } } },
+        },
+        responses: { 201: { description: 'Created.' } },
+      });
+    // Registered first, so its validator runs for /overlap/fixed too: `labels` is a record here.
+    app.openapi(labels(z.record(z.string(), z.object({ weight: z.number() }))), (c) =>
+      c.body(null, 201),
+    );
+    app.openapi(
+      { ...labels(z.object({ secret: z.object({ weight: z.number() }) })), path: '/overlap/fixed' },
+      (c) => c.body(null, 201),
+    );
+
+    const response = await app.request('/overlap/fixed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ labels: { secret: { weight: 'x' } } }),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+      { path: ['labels', '*', 'weight'], code: 'invalid_type' },
+    ]);
+  });
+
+  it('hides every segment when a method and path are registered twice', async () => {
+    const { app } = setup();
+    const route = createRoute({
+      method: 'post',
+      path: '/twice',
+      request: {
+        body: {
+          content: { 'application/json': { schema: z.object({ name: z.string() }) } },
+        },
+      },
+      responses: { 201: { description: 'Created.' } },
+    });
+    app.openapi(route, (c) => c.body(null, 201));
+    app.openapi(route, (c) => c.body(null, 201));
+
+    const response = await app.request('/twice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 1 }),
+    });
+    const body = errorEnvelopeSchema.parse(await response.json());
+
+    expect(validationFailedDetailsSchema.parse(body.error.details).issues).toEqual([
+      { path: ['*'], code: 'invalid_type' },
+    ]);
+  });
+
   it('answers validation_failed for an invalid query parameter', async () => {
     const { app } = setup();
 

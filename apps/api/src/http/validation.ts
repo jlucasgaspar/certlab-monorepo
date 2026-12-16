@@ -1,11 +1,11 @@
 import type { ValidationFailedDetails } from '@certlab/contracts/errors';
 import type { Hook, OpenAPIHono } from '@hono/zod-openapi';
 import type { ValidationTargets } from 'hono';
+import { routePath } from 'hono/route';
 import type { ZodError } from 'zod';
 
 import type { AppEnv } from '../app';
 import { errorResponse } from './errors';
-import { loggedRoute } from './request-logging';
 
 type Registry = OpenAPIHono['openAPIRegistry'];
 type ValidationTarget = keyof ValidationTargets;
@@ -218,19 +218,23 @@ function openApiPath(routePattern: string): string {
 
 /**
  * The request config of every registered route, by method and OpenAPI path,
- * rebuilt only when routes were added since the last call.
+ * rebuilt only when routes were added since the last call. A method and path
+ * registered more than once map to `null`: which schema validated is unknown.
  */
-function routeRequestsOf(getRegistry: () => Registry): () => ReadonlyMap<string, RouteRequest> {
-  let cached: { definitions: number; requests: Map<string, RouteRequest> } | undefined;
+function routeRequestsOf(
+  getRegistry: () => Registry,
+): () => ReadonlyMap<string, RouteRequest | null> {
+  let cached: { definitions: number; requests: Map<string, RouteRequest | null> } | undefined;
 
   return () => {
     const { definitions } = getRegistry();
     if (cached?.definitions !== definitions.length) {
-      const requests = new Map<string, RouteRequest>();
+      const requests = new Map<string, RouteRequest | null>();
       for (const definition of definitions) {
         if (definition.type !== 'route') continue;
         const { method, path, request } = definition.route;
-        requests.set(`${method.toUpperCase()} ${path}`, request as RouteRequest);
+        const key = `${method.toUpperCase()} ${path}`;
+        requests.set(key, requests.has(key) ? null : ((request ?? {}) as RouteRequest));
       }
       cached = { definitions: definitions.length, requests };
     }
@@ -264,8 +268,10 @@ export function createValidationHook(
 
   return (result, c) => {
     if (result.success) return undefined;
-    const request = routeRequests().get(`${c.req.method} ${openApiPath(loggedRoute(c))}`);
-    const root = targetSchemas(request, result.target);
+    // The route of the validator that is running (Hono's route index), not the last matched route,
+    // which can be another route with an overlapping pattern.
+    const request = routeRequests().get(`${c.req.method} ${openApiPath(routePath(c))}`);
+    const root = targetSchemas(request ?? undefined, result.target);
     return errorResponse(c, 400, 'validation_failed', validationDetails(result.error, root));
   };
 }
