@@ -271,9 +271,29 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     expect(checks.filter((check) => !check.ok)).toEqual([
       { check_name: 'certlab_migrator owns every table of public', ok: false },
     ]);
-    // 5 tables x 4 DML, 6 tables x 3 denied privileges, SELECT, INSERT and DELETE on the invites,
+    // 5 tables x 4 DML, 6 tables x 4 denied privileges, SELECT, INSERT and DELETE on the invites,
     // one UPDATE check per invite column (6) and the ownership check.
-    expect(checks).toHaveLength(20 + 18 + 3 + 6 + 1);
+    expect(checks).toHaveLength(20 + 24 + 3 + 6 + 1);
+
+    // A privilege on one column fails the evidence too.
+    await asMigrator.query(
+      'GRANT INSERT ("email"), REFERENCES ("id") ON "stage_invite" TO certlab_app',
+    );
+    try {
+      const failing = (
+        await rows<{ check_name: string; ok: boolean }>(asApp, await roleSql('verify-grants.sql'))
+      )
+        .filter((check) => !check.ok)
+        .map((check) => check.check_name);
+      expect(failing).toEqual(
+        expect.arrayContaining([
+          'certlab_app no INSERT on any column of stage_invite',
+          'certlab_app no REFERENCES on any column of stage_invite',
+        ]),
+      );
+    } finally {
+      await grants();
+    }
   });
 
   it('certlab_app runs the runtime DML and deletes a user with its session', async () => {
@@ -417,6 +437,12 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       setup: [['owner', 'GRANT SELECT ON public.owner_fixture TO certlab_app']],
       undo: [['owner', 'REVOKE SELECT ON public.owner_fixture FROM certlab_app']],
       error: /unexpected privileges: certlab_app: grant on relation owner_fixture/,
+    },
+    {
+      name: 'a grant on a column of a table that certlab_migrator does not own',
+      setup: [['owner', 'GRANT UPDATE (id) ON public.owner_fixture TO certlab_app']],
+      undo: [['owner', 'REVOKE UPDATE (id) ON public.owner_fixture FROM certlab_app']],
+      error: /unexpected privileges: certlab_app: grant on column owner_fixture\.id/,
     },
     {
       name: 'an object that certlab_app owns',

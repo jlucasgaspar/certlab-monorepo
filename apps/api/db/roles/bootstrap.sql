@@ -78,7 +78,8 @@ GRANT USAGE, CREATE ON SCHEMA public TO certlab_migrator;
 
 -- Fail closed on any other privilege, which the REVOKE above cannot remove when another role granted
 -- it: the effective privileges on this database and on public must be exactly the ones above, and
--- neither role may hold a direct grant on anything that certlab_migrator does not own. certlab_app
+-- neither role may hold a direct grant, on a table or on one of its columns, on anything that
+-- certlab_migrator does not own. certlab_app
 -- owns nothing. The table privileges of certlab_app on the tables of certlab_migrator belong to
 -- grants.sql.
 DO $privileges$
@@ -100,6 +101,10 @@ BEGIN
     UNION ALL
     SELECT 'relation ' || oid::regclass::text, relacl FROM pg_class
     WHERE relowner <> (SELECT oid FROM migrator)
+    UNION ALL
+    SELECT 'column ' || c.oid::regclass::text || '.' || a.attname, a.attacl
+    FROM pg_attribute AS a JOIN pg_class AS c ON c.oid = a.attrelid
+    WHERE c.relowner <> (SELECT oid FROM migrator) AND a.attacl IS NOT NULL
     UNION ALL
     SELECT 'function ' || oid::regprocedure::text, proacl FROM pg_proc
     WHERE proowner <> (SELECT oid FROM migrator)
