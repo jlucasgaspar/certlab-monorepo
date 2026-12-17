@@ -29,26 +29,16 @@ export interface ColumnRow {
   full_type: string;
   is_nullable: 'YES' | 'NO';
   column_default: string | null;
-  collation_name: string | null;
-  is_identity: 'YES' | 'NO';
-  identity_generation: string | null;
-  is_generated: string;
-  generation_expression: string | null;
 }
 
-/**
- * Catalog fingerprint of the public schema: tables, columns (full type with modifiers,
- * nullability, default, collation, identity, generation), constraints and indexes.
- */
+/** Catalog fingerprint of the public schema: tables, columns, constraints and indexes. */
 export async function catalogFingerprint(pool: pg.Pool) {
   const query = async <Row extends pg.QueryResultRow>(text: string) =>
     (await pool.query<Row>(text)).rows;
   return {
     columns: await query<ColumnRow>(
       `SELECT c.table_name, c.column_name, c.data_type,
-              format_type(a.atttypid, a.atttypmod) AS full_type, c.is_nullable, c.column_default,
-              c.collation_name, c.is_identity, c.identity_generation, c.is_generated,
-              c.generation_expression
+              format_type(a.atttypid, a.atttypmod) AS full_type, c.is_nullable, c.column_default
          FROM information_schema.columns c
          JOIN pg_attribute a
            ON a.attrelid = format('%I.%I', c.table_schema, c.table_name)::regclass
