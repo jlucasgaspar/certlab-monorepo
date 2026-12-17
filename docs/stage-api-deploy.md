@@ -563,7 +563,7 @@ Every alarm evaluates one 5-minute period with one datapoint and treats missing 
 | Alarm | Metric | Statistic and threshold | What it catches |
 |---|---|---|---|
 | `stage-certlab-api-lambda-errors` | `AWS/Lambda` `Errors`, `FunctionName` = `stage-certlab-api` | Sum ≥ 1 | Invocations that fail: a timeout (10 s), a runtime crash or an unhandled rejection. An error that the Hono handler turns into a `500` is a successful invocation and does not count here. |
-| `stage-certlab-api-http-5xx` | `AWS/ApiGateway` `5xx`, `ApiId` of the HTTP API and `Stage` = `$default` | Sum ≥ 1 | Every 5xx response: the application `500` envelope, and the API Gateway 5xx when the integration fails or times out. |
+| `stage-certlab-api-http-5xx` | `AWS/ApiGateway` `5xx`, `ApiId` of the HTTP API and `Stage` = `$default` | Sum ≥ 1 | The 5xx responses that API Gateway counts in its `5xx` metric: the application `500` envelope, and the API Gateway 5xx when the integration fails or times out. API Gateway can leave some of its own internal 5xx out of the metric, so a quiet alarm does not prove that no 5xx was returned. |
 | `stage-certlab-api-lambda-duration` | `AWS/Lambda` `Duration`, same function | Maximum ≥ 8000 ms | The slowest invocation reached 80% of the 10 s timeout, before it times out. |
 | `stage-certlab-api-lambda-throttles` | `AWS/Lambda` `Throttles`, same function | Sum ≥ 1 | Lambda throttling. The function has no reserved concurrency, so this means the account concurrency limit. The `429` of the API Gateway throttling (rate 5, burst 10) is not an error alarm. |
 
@@ -590,13 +590,14 @@ Read-only, in bash, with the profile of [Correlate a call](#correlate-a-call-in-
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-aws cloudwatch describe-alarms --alarm-name-prefix stage-certlab-api- \
+aws cloudwatch describe-alarms --profile certlab-stage-read --alarm-name-prefix stage-certlab-api- \
   --query 'MetricAlarms[].{name: AlarmName, state: StateValue, namespace: Namespace, metric: MetricName,
     statistic: Statistic, threshold: Threshold, period: Period, missing: TreatMissingData,
     actions: length(AlarmActions), ok: length(OKActions), insufficient: length(InsufficientDataActions)}' \
   --output json
 # Only the state changes, never an action, for one alarm.
-aws cloudwatch describe-alarm-history --alarm-name stage-certlab-api-http-5xx --max-items 10 \
+aws cloudwatch describe-alarm-history --profile certlab-stage-read \
+  --alarm-name stage-certlab-api-http-5xx --max-items 10 \
   --query 'AlarmHistoryItems[].[Timestamp, HistoryItemType, HistorySummary]' --output text
 ```
 
@@ -606,7 +607,31 @@ Expect the four alarms of the [table](#signals-and-thresholds) with `actions`, `
 
 - **Change a threshold or a period.** A pull request that edits `alarms.tf`: an in-place update through `PutMetricAlarm`, applied by the push run.
 - **Add an action.** The CI role cannot ([No alarm actions](github-oidc-runbook.md#phase-14-alarm-permissions)). Notifications need their own decision and a change of the CI policy.
-- **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks the plan. Follow [Delete and recreate a resource](#delete-and-recreate-a-resource), or [Forget a resource](#forget-a-resource) to keep it in AWS. A `git revert` of LAB-50 alone also fails at the guard. Keep the CI policy as it is while any alarm remains: the others still need it.
+- **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks the plan. Follow [Delete and recreate a resource](#delete-and-recreate-a-resource), or [Forget one alarm](#forget-one-alarm) to keep it in AWS. A `git revert` of LAB-50 alone also fails at the guard. Keep the CI policy as it is while any alarm remains: the others still need it.
+
+#### Forget one alarm
+
+The four alarms are instances of one `for_each` resource, and a `removed` block cannot name an instance key (Terraform fails with `Resource instance keys not allowed`). To forget one alarm, for example `lambda-duration`, while the other three stay managed, one reviewed pull request moves that instance to a resource of its own and forgets that resource in the same change:
+
+1. Delete the `lambda-duration` key from `local.api_alarms` in `infra/envs/stage/alarms.tf`, and add:
+
+   ```hcl
+   moved {
+     from = aws_cloudwatch_metric_alarm.api["lambda-duration"]
+     to   = aws_cloudwatch_metric_alarm.forgotten_lambda_duration
+   }
+
+   removed {
+     from = aws_cloudwatch_metric_alarm.forgotten_lambda_duration
+
+     lifecycle {
+       destroy = false
+     }
+   }
+   ```
+
+2. Then follow steps 2 to 4 of [Forget a resource](#forget-a-resource). The reviewed plan shows `aws_cloudwatch_metric_alarm.forgotten_lambda_duration` as `forget`, moved from `aws_cloudwatch_metric_alarm.api["lambda-duration"]`, the other three alarms with no change, and `0 to destroy`. The alarm stays in AWS, and the CI policy does not change.
+3. A later pull request may drop the two blocks once every state that held the alarm has applied them.
 - **Stop managing all four alarms.** After they are deleted or forgotten, remove only the three LAB-50 statements (`ReadApiAlarms`, `WriteApiAlarms`, `TagApiAlarms`) in a reviewed pull request based on the current `main`, and apply it in the order console, then merge ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). Never restore an older policy document: it would drop the permissions added since and drift from `main`.
 
 ## Access logs deferred to phase 3

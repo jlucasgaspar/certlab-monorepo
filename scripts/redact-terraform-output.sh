@@ -16,8 +16,9 @@
 #      "reading API Gateway v2 API (<id>): ...", then replaces it everywhere, starting on that line.
 #   3. Shapes, even before an id is known: <id>.execute-api[-fips].<region>.amazonaws.com host
 #      names, execute-api ARNs (arn:aws:execute-api:<region>:<account>:<id>/...), API Gateway paths
-#      (/apis/<id>, also URL encoded as %2Fapis%2F<id>) and `api_id = "..."` values, including both
-#      values of a replacement diff.
+#      (/apis/<id>, also URL encoded as %2Fapis%2F<id>), `api_id = "..."` values and the `"ApiId" =
+#      "..."` dimension of the 5xx alarm, including both values of a replacement diff, so an old id
+#      that no lookup knows any more is redacted too.
 #
 # Documented limits: an id printed on its own before anything identifies it, and a URL-encoded form
 # that this flow does not produce, cannot be recognized. scripts/check-terraform-log-redaction.sh
@@ -116,15 +117,17 @@ function redact_paths(line, marker,    out, p, n) {
   return out line
 }
 
-# api_id = "old" -> "new"
-function redact_api_id(line,    out, lo) {
+# api_id = "old" -> "new", and the alarm dimension "ApiId" = "old" -> "new". The key keeps its case.
+function redact_api_id(line,    out, lo, key) {
   out = ""
   lo = tolower(line)
-  while (match(lo, /api_id[ ]*=[ ]*"[^"]*"( -> "[^"]*")?/)) {
+  while (match(lo, /(api_id|"apiid")[ ]*=[ ]*"[^"]*"( -> "[^"]*")?/)) {
+    key = substr(line, RSTART, index(substr(lo, RSTART), "=") - 1)
+    sub(/[ ]+$/, "", key)
     if (substr(lo, RSTART, RLENGTH) ~ / -> "/) {
-      out = out substr(line, 1, RSTART - 1) "api_id = \"***\" -> \"***\""
+      out = out substr(line, 1, RSTART - 1) key " = \"***\" -> \"***\""
     } else {
-      out = out substr(line, 1, RSTART - 1) "api_id = \"***\""
+      out = out substr(line, 1, RSTART - 1) key " = \"***\""
     }
     line = substr(line, RSTART + RLENGTH)
     lo = tolower(line)
