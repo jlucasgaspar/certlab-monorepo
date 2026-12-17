@@ -1,0 +1,285 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import pg from 'pg';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  describeError,
+  migrationLockKey,
+  MigrationStepError,
+  runStageMigration,
+  type MigrationOptions,
+} from '../src/db/stage-migration';
+import {
+  catalogFingerprint,
+  createTestDatabase,
+  parseTestDatabaseUrl,
+  runDatabaseTests,
+  type TestDatabase,
+} from './helpers/test-database';
+
+// The migration step of the stage pipeline (LAB-53) on a disposable PostgreSQL 18, as a superuser of
+// a throwaway database: a clean apply, a re-run, a failing batch, the journal guard, the lock and the
+// command of the workflow. test/db-roles.database.test.ts runs the same step as certlab_migrator with
+// the real grants.sql and verify-grants.sql.
+
+const apiRoot = join(import.meta.dirname, '..');
+const migrationsFolder = join(apiRoot, 'migrations');
+// The real grants.sql runs only as certlab_migrator; these tests stand in for it.
+const stubs = { grantsSql: 'SELECT 1', verifySql: `SELECT 'stub' AS check_name, true AS ok` };
+
+interface FixtureMigration {
+  tag: string;
+  when: number;
+  sql: string;
+}
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+/** A new empty database and a client on it. */
+async function database(): Promise<{ db: TestDatabase; client: pg.Client }> {
+  const db = await createTestDatabase();
+  // Cleanups run in reverse order: the clients end before the database is dropped.
+  cleanups.push(() => db.drop());
+  const client = await connect(db);
+  return { db, client };
+}
+
+async function connect(db: TestDatabase) {
+  const url = process.env.CERTLAB_TEST_DATABASE_URL ?? '';
+  const client = new pg.Client({ ...parseTestDatabaseUrl(url), database: db.name });
+  await client.connect();
+  cleanups.push(() => client.end());
+  return client;
+}
+
+/** A migrations folder with these migrations, in this journal order. */
+async function migrations(entries: FixtureMigration[]) {
+  const folder = await mkdtemp(join(tmpdir(), 'certlab-stage-migration-'));
+  cleanups.push(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, 'meta'));
+  for (const entry of entries) await writeFile(join(folder, `${entry.tag}.sql`), entry.sql);
+  const journal = {
+    version: '7',
+    dialect: 'postgresql',
+    entries: entries.map((entry, idx) => ({
+      idx,
+      version: '7',
+      when: entry.when,
+      tag: entry.tag,
+      breakpoints: true,
+    })),
+  };
+  await writeFile(join(folder, 'meta', '_journal.json'), JSON.stringify(journal));
+  return folder;
+}
+
+const run = (client: pg.Client, folder: string, options: Partial<MigrationOptions> = {}) =>
+  runStageMigration(client, { migrationsFolder: folder, ...stubs, ...options });
+
+/** Everything a migration step can change: the public catalog, the schemas and the journal rows. */
+async function databaseState(client: pg.Client, db: TestDatabase) {
+  const schemas = await client.query<{ nspname: string }>(
+    `SELECT nspname FROM pg_namespace WHERE nspname IN ('drizzle', 'public') ORDER BY 1`,
+  );
+  const journal = schemas.rows.some((row) => row.nspname === 'drizzle')
+    ? (
+        await client.query(
+          'SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id',
+        )
+      ).rows
+    : null;
+  return { schemas: schemas.rows, journal, catalog: await catalogFingerprint(db.pool) };
+}
+
+const tablesOf = async (client: pg.Client) =>
+  (
+    await client.query<{ relname: string }>(
+      `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+        ORDER BY 1`,
+    )
+  ).rows.map((row) => row.relname);
+
+const a = { tag: '0000_a', when: 1_000, sql: 'CREATE TABLE "a" ("id" integer);' };
+const b = { tag: '0001_b', when: 3_000, sql: 'CREATE TABLE "b" ("id" integer);' };
+
+describe.skipIf(!runDatabaseTests)(
+  'migration step of the stage pipeline',
+  { timeout: 30_000 },
+  () => {
+    it('applies every migration to a clean database, then is a no-op on a re-run', async () => {
+      const { db, client } = await database();
+
+      const first = await run(client, migrationsFolder);
+      expect(first).toEqual({
+        applied: ['0000_auth_schema'],
+        schemaRevision: '0000_auth_schema',
+        checks: [{ check_name: 'stub', ok: true }],
+      });
+      const after = await databaseState(client, db);
+      expect(after.journal).toHaveLength(1);
+
+      const second = await run(client, migrationsFolder);
+      expect(second).toMatchObject({ applied: [], schemaRevision: '0000_auth_schema' });
+      expect(await databaseState(client, db)).toEqual(after);
+    });
+
+    it('rolls back the whole batch, journal rows included, when the second migration fails', async () => {
+      const { client } = await database();
+      const folder = await migrations([
+        a,
+        { tag: '0001_broken', when: 2_000, sql: 'SELECT * FROM "missing_table";' },
+      ]);
+
+      const failure = run(client, folder);
+      await expect(failure).rejects.toMatchObject({ cause: { code: '42P01' } });
+      // What the command of the workflow prints: the server error, not the Drizzle wrapper.
+      expect(describeError(await failure.catch((error: unknown) => error))).toBe(
+        'PostgreSQL error 42P01: relation "missing_table" does not exist',
+      );
+      expect(await tablesOf(client)).toEqual([]);
+      // Only the journal schema and table, which the migrator creates before its transaction, remain.
+      expect((await client.query('SELECT * FROM drizzle.__drizzle_migrations')).rows).toEqual([]);
+
+      // The fixed migration then applies the whole batch.
+      const fixed = await migrations([a, { tag: '0001_fixed', when: 2_000, sql: 'SELECT 1;' }]);
+      expect(await run(client, fixed)).toMatchObject({ applied: ['0000_a', '0001_fixed'] });
+    });
+
+    it('runs the grants after the migrations commit, in a transaction of their own', async () => {
+      const { client } = await database();
+      const folder = await migrations([a]);
+
+      await expect(
+        run(client, folder, {
+          grantsSql: 'CREATE TABLE "grants_marker" ("id" integer); SELECT 1/0',
+        }),
+      ).rejects.toMatchObject({ code: '22012' });
+      // The migration stays applied; the next run migrates nothing and runs the grants again.
+      expect(await tablesOf(client)).toEqual(['a']);
+      expect(await run(client, folder)).toMatchObject({ applied: [], schemaRevision: '0000_a' });
+    });
+
+    it.each([
+      [
+        'a pending migration older than the newest applied one',
+        [a, b],
+        [a, { tag: '0002_c', when: 2_000, sql: 'CREATE TABLE "c" ("id" integer);' }, b],
+        /0002_c \(2000\) is not applied and is not newer than the newest applied migration \(3000\)/,
+      ],
+      [
+        'a pending migration with the timestamp of the newest applied one',
+        [a, b],
+        [a, { tag: '0001_b2', when: 3_000, sql: 'CREATE TABLE "b2" ("id" integer);' }],
+        /0001_b2 \(3000\) is not applied and is not newer than the newest applied migration \(3000\)/,
+      ],
+      [
+        'an applied migration whose SQL changed',
+        [a, b],
+        [a, { ...b, sql: 'CREATE TABLE "b" ("id" bigint);' }],
+        /0001_b \(3000\) is not applied and is not newer than the newest applied migration \(3000\)/,
+      ],
+      [
+        'two migrations with the same timestamp in the repository journal',
+        [a],
+        [a, b, { tag: '0002_c', when: 3_000, sql: 'CREATE TABLE "c" ("id" integer);' }],
+        /two migrations with the timestamp 3000: 0001_b and 0002_c/,
+      ],
+      [
+        'a repository journal out of order',
+        [a],
+        [a, b, { tag: '0002_c', when: 2_000, sql: 'CREATE TABLE "c" ("id" integer);' }],
+        /out of order: 0002_c \(2000\) is older than 0001_b \(3000\)/,
+      ],
+    ])('stops before it changes the database: %s', async (_, applied, repository, message) => {
+      const { db, client } = await database();
+      await run(client, await migrations(applied));
+      const before = await databaseState(client, db);
+
+      const failure = run(client, await migrations(repository));
+      await expect(failure).rejects.toBeInstanceOf(MigrationStepError);
+      await expect(failure).rejects.toThrow(message);
+      expect(await databaseState(client, db)).toEqual(before);
+    });
+
+    it('stops a duplicate timestamp before the migrator creates anything on a clean database', async () => {
+      const { db, client } = await database();
+      const before = await databaseState(client, db);
+
+      await expect(run(client, await migrations([a, { ...b, when: a.when }]))).rejects.toThrow(
+        /two migrations with the timestamp 1000/,
+      );
+      expect(await databaseState(client, db)).toEqual(before);
+      expect(before.journal).toBeNull();
+    });
+
+    it('serializes two steps that start at the same time', async () => {
+      const { db, client } = await database();
+      const other = await connect(db);
+
+      const results = await Promise.all([
+        run(client, migrationsFolder),
+        run(other, migrationsFolder),
+      ]);
+      expect(results.map((result) => result.applied).sort()).toEqual([[], ['0000_auth_schema']]);
+      expect((await databaseState(client, db)).journal).toHaveLength(1);
+    });
+
+    it('waits for the lock, and fails without a change when it does not get it in time', async () => {
+      const { db, client } = await database();
+      const holder = await connect(db);
+      await holder.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [migrationLockKey]);
+      const before = await databaseState(client, db);
+
+      await expect(run(client, migrationsFolder, { lockTimeout: '200ms' })).rejects.toThrow(
+        /Another migration holds the lock/,
+      );
+      expect(await databaseState(client, db)).toEqual(before);
+
+      const waiting = run(client, migrationsFolder);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect((await databaseState(holder, db)).journal).toBeNull();
+      await holder.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [migrationLockKey]);
+      expect(await waiting).toMatchObject({ applied: ['0000_auth_schema'] });
+    });
+
+    it('the command of the workflow reports a failed grant with no URL, after the migration', async () => {
+      const { db, client } = await database();
+      const server = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
+      server.pathname = `/${db.name}`;
+      const workDir = await mkdtemp(join(tmpdir(), 'certlab-stage-migration-cli-'));
+      cleanups.push(() => rm(workDir, { recursive: true, force: true }));
+      const summary = join(workDir, 'summary.md');
+      await writeFile(summary, '');
+
+      // The real grants.sql refuses any role but certlab_migrator, here the superuser of the test.
+      const result = spawnSync(
+        join(apiRoot, 'node_modules', '.bin', 'tsx'),
+        ['src/db/migrate-stage.ts'],
+        {
+          cwd: apiRoot,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            CERTLAB_MIGRATION_DATABASE_URL: server.href,
+            GITHUB_STEP_SUMMARY: summary,
+            GITHUB_ACTIONS: 'false',
+          },
+        },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(
+        /^Migration step failed: PostgreSQL error P0001: run grants.sql as certlab_migrator, not as /,
+      );
+      expect(result.stdout + result.stderr).not.toContain(server.href);
+      expect(await readFile(summary, 'utf8')).toBe('');
+      expect((await databaseState(client, db)).journal).toHaveLength(1);
+    });
+  },
+);

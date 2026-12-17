@@ -2,18 +2,17 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { runStageMigration } from '../src/db/stage-migration';
 import { parseTestDatabaseUrl, runDatabaseTests } from './helpers/test-database';
 
 // The database roles and grants of apps/api/db/roles (LAB-52), on a disposable PostgreSQL 18, run the
 // way stage runs them: a database owner without superuser (like the Neon owner) runs bootstrap.sql,
-// the password reset of the console and enable-login.sql follow, certlab_migrator applies the real
-// migrations with the Drizzle migrator and then grants.sql, and each role tries what it may and may
-// not do. Roles belong to the whole server, so CERTLAB_TEST_DATABASE_URL must name a superuser of a
+// the password reset of the console and enable-login.sql follow, certlab_migrator runs the migration
+// step of the pipeline (the real migrations with the Drizzle migrator, then grants.sql and
+// verify-grants.sql), and each role tries what it may and may not do. Roles belong to the whole server, so CERTLAB_TEST_DATABASE_URL must name a superuser of a
 // throwaway server where certlab_app and certlab_migrator do not exist yet. The test creates them,
 // with its own owner and database, and drops them at the end. See "Database" in apps/api/README.md.
 
@@ -218,13 +217,26 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     ]);
   });
 
-  it('certlab_migrator applies the migrations with the Drizzle migrator, then grants.sql', async () => {
+  it('certlab_migrator runs the migration step of the pipeline: migrations, grants.sql, verify', async () => {
     await expect(asOwner.query(await roleSql('grants.sql'))).rejects.toThrow(
       /run grants.sql as certlab_migrator/,
     );
 
-    await migrate(drizzle({ client: asMigrator }), { migrationsFolder });
-    await migrate(drizzle({ client: asMigrator }), { migrationsFolder });
+    const step = async () =>
+      runStageMigration(asMigrator, {
+        migrationsFolder,
+        grantsSql: await roleSql('grants.sql'),
+        verifySql: await roleSql('verify-grants.sql'),
+      });
+    const result = await step();
+    expect(result.applied).toEqual(['0000_auth_schema']);
+    expect(result.schemaRevision).toBe('0000_auth_schema');
+    // The only failing check is the table of the owner in this test (see the verify-grants test).
+    expect(result.checks).toHaveLength(54);
+    expect(result.checks.filter((check) => !check.ok)).toEqual([
+      { check_name: 'certlab_migrator owns every table of public', ok: false },
+    ]);
+    expect(await step()).toEqual({ ...result, applied: [] });
     expect(await rows(adminDb, 'SELECT id FROM drizzle.__drizzle_migrations')).toHaveLength(1);
 
     await grants();
