@@ -29,6 +29,8 @@ export interface ColumnRow {
   full_type: string;
   is_nullable: 'YES' | 'NO';
   column_default: string | null;
+  /** `ALWAYS` for a generated column, which rejects writes; otherwise `NEVER`. */
+  is_generated: 'ALWAYS' | 'NEVER';
 }
 
 /** Catalog fingerprint of the public schema: tables, columns, constraints and indexes. */
@@ -38,7 +40,8 @@ export async function catalogFingerprint(pool: pg.Pool) {
   return {
     columns: await query<ColumnRow>(
       `SELECT c.table_name, c.column_name, c.data_type,
-              format_type(a.atttypid, a.atttypmod) AS full_type, c.is_nullable, c.column_default
+              format_type(a.atttypid, a.atttypmod) AS full_type, c.is_nullable, c.column_default,
+              c.is_generated
          FROM information_schema.columns c
          JOIN pg_attribute a
            ON a.attrelid = format('%I.%I', c.table_schema, c.table_name)::regclass

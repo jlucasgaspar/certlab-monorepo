@@ -57,6 +57,11 @@ describe.skipIf(!runDatabaseTests)('committed migration SQL on PostgreSQL', () =
       '"updated_at" timestamp DEFAULT now() NOT NULL\n);',
       '"updated_at" timestamp(0) DEFAULT now() NOT NULL\n);',
     ],
+    [
+      'a column turned into a generated column',
+      '"value" text NOT NULL,',
+      '"value" text GENERATED ALWAYS AS ("identifier") STORED NOT NULL,',
+    ],
   ])('fails when only the SQL drifts from the schema: %s', async (_, from, to) => {
     const workDir = await mkdtemp(join(tmpdir(), 'certlab-migration-sql-'));
     try {
