@@ -34,18 +34,18 @@ These values come from [stage-bootstrap.md](stage-bootstrap.md#region-and-databa
 
 ## Connections
 
-1. Keep the **direct** and the **pooled** connection strings in the password manager. The pooled host differs from the direct host in the console.
+1. Keep the **owner** credential of the database, and the direct and pooled connection strings, only in the password manager. The pooled host differs from the direct host in the console.
 2. Label them: pooled for runtime, direct for migrations and operations that need a continuous session.
-3. Do not paste either string into chat, an issue, a pull request, a log or a screenshot.
+3. Do not paste any of them into chat, an issue, a pull request, a log, a screenshot, a GitHub secret or a file of the repository, and do not keep them in a local `.env` file: it is plaintext on disk. `.env.example` holds no database variable.
 
-The password manager is the durable copy. A local `.env` file at the repository root is an optional convenience, and a weaker one: it is plaintext on disk and holds the stage owner credentials, which can do anything in the database.
+The stage consumers never use the owner credential. Each reads its own SSM `SecureString` parameter with its own least-privilege role ([Database roles](#database-roles)):
 
-- Keep in it only the connection the current task needs. Prefer the pooled one; add the direct one only while running migrations, and remove it afterwards. Leave it empty until a local consumer exists (phase 1.4).
-- It is git-ignored (only `.env.example`, with empty values, is versioned) and must never be committed, copied to GitHub secrets or shared.
-- A local deny rule for the agent client (for example `Read(./.env)` in the ignored `.claude/settings.local.json`) is one mitigation layer, not isolation. It covers the built-in file tools and recognized shell file commands such as `cat` or `head`. It does not block indirect reads, such as `grep -r` run from the directory that holds the file or a script that opens the file itself, and other processes with workspace access can still read it. Enforcing the restriction for shell commands needs the agent client's OS-level sandbox with filesystem read restrictions (see the client's sandbox settings). Do not rely on the deny rule alone.
-- Phase 1.4 replaces these credentials with least-privilege roles, and the URLs move to SSM `SecureString`. Rotate the owner password then, or sooner if the file may have been exposed.
+| Consumer | Parameter | Role and endpoint |
+|---|---|---|
+| Stage Lambda (LAB-54) | `/certlab/stage/database/runtime-url` | `certlab_app`, pooled |
+| `Migrate the stage database` step of `Stage Terraform` | `/certlab/stage/database/migration-url` | `certlab_migrator`, direct |
 
-These initial credentials belong to the owner role. They are replaced by least-privilege roles in phase 1.4.
+The maintainer uses the owner credential only for the steps of this runbook that name it, from the password manager, and never stores it on disk.
 
 ## Verification
 
@@ -106,8 +106,8 @@ The roles, grants and parameters of phase 1.4 (LAB-52), for the [credentials per
 |---|---|---|---|
 | `apps/api/db/roles/bootstrap.sql` | The database owner, by the maintainer | Once, before the first migration. Safe to run again | Creates `certlab_migrator` and `certlab_app` as `NOLOGIN` roles with a throwaway password that nobody sees, sets the database and `public` schema privileges, and fails when either role has an extra attribute, membership or privilege |
 | `apps/api/db/roles/enable-login.sql` | The database owner, by the maintainer | Once, after the password reset in the console | Allows both roles to log in |
-| `apps/api/db/roles/grants.sql` | `certlab_migrator`, in the migration step of the pipeline (LAB-53) | After every migration batch, in its own transaction. Safe to run again | Removes every table privilege of `certlab_app` on the tables of `certlab_migrator`, then grants the list in the file |
-| `apps/api/db/roles/verify-grants.sql` | Any role, read-only | After the first migration of LAB-53, as evidence | One row per runtime privilege check; every `ok` must be true |
+| `apps/api/db/roles/grants.sql` | `certlab_migrator`, in the [migration step](stage-api-deploy.md#migrations) of the pipeline | After every migration batch, in its own transaction. Safe to run again | Removes every table privilege of `certlab_app` on the tables of `certlab_migrator`, then grants the list in the file |
+| `apps/api/db/roles/verify-grants.sql` | Any role, read-only; the migration step runs it as `certlab_migrator` | Right after `grants.sql` in every migration step, which fails when a check fails | One row per runtime privilege check; every `ok` must be true |
 
 ### Ownership and privileges
 
@@ -159,7 +159,7 @@ Run these steps in this order. Steps 1 to 3 touch only Neon and SSM and can happ
 
 ### Hand-offs
 
-- **LAB-53** runs `grants.sql` as `certlab_migrator` in the migration step, right after the migrator and before the second tip check, and fails the run when it fails. `grants.sql` names the tables, so it fails before the first migration; the table evidence below waits for the first run of LAB-53.
+- **LAB-53** runs `grants.sql` and then `verify-grants.sql` as `certlab_migrator` in the [migration step](stage-api-deploy.md#migrations), right after the migrator and before the second tip check, and fails the run when either fails or a check is false. `grants.sql` names the tables, so it fails before the first migration; the table evidence below comes from the first authorized run that migrates.
 - **LAB-54** reads `runtime-url` in the Lambda. Its maintainer command issues invites, which `certlab_app` cannot do. The Neon owner can: it is a member of `neon_superuser`, which holds `pg_write_all_data`, so it writes `stage_invite` without a grant even though `certlab_migrator` owns it. Which credential the command uses, and whether the owner credential stays in use after step 7, is an open decision of LAB-54.
 - **Tests.** `apps/api/test/db-roles.database.test.ts` checks the four files in a disposable PostgreSQL with the real migrations: the owner without superuser runs the bootstrap, a password reset and `enable-login.sql` follow, `certlab_migrator` applies the migrations with the Drizzle migrator and runs the grants, `verify-grants.sql` passes, each role tries what it may and may not do, and `bootstrap.sql` fails closed on an extra attribute, membership, grant or owned object. It runs in `pnpm test` with the PostgreSQL service of the CI `Test` job, where a missing database URL fails it ([Database tests](../apps/api/README.md#database-tests)).
 
@@ -177,7 +177,7 @@ Only booleans, counts and dates. No host, user name beyond the two role names, U
 | The parameters are SecureString with `aws/ssm` | Parameter Store list | Both `SecureString`, key `alias/aws/ssm` |
 | The agent profile cannot read a value | Step 2 of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile), while both parameters hold `not-a-secret` | The `metadata:` line and five `denied:` lines |
 | The deny still applies after the credentials are stored | Step 3 of the same section, which reads no value | Two `metadata:` lines, the `policy:` line and two `simulated explicitDeny:` lines |
-| Runtime table privileges, after the first migration of LAB-53 | `psql -X -v ON_ERROR_STOP=1 -f apps/api/db/roles/verify-grants.sql`, as any role | Every `ok` is `t`, 54 rows |
+| Runtime table privileges, after the first migration | The log of the `Migrate the stage database` step of the first authorized `Stage Terraform` run that migrates ([Migration evidence](stage-api-deploy.md#migration-evidence)). Nobody reads the migrator credential | `verify-grants.sql: 54 checks, 0 failed` |
 | Owner password reset | Neon console | Date only |
 
 `verify-grants.sql` checks each privilege on its own (`has_table_privilege` with a list is true when any one is held). A forbidden privilege that also exists per column (`INSERT` on `stage_invite`, `REFERENCES` on every table) is checked with `has_any_column_privilege`, `MAINTAIN` is among the denied ones, and `UPDATE` is checked on every column of `stage_invite` with `has_column_privilege`: only `consumed_at` may be updated.

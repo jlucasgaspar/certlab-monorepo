@@ -340,7 +340,7 @@ Both sequences end with the checks of pieces 2 to 4 in the [table](#domain-piece
 
 ### Triggers
 
-| Trigger | Plan and guard | Apply and smoke |
+| Trigger | Plan and guard | Migrate, apply and smoke |
 |---|---|---|
 | Push to `main` (a merged pull request, also one that changes only docs) | ✓ | ✓ |
 | Manual dispatch from `main`, `apply` unchecked | ✓ | — |
@@ -348,7 +348,7 @@ Both sequences end with the checks of pieces 2 to 4 in the [table](#domain-piece
 | Pull request, fork or any other branch | — | — |
 
 - **Pull requests and forks** never run this workflow (see [Rules preserved](#rules-preserved-from-the-existing-pipeline)). The job also checks `github.ref`.
-- **Order of runs.** The concurrency group `stage-terraform` runs one at a time, never cancels a running one, and, with `queue: max`, keeps every waiting run (up to 100) in the order in which each started waiting, so a dispatch or a re-run never replaces a waiting push run. That order is not the order of the pushes, so a re-run of an older run, or a run that planned while a newer commit was merged, could still apply older code over a newer deploy. Right before the apply, the step `Check that the revision is still the tip of main` reads the tip of `main`. When it is not the commit of the run, a push run skips the apply and the smoke test with a warning and `Not applied: superseded by <commit>` in the summary; confirm that the run of that newer commit deployed it. A manual dispatch fails. When the tip of `main` cannot be read, the run fails on any event. The check and the apply happen back to back in the same run, and no other run can apply in between.
+- **Order of runs.** The concurrency group `stage-terraform` runs one at a time, never cancels a running one, and, with `queue: max`, keeps every waiting run (up to 100) in the order in which each started waiting, so a dispatch or a re-run never replaces a waiting push run. That order is not the order of the pushes, so a re-run of an older run, or a run that planned while a newer commit was merged, could still migrate or apply older code over a newer deploy. `scripts/check-stage-tip.sh` reads the tip of `main` twice: in `Check that the revision is still the tip of main`, before the [migration](#migrations), and in `Check again that the revision is still the tip of main`, right before the apply, because `main` can advance while the migration runs. When the tip is not the commit of the run, a push run skips what follows with a warning and a summary line, `Not migrated or applied: superseded by <commit>` at the first check or `Migrated, not applied: superseded by <commit>` at the second; confirm that the run of that newer commit deployed it. A manual dispatch fails. When the tip of `main` cannot be read, the run fails on any event. The second check and the apply happen back to back in the same run, and no other run can apply in between. `scripts/test-check-stage-tip.sh`, run by the `Terraform` CI job, tests every case against a local repository.
 - **Re-runs.** A re-run builds and plans the commit of that run, so it applies only while that commit is still the tip of `main`. To deploy again without a new commit, dispatch from `main`: first without apply, then with apply and the digest of that plan. A commit pushed with `[skip ci]` starts no run, so it is deployed only by the next push or by a dispatch. Never re-run a run of a commit older than a merge that added resources to the state, such as the LAB-50 alarms: its plan, printed before the tip check and the guard, proposes removing them with the redaction of that older commit, which does not know their values (the alarm `ApiId` dimension). Dispatch from `main` instead.
 - **Which revision is live.** The run name and the job summary show the commit (`Revision`), the event and whether the run applied. The summary never contains the URL. After a passing smoke test, the summary adds `Smoke test: pass`.
 
@@ -368,13 +368,65 @@ openssl rand -hex 32 | gh secret set STAGE_PLAN_DIGEST_KEY --env stage --repo jl
 
 To rotate it, run the same command; digests printed before the rotation stop matching. `scripts/test-check-stage-plan.sh` tests the digest offline with real plans.
 
+### Migrations
+
+The step `Migrate the stage database` applies the versioned SQL of `apps/api/migrations` to stage. It runs only when the first tip check passed on a run that applies (a push run of the tip of `main`, or a dispatch with apply and the reviewed digest), after every read-only step and before the second tip check. It is the first write of the run and the only step that reads the migrator credential. The order and the states after a partial run are in the [auth contract](auth-contract.md#order-of-a-deploy).
+
+1. **Read the credential.** The step reads `/certlab/stage/database/migration-url` with the OIDC role (`ReadMigrationDatabaseUrl`, [github-oidc-runbook.md](github-oidc-runbook.md)), masks it, and passes it only to `pnpm --filter @certlab/api db:migrate:stage` (`apps/api/src/db/migrate-stage.ts`). Nothing else in the run sees it. The command also masks the host, its endpoint ID and the password, and refuses a URL without `sslmode=require` (or `verify-full`) and a pooled host: the lock and the transaction need a session on the direct endpoint. It connects as `certlab_migrator`.
+2. **Take the lock.** A session advisory lock (`pg_advisory_lock`) serializes every migration of the database, also one that does not come from this workflow. The concurrency group already serializes the runs. A step that waits more than 2 minutes fails with `Another migration holds the lock` and changes nothing.
+3. **Check the journal**, under the lock and before the migrator, which skips without an error a migration it cannot order. The step fails, and the database is not changed, when:
+   - two migrations in `apps/api/migrations/meta/_journal.json` share a `when` timestamp, or a migration is older than the one before it;
+   - a migration that is not applied has a timestamp older than or equal to the newest applied one. A migration counts as applied when the journal table `drizzle.__drizzle_migrations` has a row with its timestamp and the hash of its SQL file, so an applied migration whose SQL changed is reported the same way.
+4. **Migrate.** `migrate` of `drizzle-orm/node-postgres/migrator` (drizzle-orm 0.45.4, pinned) runs every pending migration and its journal row in one transaction. A failure rolls back the whole batch. A migration that is already applied is a no-op, so a re-run is safe.
+5. **Grant and verify.** `apps/api/db/roles/grants.sql` runs in its own transaction, then `verify-grants.sql`. The step fails when either fails or when a check is false ([Database roles](neon-stage-runbook.md#database-roles)).
+6. **Report.** The log and the job summary get the tags applied by this run, the schema revision and the result of `verify-grants.sql`. An error prints its SQLSTATE and the server message, or, for a client error such as DNS or TLS, only its code. Never the URL.
+
+`apps/api/test/stage-migration.database.test.ts` runs the step in the disposable PostgreSQL 18 of the CI `Test` job, which has no AWS or stage credentials: a clean apply, a re-run, a batch whose second migration fails, a failed grant, each journal guard case with the database unchanged, two steps at the same time and the lock timeout. `apps/api/test/db-roles.database.test.ts` runs it as `certlab_migrator` with the real `grants.sql` and `verify-grants.sql`, and `apps/api/test/stage-migration.test.ts` checks the URL rules and the masks.
+
+#### Schema revision
+
+The job summary of a run that migrated shows, under its `Revision`:
+
+```text
+- Schema revision: `0000_auth_schema`, applied by this run: 0000_auth_schema
+- verify-grants.sql: 54 checks, 0 failed
+```
+
+A later run with no new migration shows `applied by this run: none`.
+
+The schema revision is the tag of the newest applied migration, so the summary ties the schema to the commit that the run deployed. To find the schema of stage, open the newest `Stage Terraform` run whose `Migrate the stage database` step passed. A run that did not reach the step (a dispatch without apply, a push run superseded at the first check) has no schema line.
+
+#### Migration failure and resume
+
+| Failed step or warning | Meaning | What to do |
+|---|---|---|
+| `Migrate the stage database`, journal guard (`two migrations with the timestamp`, `out of order`, `is not applied and is not newer`) | The database was not changed. A migration has a timestamp that the migrator would skip: two branches generated migrations in parallel, a migration was merged after a newer one was deployed, or the SQL of an applied migration changed | In a new pull request, regenerate the new migration on top of `main` (`pnpm --filter @certlab/api db:generate`) so its `when` is newer, or restore the SQL of the applied migration. Never edit `drizzle.__drizzle_migrations` |
+| `Migrate the stage database`, `PostgreSQL error` during the migration | The batch rolled back. The code is unchanged | Fix the migration in a new pull request |
+| `Migrate the stage database`, `PostgreSQL error` in `grants.sql`, or `verify-grants.sql did not pass every check` | The migrations committed, the grants rolled back or a check is false. The code is unchanged | Fix `grants.sql`, `verify-grants.sql` or the cause in a pull request. Its run migrates nothing and runs both again before the apply |
+| `Migrate the stage database`, `Another migration holds the lock` | Another session is migrating the database; only this workflow should. Nothing changed | Wait for it to end, then re-run while the commit is the tip, or dispatch from `main` |
+| `Migrate the stage database`, `Client error` or an error reading the parameter | The step could not read the parameter or reach the database. Nothing changed | Check the parameter metadata with the read-only profile and the Neon status. Re-run while the commit is the tip, or dispatch from `main` |
+| `Check again that the revision is still the tip of main`, warning `Migrated, not applied: superseded` | The schema is ahead of the live code, which still works because migrations are additive | The run of the newer commit migrates (no-op) and applies. If it has no run, dispatch from `main`: first without apply, then with apply and the digest |
+| `Terraform apply` or `Smoke test` after a migration | The schema is ahead of the live code, or new schema and code are live | See [Diagnosis](#diagnosis). A later run migrates nothing and applies. Roll back code with [Roll back](#roll-back); the migration stays |
+
+Applying SQL by hand is not a substitute for the step: stage is migrated only by an authorized run of the pipeline, and the evidence is that run.
+
+#### Migration evidence
+
+The evidence of a migration is the authorized run itself. Nobody reads the migrator credential, and the agents keep the read-only profile, which cannot decrypt it. After a run that migrated, record in the issue only:
+
+- the link of the run, its `Revision` and its event;
+- the `Schema revision` line and the `applied by this run` tags;
+- the `verify-grants.sql: <n> checks, 0 failed` line. For the first migration of the auth schema (LAB-52) it is `54 checks, 0 failed`.
+
+Never record the URL, the host, the endpoint ID, a password or the account ID.
+
 ### Smoke test
 
 `scripts/smoke-stage-api.sh` calls `GET /health` on the URL read from `terraform output -raw api_url`, which the step masks with `add-mask` first. It passes only on status 200, a body that is exactly one JSON document equal to `{"status":"ok"}`, and an `X-Request-ID` header. A failed attempt is retried 6 times in total, waiting 5, 10, 20, 30 and 30 seconds, then the step fails. Each failed attempt prints only its reason (`no response`, `status <code>`, `unexpected body`, `missing or invalid X-Request-ID`), never the URL or the body. A passing attempt prints the request id. The smoke test makes one `GET` per attempt and needs no AWS access. `scripts/test-smoke-stage-api.sh` tests the script offline against a local server, including every failure, so the failure cases are exercised without touching stage; the `Terraform` CI job runs it.
 
 ### Diagnosis
 
-Open the failed run and read the first failed step. Before the apply, nothing changed in AWS.
+Open the failed run and read the first failed step. Before the apply, nothing changed in AWS; from the migration on, the stage database may have.
 
 | Failed step | Meaning | What to do |
 |---|---|---|
@@ -382,8 +434,9 @@ Open the failed run and read the first failed step. Before the apply, nothing ch
 | Assume the CI role | The trust, the environment or its secrets do not match. | See [github-oidc-runbook.md](github-oidc-runbook.md). |
 | Terraform init or plan | Backend access, a provider error or AWS denied a read. | Read the redacted log. If a lock is left behind, follow the Recovery section of [infra/README.md](../infra/README.md#recovery). |
 | Plan guard | The plan has a blocked change. The step lists each address and its actions. On a manual apply, the plan may also differ from the reviewed one. | `delete` or a replace: [Delete and recreate a resource](#delete-and-recreate-a-resource). `forget` on a push: [Forget a resource](#forget-a-resource). A change of a console-managed IAM resource: fix the console or the code ([Drift](#failure-drift-and-rollback-limits)). An invalid plan: read the plan log. `differs from the reviewed plan` or a missing key: see [Reviewed plan digest](#reviewed-plan-digest). |
-| Check that the revision is still the tip of main, warning `Not applied: superseded` | A push run whose commit is no longer the tip of `main`. The run passes and nothing was applied. | Confirm that the run of the newer commit in the summary deployed it (its apply and smoke test passed). If it has no run, for example after `[skip ci]`, dispatch from `main`. |
-| Check that the revision is still the tip of main, failed | On any event, the tip of `main` could not be read; or a manual dispatch whose commit is no longer the tip. Nothing was applied. | Read the step log. Dispatch again from `main`, first without apply. |
+| Check that the revision is still the tip of main, warning `Not migrated or applied: superseded` | A push run whose commit is no longer the tip of `main`. The run passes and nothing was migrated or applied. | Confirm that the run of the newer commit in the summary deployed it (its apply and smoke test passed). If it has no run, for example after `[skip ci]`, dispatch from `main`. |
+| Check that the revision is still the tip of main, or Check again, failed | On any event, the tip of `main` could not be read; or a manual dispatch whose commit is no longer the tip. Nothing was applied; after the second check, the migration may have run. | Read the step log. Dispatch again from `main`, first without apply. |
+| Migrate the stage database, or Check again warning `Migrated, not applied: superseded` | A journal guard, the migration, the grants or a check failed, or the schema is ahead of the live code. | See [Migration failure and resume](#migration-failure-and-resume). |
 | Terraform apply | AWS denied a change or the apply stopped midway. Some resources may already have changed. | Read the redacted log and check the state lock. `AccessDenied` on a tag or on the retention: see [Failure, drift and rollback limits](#failure-drift-and-rollback-limits). A resource left `tainted`: the next plan replaces it and the guard blocks it, so delete and recreate it. |
 | Check the log redaction | The API id or an `execute-api` host is in the log. | Open the run in GitHub and choose **Delete all logs**, then open a follow-up issue for the filter (see [Stage URL](#stage-url-before-and-after-the-domain)). |
 | Smoke test | The apply finished, but stage does not answer the contract. Stage now runs the revision of this run. | `no response` or `status 5xx`: read the function logs with the read-only profile (see [Correlate a call](#correlate-a-call-in-cloudwatch-logs)). `status 404`: check the route and the stage. `unexpected body` or a missing header: a contract regression. In each case, roll back if the previous revision answered. |
@@ -652,7 +705,7 @@ API Gateway access logs are not part of 1.3 or 1.4. The maintainer decided on 20
 These rules were already recorded in the OIDC runbook and remain in force for the phase 1.3 pipeline.
 
 - **Pull requests** run only the checks in [ci.md](ci.md), including `scripts/validate-terraform.sh`, with no AWS credentials and no `environment: stage`.
-- **After a merge to `main`** one workflow, in the `stage` environment, runs in order: build, OIDC role assumption, `terraform plan -out=tfplan`, the deletion guard, `terraform apply tfplan` (the same saved plan, never a fresh apply), then a smoke test of the deployed stage.
+- **After a merge to `main`** one workflow, in the `stage` environment, runs in order: build, OIDC role assumption, `terraform plan -out=tfplan`, the deletion guard, the tip check, the [migration](#migrations) (phase 1.4), the tip check again, `terraform apply tfplan` (the same saved plan, never a fresh apply), then a smoke test of the deployed stage.
 - **Mutual exclusion.** Every workflow that writes stage state uses the concurrency group `stage-terraform` with `cancel-in-progress: false`, so applies never overlap and none is cancelled midway. `Stage Terraform` also sets `queue: max`, so no waiting run is replaced (see [Triggers](#triggers)). The native S3 lock file is the second barrier.
 - **Plan retention.** The plan file stays on the runner. It is never uploaded as an artifact, because it can hold sensitive values.
 - **Identity.** The role is assumed only by a job with `environment: stage` on `main`, and the CI role cannot change its own trust or permissions.
