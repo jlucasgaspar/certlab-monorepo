@@ -255,7 +255,7 @@ LAB-56 owns the tests: below the limit passes, above it is rejected with `Retry-
 |---|---|---|
 | Stage Lambda (execution role `stage-certlab-api`) | `/certlab/stage/database/runtime-url` and `/certlab/stage/auth/*` (`ssm:GetParameter` on those ARNs; the AWS managed key `aws/ssm` decrypts them) and `ses:SendEmail` on the stage identity | `migration-url` |
 | Migration step in CI (OIDC role, Environment `stage`) | `/certlab/stage/database/migration-url` | `runtime-url`, `/certlab/stage/auth/*` |
-| Agents | Nothing secret. AWS reads with the `certlab-stage-read` profile only; database reads through `certlab_readonly` (separate ticket) | Every value above |
+| Agents | Nothing secret. AWS reads with the `certlab-stage-read` profile only, whose inline deny blocks the decryption of every `SecureString` ([stage-bootstrap.md](stage-bootstrap.md#no-secret-values-for-the-read-profile)); database reads through `certlab_readonly` (separate ticket) | Every value above |
 
 - Database roles follow the [Neon handoff](neon-stage-runbook.md#handoff-to-phase-14): `certlab_app` on the pooled endpoint for the runtime, `certlab_migrator` on the direct endpoint for migrations. LAB-52 versions the grants and the IAM policies.
 - Google and GitHub each get a stage OAuth app with the callback `https://api.stage.certlab.app/auth/callback/google` or `.../callback/github`. Production gets its own apps in phase 3.

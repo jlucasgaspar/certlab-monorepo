@@ -3,7 +3,8 @@
 --   psql -X -v ON_ERROR_STOP=1 -1 -f apps/api/db/roles/grants.sql
 --
 -- certlab_migrator owns the tables, so it grants and revokes their privileges. The file first takes
--- every table and sequence privilege of certlab_app away, column privileges included, and then grants
+-- every table and sequence privilege of certlab_app and of PUBLIC away, column privileges included,
+-- so nothing reaches certlab_app through PUBLIC, and then grants
 -- exactly the list below. So the result is the same on every run, and a table that a migration adds
 -- stays closed to the runtime until a reviewed change lists it here. apps/api/test/db-roles.database.test.ts
 -- fails when a table of the migrations is missing from this file. The decision and the order are in
@@ -35,7 +36,7 @@ BEGIN
       AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
       AND c.relowner = current_user::regrole
   LOOP
-    EXECUTE format('REVOKE ALL ON %s %s FROM certlab_app',
+    EXECUTE format('REVOKE ALL ON %s %s FROM PUBLIC, certlab_app',
       CASE WHEN relation.is_sequence THEN 'SEQUENCE' ELSE 'TABLE' END, relation.name);
   END LOOP;
 END

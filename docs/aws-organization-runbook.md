@@ -134,7 +134,7 @@ Expected result:
 | Account parents | `certlab-stage` in `Workloads`; only `certlab-admin` directly in the root |
 | Identity Center instance | `identity center instance: pass`. On `FAIL`, stop: the directory, permission set and assignment checks depend on it |
 | Directory | `directory users: pass` (one user, named `admin`) and `directory groups: pass` (one group, `Admins`, with 1 member). Any `FAIL`, including a failed call, blocks closing the issue |
-| Permission sets | Exactly `certlab-admin-read-write` (`PT1H`, `AdministratorAccess`), `certlab-stage-read-write` (`PT1H`, `AdministratorAccess`) and `certlab-stage-read` (`PT8H`, `ReadOnlyAccess`), each with 0 customer-managed policies and 0 inline policy characters. No `CertlabAdministrator`, `CertlabReadOnly` or `CertlabTechLead` |
+| Permission sets | Exactly `certlab-admin-read-write` (`PT1H`, `AdministratorAccess`), `certlab-stage-read-write` (`PT1H`, `AdministratorAccess`) and `certlab-stage-read` (`PT8H`, `ReadOnlyAccess`), each with 0 customer-managed policies. The two `read-write` sets have 0 inline policy characters; `certlab-stage-read` has only the inline deny of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile), so its length is not 0 and its check fails as expected. No `CertlabAdministrator`, `CertlabReadOnly` or `CertlabTechLead` |
 | Assignments | Group `Admins` only: `certlab-admin-read-write` on `certlab-admin`, and `certlab-stage-read-write` and `certlab-stage-read` on `certlab-stage`. No other group. No direct user assignment (the user count is 0 on every line) |
 | Root MFA / access keys | MFA enabled (`1`), 0 keys |
 | Organizations features | `RootCredentialsManagement` and `RootSessions` |

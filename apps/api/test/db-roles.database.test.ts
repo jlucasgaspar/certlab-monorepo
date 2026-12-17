@@ -405,6 +405,21 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     await asMigrator.query('DROP FUNCTION public.lab52_future()');
   });
 
+  it('grants.sql takes away a table or sequence privilege that PUBLIC holds', async () => {
+    await asMigrator.query('CREATE SEQUENCE public.lab52_public_seq');
+    await asMigrator.query('GRANT INSERT ON TABLE "stage_invite" TO PUBLIC');
+    await asMigrator.query('GRANT USAGE ON SEQUENCE public.lab52_public_seq TO PUBLIC');
+    await grants();
+    expect(
+      await rows(
+        adminDb,
+        `SELECT has_table_privilege('certlab_app', 'public.stage_invite', 'INSERT') AS invite_insert,
+            has_sequence_privilege('certlab_app', 'public.lab52_public_seq', 'USAGE') AS sequence_usage`,
+      ),
+    ).toEqual([{ invite_insert: false, sequence_usage: false }]);
+    await asMigrator.query('DROP SEQUENCE public.lab52_public_seq');
+  });
+
   it('bootstrap.sql removes the extra privileges that the owner granted', async () => {
     await asOwner.query(`GRANT TEMPORARY, CREATE ON DATABASE ${database} TO certlab_app`);
     await asOwner.query('GRANT CREATE ON SCHEMA public TO certlab_app');
