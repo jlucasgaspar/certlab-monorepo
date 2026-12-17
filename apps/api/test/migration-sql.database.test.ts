@@ -16,6 +16,9 @@ import { catalogFingerprint, createTestDatabase, runDatabaseTests } from './help
 // definitions (CHECK expressions included) and index definitions.
 
 const migrationsFolder = join(import.meta.dirname, '..', 'migrations');
+// The cases that add a statement append it after this one, the last of 0000_auth_schema.sql.
+const lastStatement =
+  'CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");';
 
 /** Catalog of a new empty database after setup runs on it. */
 async function catalogAfter(setup: (db: NodePgDatabase) => Promise<unknown>) {
@@ -61,6 +64,31 @@ describe.skipIf(!runDatabaseTests)('committed migration SQL on PostgreSQL', () =
       'a column turned into a generated column',
       '"value" text NOT NULL,',
       '"value" text GENERATED ALWAYS AS ("identifier") STORED NOT NULL,',
+    ],
+    [
+      'a changed column collation',
+      '"email" text NOT NULL,\n\t"token_hash"',
+      '"email" text COLLATE "C" NOT NULL,\n\t"token_hash"',
+    ],
+    ['an UNLOGGED table', 'CREATE TABLE "session" (', 'CREATE UNLOGGED TABLE "session" ('],
+    [
+      'row-level security turned on',
+      lastStatement,
+      `${lastStatement}--> statement-breakpoint\nALTER TABLE "verification" ENABLE ROW LEVEL SECURITY;`,
+    ],
+    [
+      'a user trigger',
+      lastStatement,
+      `${lastStatement}--> statement-breakpoint
+CREATE FUNCTION "verification_blank_value"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN NEW.value := ''; RETURN NEW; END $$;--> statement-breakpoint
+CREATE TRIGGER "verification_blank_value" BEFORE INSERT ON "verification"
+  FOR EACH ROW EXECUTE FUNCTION "verification_blank_value"();`,
+    ],
+    [
+      'a rule that rewrites writes',
+      lastStatement,
+      `${lastStatement}--> statement-breakpoint\nCREATE RULE "verification_drop_insert" AS ON INSERT TO "verification" DO INSTEAD NOTHING;`,
     ],
   ])('fails when only the SQL drifts from the schema: %s', async (_, from, to) => {
     const workDir = await mkdtemp(join(tmpdir(), 'certlab-migration-sql-'));
