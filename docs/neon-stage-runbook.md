@@ -140,7 +140,7 @@ Run these steps in this order. Steps 1 to 3 touch only Neon and SSM and can happ
 2. **Set the passwords and allow the login.** In the Neon console, on the `stage` branch, reset the password of `certlab_app` and of `certlab_migrator` and keep each one in the password manager. Do not set a password with SQL: Neon rejects `\password`, and an `ALTER ROLE ... PASSWORD` statement stays in `pg_stat_statements` and in the SQL Editor history. Then run `apps/api/db/roles/enable-login.sql` as in step 1, and `bootstrap.sql` again: it must succeed, which shows that neither role gained a membership, an attribute or a privilege.
 3. **Create the two parameters.** The inline deny of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile) must already be on `certlab-stage-read` (its step 1). Then, in this order:
    1. **Create them with a non-secret value.** In the AWS console, as `admin` with `certlab-stage-read-write` on `certlab-stage`: **Systems Manager → Parameter Store → Create parameter**, tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, the [standard tags](stage-bootstrap.md#naming-and-tags) with `managed-by = manual`, no description with a host or user, and the value `not-a-secret`, for `/certlab/stage/database/runtime-url` and `/certlab/stage/database/migration-url`.
-   2. **Prove the deny on them.** Run step 2 of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile): five `denied:` lines. Stop on any `FAIL`.
+   2. **Prove the deny on them.** Run step 2 of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile): the `metadata:` line and five `denied:` lines. Stop on any `FAIL`.
    3. **Store the credentials.** Edit each parameter and replace `not-a-secret` with its value:
       - `/certlab/stage/database/runtime-url`: the **pooled** URL of `certlab_app`, with TLS required.
       - `/certlab/stage/database/migration-url`: the **direct** URL of `certlab_migrator`, with TLS required.
@@ -175,7 +175,7 @@ Only booleans, counts and dates. No host, user name beyond the two role names, U
 | The Lambda role reads only its parameter | IAM policy simulator for role `stage-certlab-api`, action `ssm:GetParameter`, on each of the two parameter ARNs | `allowed` for `runtime-url`, `implicitDeny` for `migration-url` |
 | The CI role reads only its parameter | IAM policy simulator for role `stage-certlab-ci-deploy`, same action and ARNs | `allowed` for `migration-url`, `implicitDeny` for `runtime-url` |
 | The parameters are SecureString with `aws/ssm` | Parameter Store list | Both `SecureString`, key `alias/aws/ssm` |
-| The agent profile cannot read a value | Step 2 of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile), while both parameters hold `not-a-secret` | Five `denied:` lines |
+| The agent profile cannot read a value | Step 2 of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile), while both parameters hold `not-a-secret` | The `metadata:` line and five `denied:` lines |
 | The deny still applies after the credentials are stored | Step 3 of the same section, which reads no value | Two `metadata:` lines, the `policy:` line and two `simulated explicitDeny:` lines |
 | Runtime table privileges, after the first migration of LAB-53 | `psql -X -v ON_ERROR_STOP=1 -f apps/api/db/roles/verify-grants.sql`, as any role | Every `ok` is `t`, 54 rows |
 | Owner password reset | Neon console | Date only |

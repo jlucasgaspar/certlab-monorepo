@@ -73,10 +73,18 @@ The read-only checks, recovery, exceptional root use and the periodic review are
 
 2. Prove the deny on the final parameter names, with a non-secret value, before any credential is stored. `--query` filters only what the CLI prints, so a decrypting read of a real credential would bring it into the process if the deny were missing: never run a decrypting read on a parameter that holds a credential.
    1. As `admin` with `certlab-stage-read-write` on `certlab-stage`, create `/certlab/stage/database/runtime-url` and `/certlab/stage/database/migration-url` in **Systems Manager → Parameter Store**, as the [Neon runbook](neon-stage-runbook.md#maintainer-procedure) describes in step 3 (tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, the [standard tags](#naming-and-tags) with `managed-by = manual`), each with the value `not-a-secret`.
-   2. After a new sign-in of the read profile (`aws sso login --profile certlab-stage-read`), run this block. It works the same from bash, zsh and fish. It passes only when each read fails with an explicit deny on `kms:Decrypt`: a success, a `ParameterNotFound`, an empty path or another error fails it. It prints no value and no error text, because the error contains the key ARN:
+   2. After a new sign-in of the read profile (`aws sso login --profile certlab-stage-read`), run this block. It works the same from bash, zsh and fish. It first checks, by metadata only, that `/certlab/stage/database` holds exactly the two new parameters, both at version 1 (never edited), and stops before any decrypting read otherwise. Then it passes only when each read fails with an explicit deny on `kms:Decrypt`: a success, a `ParameterNotFound`, an empty path or another error fails it. It prints no value and no error text, because the error contains the key ARN:
 
       ```sh
       sh -c '
+      tree="$(aws ssm describe-parameters --profile certlab-stage-read --region us-east-1 \
+          --parameter-filters "Key=Path,Option=Recursive,Values=/certlab/stage/database" \
+          --query "sort_by(Parameters, &Name)[].[Name,Version]" --output text 2>/dev/null)" ||
+        { echo "FAIL: metadata not read"; exit 1; }
+      expected="$(printf "/certlab/stage/database/migration-url\t1\n/certlab/stage/database/runtime-url\t1")"
+      [ "$tree" = "$expected" ] ||
+        { echo "FAIL: /certlab/stage/database must hold only the two new parameters, at version 1"; exit 1; }
+      echo "metadata: only the two new parameters"
       for call in "get-parameter --name /certlab/stage/database/runtime-url" \
           "get-parameter --name /certlab/stage/database/migration-url" \
           "get-parameter-history --name /certlab/stage/database/runtime-url" \
@@ -94,7 +102,7 @@ The read-only checks, recovery, exceptional root use and the periodic review are
       done'
       ```
 
-      Expect five `denied:` lines. Only then replace each value with its credential (step 3 of the Neon runbook).
+      Expect the `metadata:` line and five `denied:` lines. Only then replace each value with its credential (step 3 of the Neon runbook).
 
 3. After the credentials are stored, check the final setup without any decrypting read. Run it from the repository root, in bash. It checks that both parameters are `SecureString` with `aws/ssm`, that the policy provisioned on the role of the read profile in `certlab-stage` is the document of step 1 (compared by meaning with `scripts/compare-iam-policy.sh`), and that the IAM policy simulator gives `explicitDeny` for `kms:Decrypt` with the encryption context of each URL. It prints only fixed messages:
 
