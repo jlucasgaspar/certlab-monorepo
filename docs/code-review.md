@@ -83,6 +83,14 @@ Each review round is one GitHub review: one summary plus one inline conversation
 2. Submit the review as **Comment** when reviewing under the PR author's account. Unresolved review conversations block merges to `main` under the [branch protection rules](ci.md#branch-protection). A general comment or review summary provides a record but opens no conversation to resolve.
 3. Write the summary with the [round template](#round-summary-template). Keep optional suggestions there. When there are no blockers, the summary is enough.
 
+Every blocker comment states, in the same comment, how to fix the problem and how to prove it is resolved:
+
+- **Suggested fix:** a concrete change that resolves the problem.
+- **Where to apply it:** the file, line, function, or test that the change touches.
+- **Validation:** the test, command, or observable result that confirms the resolution.
+
+The author may apply a different fix when it meets the same validation. The reviewer verifies the fix against that validation, not against the suggested change.
+
 CertLab agents write GitHub review comments in Brazilian Portuguese. Open every inline comment, review summary, and follow-up reply with the author signature on its own line, such as `made by @reviewer-certlab` or `made by @dev-certlab`. Format the handle as inline code to display the signature without mentioning an account. For sensitive findings, use an authorized private channel and keep the public record free of sensitive details.
 
 ### Formatting
@@ -92,7 +100,7 @@ GitHub removes inline CSS and most HTML attributes from comments, so color comes
 - Use the same severity marks in the summary and in inline comments: 🔴 Crítica, 🟠 Alta, 🟡 Média, and 🔵 Baixa. Always keep the text label next to the emoji.
 - Group findings by severity in `<details>` sections with the label and count in `<summary>`. Omit empty groups.
 - Open the summary with a red `> [!CAUTION]` alert when a Critical finding blocks, an orange `> [!WARNING]` alert when a High finding blocks, and a green `> [!TIP]` alert when the local review is complete. Alerts do not render inside `<details>`, so keep them at the top level.
-- Collapse long test output and supporting detail. Keep the problem, evidence, impact, and requested correction visible.
+- Collapse long test output and supporting detail. Keep the problem, evidence, impact, suggested fix, where to apply it, and validation visible.
 
 ### Round summary template
 
@@ -166,7 +174,9 @@ made by `@reviewer-certlab`
 **Problema:** a rota agora retorna `200` com um corpo de erro onde o contrato publicado prevê `404`.
 **Evidência:** `apps/api/src/route.ts:42` e o teste da rota, que não confere o status.
 **Impacto:** os clientes que usam o status para decidir vão interpretar o erro como sucesso.
-**Correção pedida:** preserve o `404` e confira o status no teste da rota.
+**Correção sugerida:** retorne `404` quando o recurso não existir, em vez de `200` com um corpo de erro.
+**Onde aplicar:** `apps/api/src/route.ts:42` e o teste da rota em `apps/api/test/route.test.ts`.
+**Como validar:** o teste da rota pede um recurso ausente e confere que a resposta tem status HTTP `404`, conforme o contrato; `pnpm --filter @certlab/api test` passa. Outra correção vale se cumprir essa mesma validação.
 
 <details>
 <summary>Saída do teste</summary>
