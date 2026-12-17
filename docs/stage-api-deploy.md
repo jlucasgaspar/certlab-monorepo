@@ -438,7 +438,7 @@ The evidence of a migration is the authorized run itself. Nobody reads the migra
 - the `Schema revision` line and the `applied by this run` tags;
 - the `verify-grants.sql: <n> checks, 0 failed` line. For the first migration of the auth schema (LAB-52) it is `54 checks, 0 failed`.
 
-When that run did not finish (superseded at the second tip check, or stopped in `grants.sql` or `verify-grants.sql`), the evidence takes two runs. Record the run that applied the migration as above, then the first later authorized run that passed both tip checks, `verify-grants.sql` and the apply: its link, its `Revision`, its `Schema revision` line, which includes the migration, with `applied by this run: none`, and its `verify-grants.sql` line. Together they close the gate of LAB-64 ([What blocks exposure](auth-contract.md#what-blocks-exposure)) and the runtime privilege check of the [Neon runbook](neon-stage-runbook.md#evidence-to-record).
+When that run committed the migration but stopped in `grants.sql` or `verify-grants.sql`, record it as above, then the first later authorized run whose step passed `verify-grants.sql`: its link, its `Revision`, its `Schema revision` line, which includes the migration, with `applied by this run: none`, and its `verify-grants.sql` line. Together they close the runtime privilege check of the [Neon runbook](neon-stage-runbook.md#evidence-to-record). They do not close the gate of LAB-64 ([What blocks exposure](auth-contract.md#what-blocks-exposure)), which still needs one run that applied a migration and passed both tip checks.
 
 Never record the URL, the host, the endpoint ID, a password or the account ID.
 

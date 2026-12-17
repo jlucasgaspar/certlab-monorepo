@@ -296,7 +296,7 @@ LAB-64 opens the routes only when all of these hold, each with evidence in its t
 
 - [x] The product decisions are approved and recorded in [Approved decisions](#approved-decisions) (LAB-49, 2026-12-16).
 - [ ] The invite admission passes its tests for email sign-up and for OAuth, and the maintainer command issues invites (LAB-51, LAB-52, LAB-54, LAB-59, LAB-60).
-- [ ] A versioned migration was applied by the pipeline, not by hand, and a run passed both tip checks with it in the schema (LAB-51, LAB-53). The evidence is the run that applied it (its `applied by this run` tags) and the first authorized run, the same or a later one, that passed both tip checks, `verify-grants.sql` and the apply with a `Schema revision` that includes it. After a supersession (`Migrated, not applied: superseded`), the second run is the run of the newer tip, which migrates nothing ([Migration evidence](stage-api-deploy.md#migration-evidence)).
+- [ ] A versioned migration was applied by the pipeline, not by hand, in a run that passed both tip checks (LAB-51, LAB-53).
 - [ ] `certlab_app` and `certlab_migrator` exist with their grants, each consumer reads only its parameter, and the owner credentials are replaced (LAB-52).
 - [ ] Sign-up, sign-in, session, sign-out, cookie attributes and CORS pass their tests (LAB-54); the mount answers 404 outside the matrix (LAB-54); protected routes reject missing, invalid, expired and revoked sessions (LAB-55); the rate limits pass with a shared counter, path-free keys and the IP rejection (LAB-56).
 - [ ] The SES identity is verified and a controlled send reached a test recipient (LAB-57), before the reset flow is smoked; the reset is refused for an OAuth-only account (LAB-58).
