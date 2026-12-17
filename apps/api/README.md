@@ -127,18 +127,32 @@ Add an index only with the query it serves, in the schema comment and in this ta
 
 1. Edit `src/auth/schema.ts`.
 2. Run `pnpm --filter @certlab/api db:generate` and commit the new file under `migrations/` with the schema change. Never edit a migration that is already on `main`.
-3. `pnpm --filter @certlab/api db:check` fails while the schema has a change that no migration holds. It runs `drizzle-kit check` and generates into a temporary copy of `migrations/`; it never connects to a database. The `Test` job of CI runs it.
+3. `pnpm --filter @certlab/api db:check` fails while the schema has a change that no migration holds. It runs `drizzle-kit check` and generates into a temporary copy of `migrations/`; it never connects to a database. It compares the schema with the snapshots in `migrations/meta/`, not with the SQL; `test/migration-sql.database.test.ts` checks the SQL (see [Database tests](#database-tests)). The `Test` job of CI runs both.
 
 Migrations hold only statements that run inside a transaction, because the drizzle-orm migrator applies all pending ones in a single transaction and records them in `drizzle.__drizzle_migrations`. Applying them in stage is LAB-53.
 
 ### Database tests
 
-`test/auth-schema.database.test.ts` applies the migrations to a new, empty database with the `drizzle-orm/node-postgres` migrator, checks the tables, columns, constraints and indexes in the catalog, runs the migrator again and checks that nothing changes, and exercises the `stage_invite` constraints, the unique keys and the cascades. It runs when `CERTLAB_TEST_DATABASE_URL` is set, in the form `postgres://user[:password]@<loopback host>[:port]/database` with no query string (any other host or form is refused); locally, without it, it is skipped. In CI (`CI=true`) it always runs, so a missing URL fails the job instead of skipping the tests. It creates a database with a random name on that server and drops it at the end. `test/db-roles.database.test.ts` checks the database roles and grants of `db/roles` (LAB-52) the same way: a database owner without superuser runs `bootstrap.sql`, a password reset and `enable-login.sql` follow, `certlab_migrator` applies the migrations with the same migrator and runs `grants.sql`, and each role tries what it may and may not do. Roles belong to the whole server, so it needs a superuser on a throwaway server where `certlab_app` and `certlab_migrator` do not exist yet, and it drops them at the end. The `Test` job of CI provides a `postgres:18.7` service, published only on the loopback interface of the runner. Locally, with Docker:
+`test/auth-schema.database.test.ts` applies the migrations to a new, empty database with the `drizzle-orm/node-postgres` migrator, checks the tables, columns, constraints and indexes in the catalog, runs the migrator again and checks that nothing changes, and exercises the `stage_invite` constraints, the unique keys and the cascades. `test/migration-sql.database.test.ts` builds one empty database from the committed SQL and another one from `src/auth/schema.ts` (`pushSchema` of `drizzle-kit/api`), and fails when their catalogs differ in tables (persistence, such as `UNLOGGED`, and row-level security), columns (full type with modifiers such as a timestamp precision, nullability, default, whether the column is generated, effective collation), constraint definitions (CHECK expressions included), index definitions, user triggers or rules, so a change to the SQL alone is caught too. Both run when `CERTLAB_TEST_DATABASE_URL` is set, in the form `postgres://user[:password]@<loopback host>[:port]/database` with no query string (any other host or form is refused); locally, without it, it is skipped. In CI (`CI=true`) it always runs, so a missing URL fails the job instead of skipping the tests. It creates a database with a random name on that server and drops it at the end. `test/db-roles.database.test.ts` checks the database roles and grants of `db/roles` (LAB-52) the same way: a database owner without superuser runs `bootstrap.sql`, a password reset and `enable-login.sql` follow, `certlab_migrator` applies the migrations with the same migrator and runs `grants.sql`, and each role tries what it may and may not do. Roles belong to the whole server, so it needs a superuser on a throwaway server where `certlab_app` and `certlab_migrator` do not exist yet, and it drops them at the end. The `Test` job of CI provides a `postgres:18.7` service, published only on the loopback interface of the runner. Locally, with Docker, this command (it works the same from bash, zsh and fish) waits up to 30 s until PostgreSQL accepts TCP connections inside the container, which the temporary server of the image's first start does not. It runs the tests only then, reports a timeout, removes the container in both cases and exits with the status of the tests (1 on a timeout):
 
 ```sh
-docker run -d --rm --name certlab-pg18 -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54318:5432 postgres:18.7
-CERTLAB_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:54318/postgres pnpm --filter @certlab/api test
-docker rm -f certlab-pg18
+sh -c '
+docker run -d --rm --name certlab-pg18 -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54318:5432 postgres:18.7 >/dev/null || exit 1
+ready=no
+for i in $(seq 30); do
+  docker exec certlab-pg18 pg_isready -q -h 127.0.0.1 -U postgres && { ready=yes; break; }
+  sleep 1
+done
+if [ "$ready" = yes ]; then
+  CERTLAB_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:54318/postgres pnpm --filter @certlab/api test
+  status=$?
+else
+  echo "PostgreSQL did not accept connections within 30 s." >&2
+  status=1
+fi
+docker rm -f certlab-pg18 >/dev/null
+exit "$status"
+'
 ```
 
 ## Test and build

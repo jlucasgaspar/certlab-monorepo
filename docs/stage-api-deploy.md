@@ -20,7 +20,8 @@ The repository is public. This page uses placeholders such as `<account-id>`. Ne
 | Throttling | Rate 5 requests/s and burst 10 on the `$default` stage. No reserved concurrency. |
 | Routes | Only `GET /health`. No catch-all `$default` route. |
 | Domain | `api.stage.certlab.app`, the custom domain of the HTTP API, with all DNS of `certlab.app` on Cloudflare ([Domain sequence](#domain-sequence)). The default `execute-api` endpoint is disabled. |
-| Alarms and access logs | CloudWatch error alarms move to phase 1.4. API Gateway access logs move to phase 3, with the production alarms; stage has none. |
+| Alarms | Four CloudWatch error alarms on the Lambda and the HTTP API, with no actions, to inspect in the console (phase 1.4, LAB-50; [Error alarms](#error-alarms)). |
+| Access logs | API Gateway access logs move to phase 3, with the production alarms; stage has none. |
 
 ## Runtime, architecture and build target
 
@@ -348,7 +349,7 @@ Both sequences end with the checks of pieces 2 to 4 in the [table](#domain-piece
 
 - **Pull requests and forks** never run this workflow (see [Rules preserved](#rules-preserved-from-the-existing-pipeline)). The job also checks `github.ref`.
 - **Order of runs.** The concurrency group `stage-terraform` runs one at a time, never cancels a running one, and, with `queue: max`, keeps every waiting run (up to 100) in the order in which each started waiting, so a dispatch or a re-run never replaces a waiting push run. That order is not the order of the pushes, so a re-run of an older run, or a run that planned while a newer commit was merged, could still apply older code over a newer deploy. Right before the apply, the step `Check that the revision is still the tip of main` reads the tip of `main`. When it is not the commit of the run, a push run skips the apply and the smoke test with a warning and `Not applied: superseded by <commit>` in the summary; confirm that the run of that newer commit deployed it. A manual dispatch fails. When the tip of `main` cannot be read, the run fails on any event. The check and the apply happen back to back in the same run, and no other run can apply in between.
-- **Re-runs.** A re-run builds and plans the commit of that run, so it applies only while that commit is still the tip of `main`. To deploy again without a new commit, dispatch from `main`: first without apply, then with apply and the digest of that plan. A commit pushed with `[skip ci]` starts no run, so it is deployed only by the next push or by a dispatch.
+- **Re-runs.** A re-run builds and plans the commit of that run, so it applies only while that commit is still the tip of `main`. To deploy again without a new commit, dispatch from `main`: first without apply, then with apply and the digest of that plan. A commit pushed with `[skip ci]` starts no run, so it is deployed only by the next push or by a dispatch. Never re-run a run of a commit older than a merge that added resources to the state, such as the LAB-50 alarms: its plan, printed before the tip check and the guard, proposes removing them with the redaction of that older commit, which does not know their values (the alarm `ApiId` dimension). Dispatch from `main` instead.
 - **Which revision is live.** The run name and the job summary show the commit (`Revision`), the event and whether the run applied. The summary never contains the URL. After a passing smoke test, the summary adds `Smoke test: pass`.
 
 ### Reviewed plan digest
@@ -556,11 +557,95 @@ The contract for the HTTP behaviour of 1.3 is delivered by LAB-31 and LAB-32. Th
 - **Fields.** `code` is stable and language independent. `message` is localized. A client branches on `code`, never on `message`.
 - **Evidence.** The local contract tests are `apps/api/test/app.test.ts`, `openapi.test.ts`, `lambda.test.ts` and `request-logging.test.ts`. The stage evidence, including the API Gateway 404 on the domain without a Lambda invocation, is recorded in the phase 1.3 wrap-up (LAB-35).
 
-## Alarms deferred to phase 1.4
+## Error alarms
 
-CloudWatch error alarms are not part of 1.3. Phase 1.4 (Authentication) delivers them with an SNS topic, a private destination, manual confirmation of the subscription and the CloudWatch and SNS permissions on the CI role. Observability in 1.3 is the pino logs with request ID and the 7-day retention in CloudWatch Logs. Throttling stays in 1.3. The phase 1.3 wrap-up (LAB-35) added the alarms to phase 1.4 of the [roadmap](roadmap.md) and aligned [design.md §10](design.md#10-observability).
+Phase 1.4 adds the CloudWatch error alarms of the stage API (LAB-50), deferred from 1.3 by the maintainer on 2026-12-03. They are signals to inspect in the CloudWatch console during tests and investigations, with no actions: the maintainer kept notifications out of the MVP on 2026-12-16. The results of the tests and of the smoke decide whether a rollout is validated, not the alarms ([auth-contract.md](auth-contract.md#what-blocks-exposure)).
 
-API Gateway access logs are not part of 1.3 either. The maintainer decided on 2026-12-16 to add them in phase 3, together with the production alarms. Stage keeps no access logs: each request that the application completes leaves its pino line. A request that API Gateway answers without invoking the Lambda, such as the 404 of an unknown path, leaves no line, and an invocation that times out (10 s) or crashes the runtime before the response can lack it (an error thrown by a handler still logs its `500` line); read the Lambda `REPORT` line and the `Invocations` and `Errors` metrics for those.
+The code is `infra/envs/stage/alarms.tf`, the CI permissions are in [github-oidc-runbook.md](github-oidc-runbook.md#phase-14-alarm-permissions), `infra/envs/stage/tests/alarms.tftest.hcl` checks offline that the names stay inside that scope and that no alarm has an action, and `scripts/test-stage-ci-policy.sh` checks the rendered CI policy. Access logs are out of scope (see [Access logs](#access-logs-deferred-to-phase-3)), and so are the production alarms and dashboards.
+
+### Signals and thresholds
+
+Every alarm evaluates one 5-minute period with one datapoint and treats missing data as not breaching (no traffic is not a failure). A change of state is recorded in the alarm history and starts no action.
+
+| Alarm | Metric | Statistic and threshold | What it catches |
+|---|---|---|---|
+| `stage-certlab-api-lambda-errors` | `AWS/Lambda` `Errors`, `FunctionName` = `stage-certlab-api` | Sum ≥ 1 | Invocations that fail: a timeout (10 s), a runtime crash or an unhandled rejection. An error that the Hono handler turns into a `500` is a successful invocation and does not count here. |
+| `stage-certlab-api-http-5xx` | `AWS/ApiGateway` `5xx`, `ApiId` of the HTTP API and `Stage` = `$default` | Sum ≥ 1 | The 5xx responses that API Gateway counts in its `5xx` metric: the application `500` envelope, and the API Gateway 5xx when the integration fails or times out. API Gateway can leave some of its own internal 5xx out of the metric, so a quiet alarm does not prove that no 5xx was returned. |
+| `stage-certlab-api-lambda-duration` | `AWS/Lambda` `Duration`, same function | Maximum ≥ 8000 ms | The slowest invocation reached 80% of the 10 s timeout, before it times out. |
+| `stage-certlab-api-lambda-throttles` | `AWS/Lambda` `Throttles`, same function | Sum ≥ 1 | Lambda throttling. The function has no reserved concurrency, so this means the account concurrency limit. The `429` of the API Gateway throttling (rate 5, burst 10) is not an error alarm. |
+
+One failure can trigger more than one alarm: a timeout counts in `Errors`, in `Duration` and, through the API Gateway 5xx, in `http-5xx`. Read the alarms together, then correlate with the logs ([Correlate a call](#correlate-a-call-in-cloudwatch-logs), and the `REPORT` lines for an invocation without a pino line).
+
+Four standard-resolution alarms cost USD 0.10 each per month, USD 0.40 in total, and the CloudWatch free tier covers 10 alarms.
+
+### Maintainer steps
+
+The CI role cannot change its own policy ([Permission boundary](github-oidc-runbook.md#permission-boundary)), and every merge to `main` applies at once ([Triggers](#triggers)). So the console policy and the merge must be close together. No plan of this change can run before the merge: a dispatch runs `main`, which still lacks the new policy, so after the console change it stops at the deletion guard on the policy drift. The plan to review is the one of the push run of the merge, which the guard checks before its apply, together with the offline tests of the pull request:
+
+| When | Who | Step | Expected result |
+|---|---|---|---|
+| Before the merge | Maintainer | Wait until no `Stage Terraform` run is pending (the command in step 2 of [Delete and recreate a resource](#delete-and-recreate-a-resource) prints nothing), and hold other merges to `main` until the merge below. | Between the console change and this merge, the push run of any other merge plans an update of `module.github_oidc.aws_iam_role_policy.ci`, and the [deletion guard](#deletion-guard) fails it before the apply. Nothing breaks, but that merge is not deployed until the next run. |
+| Before the merge | Maintainer | On the head commit of the pull request, render the CI policy and replace it in the console, then [verify it](github-oidc-runbook.md#verify-the-policy-in-the-console) ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). | `IAM policies are equivalent` twice, and the role policies line. |
+| Merge | Maintainer | Approve and merge the pull request. | The push run plans `4 to add, 0 to change, 0 to destroy` (the four alarms), the guard passes, the apply creates them and the smoke test passes. |
+| After the merge | Agent, read-only | Run the [alarm checks](#alarm-checks) below and record the sanitized result in the issue. | Four alarms with the documented metric, statistic, threshold and period, no action in any state, each in `OK` or `INSUFFICIENT_DATA`, and the next dispatch without apply plans no change. |
+
+If the apply of the merge fails with `AccessDenied`, follow the rule for [read actions discovered later](github-oidc-runbook.md#phase-13-permission-matrix): stop, and open a pull request with that one action.
+
+### Alarm checks
+
+Read-only, in bash, with the profile of [Correlate a call](#correlate-a-call-in-cloudwatch-logs). The query prints no ARN and no dimension, so neither the account ID nor the private API id appears. Record in the issue only these values and the date.
+
+```sh
+export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
+aws cloudwatch describe-alarms --profile certlab-stage-read --alarm-name-prefix stage-certlab-api- \
+  --query 'MetricAlarms[].{name: AlarmName, state: StateValue, namespace: Namespace, metric: MetricName,
+    statistic: Statistic, threshold: Threshold, period: Period, missing: TreatMissingData,
+    actions: length(AlarmActions), ok: length(OKActions), insufficient: length(InsufficientDataActions)}' \
+  --output json
+# Only the state changes, never an action, for one alarm.
+aws cloudwatch describe-alarm-history --profile certlab-stage-read \
+  --alarm-name stage-certlab-api-http-5xx --max-items 10 \
+  --query 'AlarmHistoryItems[].[Timestamp, HistoryItemType, HistorySummary]' --output text
+```
+
+Expect the four alarms of the [table](#signals-and-thresholds) with `actions`, `ok` and `insufficient` equal to 0, and a history with configuration and state changes only.
+
+### Change or remove
+
+- **Change a threshold or a period.** A pull request that edits `alarms.tf`: an in-place update through `PutMetricAlarm`, applied by the push run. In the same change, update the fixed values that `infra/envs/stage/tests/alarms.tftest.hcl` asserts (the duration `threshold == 8000` and the `period == 300` of every alarm), or the `Terraform` CI check fails.
+- **Add an action.** The CI role cannot ([No alarm actions](github-oidc-runbook.md#phase-14-alarm-permissions)). Notifications need their own decision and a change of the CI policy.
+- **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks a plan that destroys it. First follow [Forget one alarm](#forget-one-alarm): the alarm leaves the state and stays in AWS. To also delete it from AWS, after that apply the maintainer deletes the unmanaged alarm in the console with the `certlab-stage-read-write` permission set (agents never change AWS); Terraform no longer manages it, so no run recreates it. A `git revert` of LAB-50 alone also fails at the guard. Keep the CI policy as it is while any alarm remains: the others still need it.
+
+#### Forget one alarm
+
+The four alarms are instances of one `for_each` resource, and a `removed` block cannot name an instance key (Terraform fails with `Resource instance keys not allowed`). To forget one alarm, for example `lambda-duration`, while the other three stay managed, one reviewed pull request moves that instance to a resource of its own and forgets that resource in the same change:
+
+1. Delete the `lambda-duration` key from `local.api_alarms` in `infra/envs/stage/alarms.tf`, and add:
+
+   ```hcl
+   moved {
+     from = aws_cloudwatch_metric_alarm.api["lambda-duration"]
+     to   = aws_cloudwatch_metric_alarm.forgotten_lambda_duration
+   }
+
+   removed {
+     from = aws_cloudwatch_metric_alarm.forgotten_lambda_duration
+
+     lifecycle {
+       destroy = false
+     }
+   }
+   ```
+
+   In the same change, drop each assert in `infra/envs/stage/tests/alarms.tftest.hcl` that names the forgotten key (for `lambda-duration`, the `threshold == 8000` assert) and keep the asserts over `values(aws_cloudwatch_metric_alarm.api)`, so the `Terraform` CI check still covers the other three alarms. Otherwise `terraform test` fails with `Invalid index`.
+
+2. Then follow steps 2 to 4 of [Forget a resource](#forget-a-resource). The reviewed plan shows `aws_cloudwatch_metric_alarm.forgotten_lambda_duration` as `forget`, moved from `aws_cloudwatch_metric_alarm.api["lambda-duration"]`, the other three alarms with no change, and `0 to destroy`. The alarm stays in AWS, and the CI policy does not change.
+3. A later pull request may drop the two blocks once every state that held the alarm has applied them.
+- **Stop managing all four alarms.** After they are deleted or forgotten, remove only the three LAB-50 statements (`ReadApiAlarms`, `WriteApiAlarms`, `TagApiAlarms`) in a reviewed pull request based on the current `main`. In the same change, set the expected statements in `scripts/test-stage-ci-policy.sh` to an empty object (`{}`) and keep its other checks, so the `Terraform` CI check passes and still fails on any SNS or CloudWatch action, `NotAction` or `NotResource` in an Allow statement. Then apply it in the order console, then merge ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). Never restore an older policy document: it would drop the permissions added since and drift from `main`.
+
+## Access logs deferred to phase 3
+
+API Gateway access logs are not part of 1.3 or 1.4. The maintainer decided on 2026-12-16 to add them in phase 3, together with the production alarms. Stage keeps no access logs: each request that the application completes leaves its pino line. A request that API Gateway answers without invoking the Lambda, such as the 404 of an unknown path, leaves no line, and an invocation that times out (10 s) or crashes the runtime before the response can lack it (an error thrown by a handler still logs its `500` line); read the Lambda `REPORT` line and the `Invocations` and `Errors` metrics for those. The [error alarms](#error-alarms) show a timeout or a crash, but they do not replace the missing line.
 
 ## Rules preserved from the existing pipeline
 

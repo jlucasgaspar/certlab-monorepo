@@ -21,6 +21,76 @@ export interface TestDatabase {
   drop: () => Promise<void>;
 }
 
+export interface ColumnRow {
+  table_name: string;
+  column_name: string;
+  data_type: string;
+  /** The type with its modifiers, such as `timestamp(0) without time zone`. */
+  full_type: string;
+  is_nullable: 'YES' | 'NO';
+  column_default: string | null;
+  /** `ALWAYS` for a generated column, which rejects writes; otherwise `NEVER`. */
+  is_generated: 'ALWAYS' | 'NEVER';
+  /** Effective collation, `-` for a type without one. */
+  collation: string;
+}
+
+/**
+ * Catalog fingerprint of the public schema: tables (persistence, RLS), columns, constraints,
+ * indexes, user triggers and rules.
+ */
+export async function catalogFingerprint(pool: pg.Pool) {
+  const query = async <Row extends pg.QueryResultRow>(text: string) =>
+    (await pool.query<Row>(text)).rows;
+  return {
+    // relpersistence: 'p' permanent, 'u' UNLOGGED (lost after a crash).
+    tables: await query<{
+      table_name: string;
+      relpersistence: string;
+      relrowsecurity: boolean;
+      relforcerowsecurity: boolean;
+    }>(
+      `SELECT relname AS table_name, relpersistence, relrowsecurity, relforcerowsecurity
+         FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+        ORDER BY 1`,
+    ),
+    columns: await query<ColumnRow>(
+      `SELECT c.table_name, c.column_name, c.data_type,
+              format_type(a.atttypid, a.atttypmod) AS full_type, c.is_nullable, c.column_default,
+              c.is_generated, a.attcollation::regcollation::text AS collation
+         FROM information_schema.columns c
+         JOIN pg_attribute a
+           ON a.attrelid = format('%I.%I', c.table_schema, c.table_name)::regclass
+          AND a.attname = c.column_name
+        WHERE c.table_schema = 'public'
+        ORDER BY c.table_name, c.column_name`,
+    ),
+    constraints: await query<{ table_name: string; conname: string; definition: string }>(
+      `SELECT conrelid::regclass::text AS table_name, conname, pg_get_constraintdef(oid) AS definition
+         FROM pg_constraint
+        -- PostgreSQL 18 also lists NOT NULL here (contype 'n'); the columns cover it.
+        WHERE connamespace = 'public'::regnamespace AND contype <> 'n'
+        ORDER BY 1, 2`,
+    ),
+    indexes: await query<{ tablename: string; indexname: string; indexdef: string }>(
+      `SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
+        ORDER BY 1, 2`,
+    ),
+    triggers: await query<{ table_name: string; tgname: string; definition: string }>(
+      `SELECT tgrelid::regclass::text AS table_name, tgname, pg_get_triggerdef(oid) AS definition
+         FROM pg_trigger
+        -- Internal triggers implement the foreign keys, which the constraints cover.
+        WHERE NOT tgisinternal
+          AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)
+        ORDER BY 1, 2`,
+    ),
+    rules: await query<{ tablename: string; rulename: string; definition: string }>(
+      `SELECT tablename, rulename, definition FROM pg_rules WHERE schemaname = 'public'
+        ORDER BY 1, 2`,
+    ),
+  };
+}
+
 /**
  * Reads CERTLAB_TEST_DATABASE_URL into an explicit connection config. Only
  * postgres://user[:password]@<loopback>[:port]/database is accepted, with no

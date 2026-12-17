@@ -301,7 +301,7 @@ LAB-64 opens the routes only when all of these hold, each with evidence in its t
 - [ ] Sign-up, sign-in, session, sign-out, cookie attributes and CORS pass their tests (LAB-54); the mount answers 404 outside the matrix (LAB-54); protected routes reject missing, invalid, expired and revoked sessions (LAB-55); the rate limits pass with a shared counter, path-free keys and the IP rejection (LAB-56).
 - [ ] The SES identity is verified and a controlled send reached a test recipient (LAB-57), before the reset flow is smoked; the reset is refused for an OAuth-only account (LAB-58).
 - [ ] The Google and GitHub stage apps exist with the stage callbacks and the no-linking rule passes its tests (LAB-59, LAB-60); deletion passes its confirmation, re-authentication and cleanup tests (LAB-61).
-- [ ] The stage error alarms deliver to the private destination (LAB-50).
+- [ ] The applicable automated checks and the auth smoke pass, and an unexpected 5xx fails them, so the rollout is not validated (LAB-64). There is no load suite. The CloudWatch error alarms of LAB-50 support the investigation of a failure; they are not a gate.
 - [ ] Only invited testers can create accounts. Opening stage to anyone else waits for the D3 review and the stage privacy notice of phase 1.5.
 
 ### Maintainer steps
@@ -361,7 +361,6 @@ Technical choices on this page that are not product decisions, and are reviewed 
 | Ticket | What it takes from this page |
 |---|---|
 | LAB-43 | The common error contract (delivered separately) |
-| LAB-50 | Alarms that gate the exposure |
 | LAB-51 | Tables for users, accounts, sessions, verifications, the rate limit and `stage_invite` |
 | LAB-52 | Roles, grants and parameters per consumer; the runtime role reads and consumes invites but cannot create them |
 | LAB-53 | Tip check, migrate in one transaction, tip check again, apply; fail closed; the states after a partial run |

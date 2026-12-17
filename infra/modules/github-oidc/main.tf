@@ -8,6 +8,7 @@
 # Phase 1.3 adds the permissions that Terraform needs for the stage API (Lambda function, HTTP API,
 # log group, and read access plus iam:PassRole for the execution role). They name exact resources
 # and include no delete action. LAB-37 adds the ACM certificate and the custom domain of the API.
+# Phase 1.4 (LAB-50) adds the CloudWatch alarms of the API, without actions and without delete.
 
 locals {
   github_oidc_host = "token.actions.githubusercontent.com"
@@ -90,6 +91,9 @@ locals {
   api_gateway_arn_prefix = "arn:${local.partition}:apigateway:${local.region}::"
   certificate_arn_prefix = "arn:${local.partition}:acm:${local.region}:${local.account_id}:certificate"
   api_domain_arn         = "${local.api_gateway_arn_prefix}/domainnames/${var.api_domain_name}"
+
+  # Error alarms of the stage API (phase 1.4, LAB-50). The names are fixed in infra/envs/stage/alarms.tf.
+  api_alarm_arn_prefix = "arn:${local.partition}:cloudwatch:${local.region}:${local.account_id}:alarm:${var.api_name}-"
 }
 
 data "aws_iam_policy_document" "permissions" {
@@ -403,6 +407,46 @@ data "aws_iam_policy_document" "permissions" {
     effect    = "Allow"
     actions   = ["apigateway:PUT", "apigateway:AddCertificateToDomain", "apigateway:TagResource"]
     resources = ["${local.api_gateway_arn_prefix}/domainnames", local.api_domain_arn]
+  }
+
+  # LAB-50. Metric alarms whose names start with "<api_name>-". There is no cloudwatch:DeleteAlarms.
+  statement {
+    sid    = "ReadApiAlarms"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:ListTagsForResource",
+    ]
+    resources = ["${local.api_alarm_arn_prefix}*"]
+  }
+
+  # PutMetricAlarm creates and updates an alarm. cloudwatch:AlarmActions holds the actions of every
+  # state (ALARM, OK, INSUFFICIENT_DATA) in the CloudWatch guide. The alarms have no actions, so the
+  # key must be absent: CI can write an alarm that only changes state, never one that notifies or acts
+  # elsewhere (SNS, EC2, Auto Scaling, Systems Manager). scripts/test-stage-ci-policy.sh checks this
+  # statement on the rendered policy.
+  statement {
+    sid       = "WriteApiAlarms"
+    effect    = "Allow"
+    actions   = ["cloudwatch:PutMetricAlarm"]
+    resources = ["${local.api_alarm_arn_prefix}*"]
+
+    condition {
+      test     = "Null"
+      variable = "cloudwatch:AlarmActions"
+      values   = ["true"]
+    }
+  }
+
+  # PutMetricAlarm with the provider default tags also needs cloudwatch:TagResource.
+  statement {
+    sid    = "TagApiAlarms"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:TagResource",
+      "cloudwatch:UntagResource",
+    ]
+    resources = ["${local.api_alarm_arn_prefix}*"]
   }
 }
 

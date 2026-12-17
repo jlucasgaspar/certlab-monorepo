@@ -7,21 +7,19 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { stageInvite, user } from '../src/auth/schema';
-import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
+import {
+  catalogFingerprint,
+  type ColumnRow,
+  createTestDatabase,
+  runDatabaseTests,
+  type TestDatabase,
+} from './helpers/test-database';
 
 // Runs when CERTLAB_TEST_DATABASE_URL names a local PostgreSQL 18, and always in
 // CI (the `Test` job provides one). See "Database" in apps/api/README.md.
 
 const migrationsFolder = join(import.meta.dirname, '..', 'migrations');
 const authTables = ['account', 'rate_limit', 'session', 'stage_invite', 'user', 'verification'];
-
-interface ColumnRow {
-  table_name: string;
-  column_name: string;
-  data_type: string;
-  is_nullable: 'YES' | 'NO';
-  column_default: string | null;
-}
 
 /** Column name -> "type, null|not null[, default <expr>]" for one table. */
 function describeColumns(rows: ColumnRow[], table: string): Record<string, string> {
@@ -58,25 +56,7 @@ describe.skipIf(!runDatabaseTests)('auth schema on PostgreSQL', () => {
   const query = async <Row extends object>(text: string, values?: unknown[]) =>
     (await database.pool.query<Row>(text, values)).rows;
 
-  /** Catalog fingerprint of the public schema: tables, columns, constraints and indexes. */
-  const fingerprint = async () => ({
-    columns: await query<ColumnRow>(
-      `SELECT table_name, column_name, data_type, is_nullable, column_default
-         FROM information_schema.columns WHERE table_schema = 'public'
-        ORDER BY table_name, column_name`,
-    ),
-    constraints: await query<{ table_name: string; conname: string; definition: string }>(
-      `SELECT conrelid::regclass::text AS table_name, conname, pg_get_constraintdef(oid) AS definition
-         FROM pg_constraint
-        -- PostgreSQL 18 also lists NOT NULL here (contype 'n'); the columns cover it.
-        WHERE connamespace = 'public'::regnamespace AND contype <> 'n'
-        ORDER BY 1, 2`,
-    ),
-    indexes: await query<{ tablename: string; indexname: string; indexdef: string }>(
-      `SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
-        ORDER BY 1, 2`,
-    ),
-  });
+  const fingerprint = () => catalogFingerprint(database.pool);
 
   beforeAll(async () => {
     database = await createTestDatabase();

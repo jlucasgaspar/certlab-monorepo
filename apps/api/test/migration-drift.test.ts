@@ -24,4 +24,10 @@ describe('migration drift check', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('has changes that no migration holds');
   });
+
+  it('fails when drizzle-kit rejects a rename prompt and still exits with 0', () => {
+    const result = checkDrift('--schema', 'test/fixtures/renamed-auth-schema.ts');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('drizzle-kit generate wrote to stderr.');
+  });
 });
