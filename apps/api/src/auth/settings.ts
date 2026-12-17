@@ -10,6 +10,8 @@ export class SettingError extends Error {
   constructor(
     readonly setting: string,
     reason: 'missing' | 'invalid',
+    /** The type of the error that caused it, never its message. */
+    readonly causeType?: string,
   ) {
     super(`${setting} is ${reason === 'missing' ? 'not set' : 'invalid'}.`);
   }

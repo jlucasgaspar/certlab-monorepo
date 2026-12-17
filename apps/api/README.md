@@ -118,14 +118,12 @@ The mount is an explicit allowlist. Only these rows reach Better Auth; any other
 
 - These responses are Better Auth's and are not in the Certlab OpenAPI document. Their `message` is always English and ignores `Accept-Language`; clients map the stable upper-case `code` to their own translation keys. The application responses of `/auth/*` (its `404` and a `500` from an exception that escapes the handler) use the shared envelope and localization ([Errors](#errors)).
 - A failure that Better Auth handles itself, such as a database error, answers `500` with an empty body.
-- The `token` of the bodies is the session id. Without the bearer plugin, which is off, it opens no session: Better Auth reads only the session cookie, whose value is that id signed with the auth secret (tested in `test/auth.database.test.ts`).
+- The `token` of the bodies is the session id. Without the bearer plugin, which is off, it opens no session: Better Auth reads only the session cookie, whose value is that id signed with the auth secret. The bodies pass through unchanged, as the contract asks; `test/auth.database.test.ts` proves that the unsigned token, as a cookie or as an `Authorization: Bearer` header, gets no session.
 - Cookie-bearing mutations need a trusted `Origin`, and sign-up and sign-in reject an untrusted one. Better Auth 1.7.30 turns its origin and CSRF checks off when `NODE_ENV` is `test`; the configuration turns them on explicitly, so the tests exercise the stage behavior.
 
 ### Session and cookies
 
 Database sessions of 7 days, refreshed once a day of use, with no cookie cache, so a revoked session fails on the next request. Sign-out deletes the session row. The session cookie is host-only (no `Domain`), `HttpOnly`, `SameSite=Lax` and `Path=/`, named `<AUTH_COOKIE_PREFIX>.session_token`; with `AUTH_SECURE_COOKIES=true` it is also `Secure` and gets the `__Secure-` prefix. Better Auth reads the client IP only from the internal `x-certlab-client-ip` header, which LAB-56 sets from the API Gateway `sourceIp`; it never trusts `X-Forwarded-For`. The limiter is off until LAB-56.
-
-The bodies of sign-up, sign-in and get-session pass through unchanged, as the contract asks, and so they hold the session `token` that Better Auth 1.7.30 returns. That value alone does not authenticate: the cookie must carry it signed with `AUTH_SECRET`, and the bearer plugin is not installed. `test/auth.database.test.ts` proves that the unsigned token, as a cookie or as an `Authorization: Bearer` header, gets no session.
 
 ### Settings
 

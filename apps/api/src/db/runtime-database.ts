@@ -1,4 +1,4 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 
 import * as authSchema from '../auth/schema';
@@ -8,7 +8,12 @@ import { SettingError } from '../auth/settings';
 // with a pg pool, the driver with interactive transactions that the transactional Drizzle adapter
 // needs. The tests use the same driver against a disposable PostgreSQL.
 
-const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '::1']);
+
+/** Whether a host of a pg config (as `databaseConnection` returns it) is the local machine. */
+export function isLoopbackHost(host: string | undefined): boolean {
+  return loopbackHosts.has(host ?? '');
+}
 /** The only query parameters a URL may carry, each at most once. */
 const allowedParameters = new Set(['sslmode', 'channel_binding']);
 
@@ -26,6 +31,7 @@ export function databaseConnection(value: string, setting: string): pg.PoolConfi
     throw invalid();
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  const host = hostname === '[::1]' ? '::1' : hostname;
   const database = decodeURIComponent(url.pathname.slice(1));
   const names = [...url.searchParams.keys()];
   const sslmode = url.searchParams.get('sslmode');
@@ -40,7 +46,7 @@ export function databaseConnection(value: string, setting: string): pg.PoolConfi
     url.hash !== '' ||
     names.some((name) => !allowedParameters.has(name)) ||
     new Set(names).size !== names.length ||
-    (!loopbackHosts.has(hostname) && !['require', 'verify-full'].includes(sslmode ?? '')) ||
+    (!isLoopbackHost(host) && !['require', 'verify-full'].includes(sslmode ?? '')) ||
     (channelBinding !== null && channelBinding !== 'require')
   ) {
     throw invalid();
@@ -48,7 +54,7 @@ export function databaseConnection(value: string, setting: string): pg.PoolConfi
   const password = decodeURIComponent(url.password);
 
   return {
-    host: hostname === '[::1]' ? '::1' : hostname,
+    host,
     port: url.port === '' ? 5432 : Number(url.port),
     user: decodeURIComponent(url.username),
     password: password === '' ? undefined : password,
@@ -60,11 +66,12 @@ export function databaseConnection(value: string, setting: string): pg.PoolConfi
 
 export interface RuntimeDatabase {
   pool: pg.Pool;
-  db: ReturnType<typeof createDrizzle>;
+  db: NodePgDatabase<typeof authSchema>;
 }
 
-function createDrizzle(pool: pg.Pool) {
-  return drizzle({ client: pool, schema: authSchema });
+/** The Drizzle client of the runtime on a pool; the tests use it on a disposable database. */
+export function runtimeDatabaseOn(pool: pg.Pool): RuntimeDatabase {
+  return { pool, db: drizzle({ client: pool, schema: authSchema }) };
 }
 
 /**
@@ -76,5 +83,5 @@ export function createRuntimeDatabase(config: pg.PoolConfig): RuntimeDatabase {
   // An idle connection that the server closes is reported here; without a listener the process
   // would crash with the text of the driver. The next query opens a new connection.
   pool.on('error', () => undefined);
-  return { pool, db: createDrizzle(pool) };
+  return runtimeDatabaseOn(pool);
 }

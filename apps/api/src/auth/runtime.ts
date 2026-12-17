@@ -1,19 +1,13 @@
 import { createRuntimeDatabase, databaseConnection } from '../db/runtime-database';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
-import { createAuth, type Auth } from './auth';
+import { createAuth } from './auth';
 import type { AuthMount } from './routes';
 import { readAuthEnabled, readAuthSettings, SettingError, type Environment } from './settings';
 
 // Startup of auth in an entry point. With `AUTH_ENABLED=false` nothing is read: no secret, no
 // database, and `/auth/*` stays unmounted. With `true`, every required setting and secret must be
 // present, or the startup fails with one log line that names the setting, never its value.
-
-/** Secrets of auth, which each entry point reads from its own source (SSM in stage). */
-export interface AuthSecrets {
-  authSecret: string;
-  databaseUrl: string;
-}
 
 /**
  * Reads one secret. `setting` is the name of the setting that the caller resolves (for example the
@@ -31,14 +25,13 @@ async function readSecret(read: SecretReader, setting: string): Promise<string> 
   } catch (error) {
     if (error instanceof SettingError) throw error;
     // The cause (for example a missing parameter or a denied read) keeps only its type.
-    throw Object.assign(new SettingError(setting, 'missing'), { causeType: errorTypeOf(error) });
+    throw new SettingError(setting, 'missing', errorTypeOf(error));
   }
   if (value === undefined || value === '') throw new SettingError(setting, 'missing');
   return value;
 }
 
 export interface LoadedAuth {
-  auth: Auth;
   mount: AuthMount;
   close: () => Promise<void>;
 }
@@ -69,13 +62,12 @@ export async function loadAuth({
     const auth = createAuth({ settings, secret: authSecret, database, logger });
 
     return {
-      auth,
       mount: { trustedOrigins: settings.trustedOrigins, handler: auth.handler },
       close: () => database.pool.end(),
     };
   } catch (error) {
     if (error instanceof SettingError) {
-      const { causeType } = error as SettingError & { causeType?: string };
+      const { causeType } = error;
       logger.error(
         { setting: error.setting, ...(causeType === undefined ? {} : { errorType: causeType }) },
         'auth startup failed: a required setting is missing or invalid',

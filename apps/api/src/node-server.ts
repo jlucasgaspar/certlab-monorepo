@@ -18,7 +18,7 @@ export function startNodeServer(
   return new Promise((resolve, reject) => {
     const server = serve(
       {
-        fetch: createApp({ docs: true, ...(auth === undefined ? {} : { auth }) }).fetch,
+        fetch: createApp({ docs: true, auth }).fetch,
         port,
         hostname,
       },

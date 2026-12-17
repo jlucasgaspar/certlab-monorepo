@@ -31,7 +31,7 @@ export function createHandler(logger?: Logger, auth?: AuthMount) {
   return handle(
     createApp({
       ...(logger === undefined ? {} : { logger }),
-      ...(auth === undefined ? {} : { auth }),
+      auth,
       readPlatformIds: readLambdaIds,
     }),
   );

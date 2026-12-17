@@ -5,10 +5,10 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 
 import { createApp } from '../../src/app';
+import { inviteHeader } from '../../src/auth/admission';
 import { createAuth } from '../../src/auth/auth';
-import * as authSchema from '../../src/auth/schema';
 import type { AuthSettings } from '../../src/auth/settings';
-import type { RuntimeDatabase } from '../../src/db/runtime-database';
+import { runtimeDatabaseOn } from '../../src/db/runtime-database';
 import type { Logger } from '../../src/observability/logger';
 import type { TestDatabase } from './test-database';
 
@@ -23,7 +23,7 @@ export const testSettings: AuthSettings = {
   secureCookies: true,
 };
 
-export const trustedOrigin = 'https://web.certlab.test';
+export const trustedOrigin = defined(testSettings.trustedOrigins[0], 'a trusted origin');
 export const untrustedOrigin = 'https://evil.certlab.test';
 
 /** Test secrets of 43 characters, random per run. Never a value of an environment. */
@@ -38,10 +38,6 @@ export async function migrateTestDatabase(database: TestDatabase) {
   });
 }
 
-export function runtimeDatabaseOf(database: TestDatabase): RuntimeDatabase {
-  return { pool: database.pool, db: drizzle({ client: database.pool, schema: authSchema }) };
-}
-
 export interface HarnessOptions {
   logger: Logger;
   secret?: string;
@@ -52,7 +48,7 @@ export function createAuthApp(database: TestDatabase, options: HarnessOptions) {
   const auth = createAuth({
     settings: testSettings,
     secret: options.secret ?? testSecret,
-    database: runtimeDatabaseOf(database),
+    database: runtimeDatabaseOn(database.pool),
     logger: options.logger,
     ...(options.transaction === undefined ? {} : { transaction: options.transaction }),
   });
@@ -84,7 +80,7 @@ export async function call(
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(cookie === undefined ? {} : { Cookie: cookie }),
       ...(origin === '' ? {} : { Origin: origin }),
-      ...(invite === undefined ? {} : { 'X-Certlab-Invite': invite }),
+      ...(invite === undefined ? {} : { [inviteHeader]: invite }),
       ...headers,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

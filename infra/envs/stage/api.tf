@@ -15,15 +15,18 @@ locals {
   # does not exist yet. infra/envs/stage/tests/imports-known.tftest.hcl guards this.
   api_log_group_arn = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.api_name}"
 
+  # ARN prefix of the SSM parameters below; a parameter name starts with `/`.
+  ssm_parameter_arn_prefix = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter"
+
   # Runtime connection URL of the stage database, a SecureString that the maintainer creates (phase
   # 1.4, LAB-52; docs/neon-stage-runbook.md#database-roles). Built from names for the same reason.
   runtime_url_parameter_name = "/certlab/stage/database/runtime-url"
-  runtime_url_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.runtime_url_parameter_name}"
+  runtime_url_parameter_arn  = "${local.ssm_parameter_arn_prefix}${local.runtime_url_parameter_name}"
 
   # Better Auth secret of stage, a SecureString that the maintainer creates and rotates (LAB-54;
   # docs/auth-contract.md#roll-back). Built from names for the same reason.
   auth_secret_parameter_name = "/certlab/stage/auth/secret"
-  auth_secret_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.auth_secret_parameter_name}"
+  auth_secret_parameter_arn  = "${local.ssm_parameter_arn_prefix}${local.auth_secret_parameter_name}"
 
   # Non-secret auth settings of the function (docs/auth-contract.md#configuration-per-environment).
   # The function reads them at cold start; secrets stay in SSM and only their names are here.

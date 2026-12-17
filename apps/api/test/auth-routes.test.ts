@@ -1,12 +1,11 @@
 import { errorEnvelopeSchema } from '@certlab/contracts/errors';
-import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app';
 import { createAuth } from '../src/auth/auth';
 import { authRouteMatrix, disabledLibraryPaths } from '../src/auth/routes';
-import * as authSchema from '../src/auth/schema';
+import { runtimeDatabaseOn } from '../src/db/runtime-database';
 import { testSecret, testSettings, trustedOrigin, untrustedOrigin } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
 
@@ -91,7 +90,7 @@ describe('the /auth/* allowlist', () => {
     const auth = createAuth({
       settings: testSettings,
       secret: testSecret,
-      database: { pool, db: drizzle({ client: pool, schema: authSchema }) },
+      database: runtimeDatabaseOn(pool),
       logger: captureLogs().logger,
     });
     const enabled = new Set<string>(authRouteMatrix.map((row) => row.path));

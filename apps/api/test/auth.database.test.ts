@@ -52,9 +52,7 @@ async function signUp(app: ReturnType<typeof createAuthApp>['app'], email: strin
     invite: token,
   });
   expect(response.status).toBe(200);
-  const cookie = sessionCookie(response);
-  expect(cookie).toBeDefined();
-  return defined(cookie, 'a session cookie');
+  return defined(sessionCookie(response), 'a session cookie');
 }
 
 describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => {

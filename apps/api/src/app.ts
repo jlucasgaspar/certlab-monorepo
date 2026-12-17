@@ -27,7 +27,7 @@ export interface AppOptions {
    * Better Auth and the CORS of `/auth/*`, when `AUTH_ENABLED` is `true`. Without it, `/auth/*`
    * has no route and no CORS, so every request there, a preflight included, answers the 404.
    */
-  auth?: AuthMount;
+  auth?: AuthMount | undefined;
 }
 
 export interface AppEnv {
