@@ -342,7 +342,7 @@ Both sequences end with the checks of pieces 2 to 4 in the [table](#domain-piece
 
 - **Pull requests and forks** never run this workflow (see [Rules preserved](#rules-preserved-from-the-existing-pipeline)). The job also checks `github.ref`.
 - **Order of runs.** The concurrency group `stage-terraform` runs one at a time, never cancels a running one, and, with `queue: max`, keeps every waiting run (up to 100) in the order in which each started waiting, so a dispatch or a re-run never replaces a waiting push run. That order is not the order of the pushes, so a re-run of an older run, or a run that planned while a newer commit was merged, could still apply older code over a newer deploy. Right before the apply, the step `Check that the revision is still the tip of main` reads the tip of `main`. When it is not the commit of the run, a push run skips the apply and the smoke test with a warning and `Not applied: superseded by <commit>` in the summary; confirm that the run of that newer commit deployed it. A manual dispatch fails. When the tip of `main` cannot be read, the run fails on any event. The check and the apply happen back to back in the same run, and no other run can apply in between.
-- **Re-runs.** A re-run builds and plans the commit of that run, so it applies only while that commit is still the tip of `main`. To deploy again without a new commit, dispatch from `main`: first without apply, then with apply and the digest of that plan. A commit pushed with `[skip ci]` starts no run, so it is deployed only by the next push or by a dispatch.
+- **Re-runs.** A re-run builds and plans the commit of that run, so it applies only while that commit is still the tip of `main`. To deploy again without a new commit, dispatch from `main`: first without apply, then with apply and the digest of that plan. A commit pushed with `[skip ci]` starts no run, so it is deployed only by the next push or by a dispatch. Never re-run a run of a commit older than a merge that added resources to the state, such as the LAB-50 alarms: its plan, printed before the tip check and the guard, proposes removing them with the redaction of that older commit, which does not know their values (the alarm `ApiId` dimension). Dispatch from `main` instead.
 - **Which revision is live.** The run name and the job summary show the commit (`Revision`), the event and whether the run applied. The summary never contains the URL. After a passing smoke test, the summary adds `Smoke test: pass`.
 
 ### Reviewed plan digest
@@ -629,6 +629,8 @@ The four alarms are instances of one `for_each` resource, and a `removed` block 
      }
    }
    ```
+
+   In the same change, drop each assert in `infra/envs/stage/tests/alarms.tftest.hcl` that names the forgotten key (for `lambda-duration`, the `threshold == 8000` assert) and keep the asserts over `values(aws_cloudwatch_metric_alarm.api)`, so the `Terraform` CI check still covers the other three alarms. Otherwise `terraform test` fails with `Invalid index`.
 
 2. Then follow steps 2 to 4 of [Forget a resource](#forget-a-resource). The reviewed plan shows `aws_cloudwatch_metric_alarm.forgotten_lambda_duration` as `forget`, moved from `aws_cloudwatch_metric_alarm.api["lambda-duration"]`, the other three alarms with no change, and `0 to destroy`. The alarm stays in AWS, and the CI policy does not change.
 3. A later pull request may drop the two blocks once every state that held the alarm has applied them.
