@@ -120,6 +120,25 @@ export async function withoutSessionToken(response: Response): Promise<Response>
   });
 }
 
+/**
+ * The origin rule of docs/auth-contract.md ("Origins"), applied before the handler on every
+ * mutation: an `Origin` must be one of the trusted origins, and a request with a cookie must carry
+ * one. Better Auth 1.7.30 also trusts its own `baseURL` and falls back to `Referer` when `Origin` is
+ * missing; this check does not. It answers with the codes of the library, whose own checks stay on.
+ */
+export function rejectedOrigin(request: Request, trustedOrigins: readonly string[]) {
+  if (request.method !== 'POST') return undefined;
+  const origin = request.headers.get('Origin');
+  if (origin === null || origin === '' || origin === 'null') {
+    return request.headers.has('Cookie')
+      ? { code: 'MISSING_OR_NULL_ORIGIN', message: 'Missing or null Origin' }
+      : undefined;
+  }
+  return trustedOrigins.includes(origin)
+    ? undefined
+    : { code: 'INVALID_ORIGIN', message: 'Invalid origin' };
+}
+
 export interface AuthMount {
   trustedOrigins: readonly string[];
   /** The Better Auth handler, `auth.handler`. */
@@ -136,10 +155,11 @@ export function createAuthRoutes(mount: AuthMount) {
   const pattern = `${authBasePath}/*`;
   const routes = withValidationHooks(new OpenAPIHono());
   routes.use(pattern, authCors(mount.trustedOrigins));
-  routes.on(['GET', 'POST'], pattern, async (c) =>
-    isAllowedAuthRoute(c.req.method, c.req.path)
-      ? withoutSessionToken(await mount.handler(c.req.raw))
-      : errorResponse(c, 404, 'not_found'),
-  );
+  routes.on(['GET', 'POST'], pattern, async (c) => {
+    if (!isAllowedAuthRoute(c.req.method, c.req.path)) return errorResponse(c, 404, 'not_found');
+    const rejection = rejectedOrigin(c.req.raw, mount.trustedOrigins);
+    if (rejection !== undefined) return c.json(rejection, 403);
+    return withoutSessionToken(await mount.handler(c.req.raw));
+  });
   return routes;
 }

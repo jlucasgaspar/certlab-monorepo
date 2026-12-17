@@ -120,10 +120,14 @@ const unboundMessage =
  * or no authentication, and it accepts AuthenticationOk without the final SCRAM message. As libpq
  * does, a fallback fails before the password leaves the client. Returns whether the server completed
  * the exchange with channel binding, its signature verified, which the caller checks after connect.
+ * `unbound` builds the error of a refusal; the runtime database passes its own.
  */
-export function requireChannelBinding(client: pg.Client): () => boolean {
+export function requireChannelBinding(
+  client: pg.Client,
+  unbound: () => Error = () => new MigrationStepError(unboundMessage),
+): () => boolean {
   const handlers = client as unknown as AuthenticationHandlers;
-  const refuse = () => handlers.connection.emit('error', new MigrationStepError(unboundMessage));
+  const refuse = () => handlers.connection.emit('error', unbound());
   const startSasl = handlers._handleAuthSASL.bind(client);
   const finishSasl = handlers._handleAuthSASLFinal.bind(client);
   // An object, so the check after connect reads what the handler set.

@@ -6,7 +6,13 @@ import { createApp } from '../src/app';
 import { createAuth } from '../src/auth/auth';
 import { authRouteMatrix, disabledLibraryPaths, withoutSessionToken } from '../src/auth/routes';
 import { runtimeDatabaseOn } from '../src/db/runtime-database';
-import { testSecret, testSettings, trustedOrigin, untrustedOrigin } from './helpers/auth-harness';
+import {
+  setsCacheCookie,
+  testSecret,
+  testSettings,
+  trustedOrigin,
+  untrustedOrigin,
+} from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
 
 // The mount of /auth/* (docs/auth-contract.md, "Route matrix" and "CORS"), with a stand-in for the
@@ -231,5 +237,52 @@ describe('the session token of the bodies', () => {
     ],
   ])('passes %s through unchanged', async (_case, original) => {
     expect(await withoutSessionToken(original)).toBe(original);
+  });
+});
+
+describe('the check for the session cache cookie', () => {
+  const headers = (...cookies: string[]) => {
+    const result = new Headers();
+    for (const cookie of cookies) result.append('Set-Cookie', cookie);
+    return result;
+  };
+
+  it.each([
+    ['whole', '__Secure-certlab-test.session_data=eyJhbGciOi; Path=/; HttpOnly'],
+    ['in parts', '__Secure-certlab-test.session_data.0=any-value; Path=/; HttpOnly'],
+    ['without a prefix', 'session_data.1=; Path=/'],
+  ])('finds a cache cookie %s, whatever its value', (_case, cookie) => {
+    expect(
+      setsCacheCookie(headers('__Secure-certlab-test.session_token=abc.def; Path=/', cookie)),
+    ).toBe(true);
+  });
+
+  it('finds none in the session cookie alone', () => {
+    expect(
+      setsCacheCookie(headers('__Secure-certlab-test.session_token=session_data; Path=/')),
+    ).toBe(false);
+  });
+});
+
+describe('the origin rule before the handler', () => {
+  it.each([
+    ['a POST with a cookie and no Origin', 'POST', { Cookie: 'a=1' }, 403],
+    ['a POST from an untrusted Origin', 'POST', { Origin: untrustedOrigin }, 403],
+    [
+      'a POST from the trusted Origin with a cookie',
+      'POST',
+      { Origin: trustedOrigin, Cookie: 'a=1' },
+      200,
+    ],
+    ['a POST without a cookie or an Origin', 'POST', {}, 200],
+    ['a GET with a cookie and no Origin', 'GET', { Cookie: 'a=1' }, 200],
+  ])('answers %s', async (_case, method, headers, status) => {
+    const { app, handler } = appWithHandler();
+    const path = method === 'GET' ? '/auth/get-session' : '/auth/sign-out';
+
+    const response = await app.request(path, { method, headers });
+
+    expect(response.status).toBe(status);
+    expect(handler).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
   });
 });

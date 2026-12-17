@@ -7,9 +7,7 @@
 // never prints the URL, the email or a text of the server or of the driver.
 // See apps/api/README.md#stage-invites.
 
-import pg from 'pg';
-
-import { databaseConnection } from '../db/runtime-database';
+import { createDatabaseClient, databaseConnection } from '../db/runtime-database';
 import { errorTypeOf } from '../http/thrown-values';
 import { InvalidInviteEmailError, issueInvite } from './invites';
 import { SettingError } from './settings';
@@ -23,7 +21,7 @@ async function main() {
   if (url === undefined || url === '')
     throw new SettingError('CERTLAB_INVITE_DATABASE_URL', 'missing');
 
-  const client = new pg.Client(databaseConnection(url, 'CERTLAB_INVITE_DATABASE_URL'));
+  const client = createDatabaseClient(databaseConnection(url, 'CERTLAB_INVITE_DATABASE_URL'));
   client.on('error', () => undefined);
   await client.connect();
   try {

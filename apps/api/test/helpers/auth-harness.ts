@@ -100,3 +100,13 @@ export function defined<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`Expected ${what}.`);
   return value;
 }
+
+/**
+ * Whether the headers set the session cache cookie (D4: no cookie cache), by name and whatever its
+ * value: whole (`<prefix>.session_data`) or split in parts (`<prefix>.session_data.0`, ...).
+ */
+export function setsCacheCookie(headers: Headers): boolean {
+  return headers
+    .getSetCookie()
+    .some((value) => /(?:^|\.)session_data(?:\.\d+)?$/.test(value.split('=')[0]?.trim() ?? ''));
+}

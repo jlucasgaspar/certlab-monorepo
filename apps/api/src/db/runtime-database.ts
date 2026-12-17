@@ -3,6 +3,7 @@ import pg from 'pg';
 
 import * as authSchema from '../auth/schema';
 import { SettingError } from '../auth/settings';
+import { requireChannelBinding } from './migration-url';
 
 // The runtime database of the API (docs/auth-contract.md, "Database transactions"): node-postgres
 // with a pg pool, the driver with interactive transactions that the transactional Drizzle adapter
@@ -64,6 +65,71 @@ export function databaseConnection(value: string, setting: string): pg.PoolConfi
   };
 }
 
+/** A connection that `channel_binding=require` refused: the server did not complete SCRAM-SHA-256-PLUS. */
+export class ChannelBindingRequiredError extends Error {
+  override name = 'ChannelBindingRequiredError';
+
+  constructor() {
+    super(
+      'The server did not authenticate with channel binding (SCRAM-SHA-256-PLUS), which channel_binding=require of the database URL requires.',
+    );
+  }
+}
+
+type ConnectCallback = ((err: Error) => void) | ((err: null, client: pg.Client) => void);
+
+/**
+ * A pg client for a URL with `channel_binding=require`. pg 8 only prefers channel binding, so the
+ * rule of the migrator applies (`requireChannelBinding`): a fallback fails before the password
+ * leaves the client, and a connection is handed out only after a completed SCRAM-SHA-256-PLUS
+ * exchange; any other is closed. Works for `connect()` and for the callback form that pg.Pool uses.
+ */
+export class ChannelBoundClient extends pg.Client {
+  readonly #bound: () => boolean;
+
+  constructor(config?: pg.ClientConfig) {
+    super(config);
+    this.#bound = requireChannelBinding(this, () => new ChannelBindingRequiredError());
+  }
+
+  override connect(): Promise<pg.Client>;
+  override connect(callback: ConnectCallback): void;
+  override connect(callback?: ConnectCallback): Promise<pg.Client> | undefined {
+    const connected = this.#connectBound();
+    if (callback === undefined) return connected;
+    connected.then(
+      (client) => {
+        (callback as (err: null, client: pg.Client) => void)(null, client);
+      },
+      (error: unknown) => {
+        (callback as (err: Error) => void)(error as Error);
+      },
+    );
+    return undefined;
+  }
+
+  async #connectBound(): Promise<pg.Client> {
+    try {
+      await super.connect();
+    } catch (error) {
+      await this.end().catch(() => undefined);
+      throw error;
+    }
+    if (!this.#bound()) {
+      await this.end().catch(() => undefined);
+      throw new ChannelBindingRequiredError();
+    }
+    return this;
+  }
+}
+
+/** A client for one command, such as the invite command, with the channel binding rule above. */
+export function createDatabaseClient(config: pg.ClientConfig): pg.Client {
+  return config.enableChannelBinding === true
+    ? new ChannelBoundClient(config)
+    : new pg.Client(config);
+}
+
 export interface RuntimeDatabase {
   pool: pg.Pool;
   db: NodePgDatabase<typeof authSchema>;
@@ -79,7 +145,12 @@ export function runtimeDatabaseOn(pool: pg.Pool): RuntimeDatabase {
  * small pool is enough; connections are reused across warm invocations.
  */
 export function createRuntimeDatabase(config: pg.PoolConfig): RuntimeDatabase {
-  const pool = new pg.Pool({ max: 2, idleTimeoutMillis: 30_000, ...config });
+  const pool = new pg.Pool({
+    max: 2,
+    idleTimeoutMillis: 30_000,
+    ...config,
+    ...(config.enableChannelBinding === true ? { Client: ChannelBoundClient } : {}),
+  });
   // An idle connection that the server closes is reported here; without a listener the process
   // would crash with the text of the driver. The next query opens a new connection.
   pool.on('error', () => undefined);

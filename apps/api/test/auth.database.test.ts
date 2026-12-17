@@ -11,6 +11,9 @@ import {
   rotatedSecret,
   sessionCookie,
   sessionCookieName,
+  setsCacheCookie,
+  testSettings,
+  trustedOrigin,
   untrustedOrigin,
 } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
@@ -43,6 +46,23 @@ async function inviteState(email: string) {
 
 function signUpBody(email: string) {
   return { name: 'Tester', email, password };
+}
+
+/** The session rows of the user with this email. */
+async function sessionRows(email: string) {
+  const { rows } = await database.pool.query<{ token: string; expires_at: Date }>(
+    `SELECT s.token, s.expires_at FROM session s JOIN "user" u ON u.id = s.user_id WHERE u.email = $1`,
+    [email],
+  );
+  return rows;
+}
+
+/** The session token that a `name=value` session cookie carries: the value is `<token>.<signature>`. */
+function tokenOf(cookie: string) {
+  return defined(
+    decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)).split('.')[0],
+    'the session token',
+  );
 }
 
 async function signUp(app: ReturnType<typeof createAuthApp>['app'], email: string) {
@@ -93,9 +113,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       expect(header).toMatch(/; Max-Age=604800; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
       expect(header).not.toMatch(/domain=/i);
       // No cookie cache (D4).
-      expect(
-        response.headers.getSetCookie().some((value) => value.includes('session_data=x')),
-      ).toBe(false);
+      expect(setsCacheCookie(response.headers)).toBe(false);
     });
 
     it.each([
@@ -185,9 +203,10 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
       /**
        * Consumes a fresh invite, then fails the user insert in the same transaction with an
-       * injected database error, and reports what stayed.
+       * injected database error, and reports what stayed. Without an argument the app uses the
+       * default of createAuth, the one the runtime uses; only the negative control passes `false`.
        */
-      async function failAfterConsumption(transaction: boolean) {
+      async function failAfterConsumption(transaction?: false) {
         await database.pool.query('DELETE FROM stage_invite WHERE email = $1', [email]);
         const { token } = await issueInvite(database.pool, email);
         await database.pool.query(`
@@ -197,7 +216,10 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
             FOR EACH ROW EXECUTE FUNCTION test_fail_user_insert();
         `);
         try {
-          const { app: subject } = createAuthApp(database, { logger: logs.logger, transaction });
+          const { app: subject } = createAuthApp(database, {
+            logger: logs.logger,
+            ...(transaction === undefined ? {} : { transaction }),
+          });
           const response = await call(subject, 'POST', '/auth/sign-up/email', {
             body: signUpBody(email),
             invite: token,
@@ -219,8 +241,8 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       const rolledBack = (result: { users: number; inviteConsumed: boolean | undefined }) =>
         result.users === 0 && result.inviteConsumed === false;
 
-      it('rolls the invite consumption back with the transactional adapter', async () => {
-        const result = await failAfterConsumption(true);
+      it('rolls the invite consumption back with the default of the runtime', async () => {
+        const result = await failAfterConsumption();
 
         expect(result.status).toBe(422);
         expect(rolledBack(result)).toBe(true);
@@ -245,6 +267,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       const ok = await call(app, 'POST', '/auth/sign-in/email', { body: { email, password } });
       expect(ok.status).toBe(200);
       expect(sessionCookie(ok)).toBeDefined();
+      expect(setsCacheCookie(ok.headers)).toBe(false);
 
       for (const body of [
         { email, password: 'not-the-password' },
@@ -329,6 +352,130 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       const after = await call(app, 'GET', '/auth/get-session', { cookie, origin: '' });
       expect(await after.json()).toBeNull();
     });
+
+    it('answers an error and keeps the session when the revocation fails, then revokes on a retry', async () => {
+      const email = 'signout-failure@example.test';
+      const cookie = await signUp(app, email);
+      await database.pool.query(`
+        CREATE FUNCTION test_fail_session_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'injected failure'; END $$;
+        CREATE TRIGGER test_fail_session_delete BEFORE DELETE ON session
+          FOR EACH ROW EXECUTE FUNCTION test_fail_session_delete();
+      `);
+      let failed: Response;
+      try {
+        failed = await call(app, 'POST', '/auth/sign-out', { cookie });
+      } finally {
+        await database.pool.query(`
+          DROP TRIGGER test_fail_session_delete ON session;
+          DROP FUNCTION test_fail_session_delete();
+        `);
+      }
+
+      // A sanitized error, the cookie kept and the session still valid: the client can repeat.
+      expect(failed.status).toBe(500);
+      expect(await failed.text()).toBe('');
+      expect(failed.headers.getSetCookie()).toEqual([]);
+      expect(await sessionRows(email)).toHaveLength(1);
+      const still = await call(app, 'GET', '/auth/get-session', { cookie, origin: '' });
+      expect(await still.json()).not.toBeNull();
+
+      const retry = await call(app, 'POST', '/auth/sign-out', { cookie });
+      expect(retry.status).toBe(200);
+      expect(
+        retry.headers.getSetCookie().find((value) => value.startsWith(`${sessionCookieName}=`)),
+      ).toMatch(/^__Secure-certlab-test\.session_token=; Max-Age=0;/);
+      expect(await sessionRows(email)).toEqual([]);
+      const after = await call(app, 'GET', '/auth/get-session', { cookie, origin: '' });
+      expect(await after.json()).toBeNull();
+    });
+
+    it('applies the trusted origins before the handler, where the library is wider', async () => {
+      const email = 'origin-policy@example.test';
+      const cookie = await signUp(app, email);
+
+      // Better Auth 1.7.30 alone trusts its own baseURL, and falls back to Referer without Origin.
+      for (const [origin, headers, code] of [
+        [testSettings.baseURL, {}, 'INVALID_ORIGIN'],
+        ['', { Referer: `${trustedOrigin}/` }, 'MISSING_OR_NULL_ORIGIN'],
+        ['null', {}, 'MISSING_OR_NULL_ORIGIN'],
+      ] as const) {
+        const response = await call(app, 'POST', '/auth/sign-out', { cookie, origin, headers });
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({
+          code,
+          message: code === 'INVALID_ORIGIN' ? 'Invalid origin' : 'Missing or null Origin',
+        });
+        expect(response.headers.getSetCookie()).toEqual([]);
+      }
+      expect(await sessionRows(email)).toHaveLength(1);
+
+      // The trusted origin passes, and the checks of the library stay on behind the mount.
+      const { auth } = createAuthApp(database, { logger: logs.logger });
+      const direct = await auth.handler(
+        new Request(`${testSettings.baseURL}/auth/sign-out`, {
+          method: 'POST',
+          headers: { Cookie: cookie, Origin: untrustedOrigin },
+        }),
+      );
+      expect(direct.status).toBe(403);
+      expect(await direct.json()).toEqual({ code: 'INVALID_ORIGIN', message: 'Invalid origin' });
+      const allowed = await call(app, 'POST', '/auth/sign-out', { cookie });
+      expect(allowed.status).toBe(200);
+      expect(await sessionRows(email)).toEqual([]);
+    });
+
+    it.each([
+      ['omitted', undefined],
+      ['true', true],
+      ['false', false],
+    ])(
+      'gives a 7-day session that refreshes with rememberMe %s, on sign-up and sign-in',
+      async (name, rememberMe) => {
+        const email = `remember-${name}@example.test`;
+        const option = rememberMe === undefined ? {} : { rememberMe };
+        const { token } = await issueInvite(database.pool, email);
+        const signedUp = await call(app, 'POST', '/auth/sign-up/email', {
+          body: { ...signUpBody(email), ...option },
+          invite: token,
+        });
+        const signedIn = await call(app, 'POST', '/auth/sign-in/email', {
+          body: { email, password, ...option },
+        });
+
+        for (const response of [signedUp, signedIn]) {
+          expect(response.status).toBe(200);
+          // A persistent cookie of 7 days, and no `dont_remember` cookie that stops the refresh.
+          expect(
+            response.headers
+              .getSetCookie()
+              .find((value) => value.startsWith(`${sessionCookieName}=`)),
+          ).toMatch(/; Max-Age=604800;/);
+          expect(
+            response.headers
+              .getSetCookie()
+              .some((value) => (value.split('=')[0] ?? '').includes('dont_remember')),
+          ).toBe(false);
+        }
+        const rows = await sessionRows(email);
+        expect(rows).toHaveLength(2);
+        for (const row of rows) {
+          expect(row.expires_at.getTime() - Date.now()).toBeGreaterThan(7 * day - 60_000);
+        }
+
+        // Used two days after the last refresh, the session slides to 7 days from now.
+        const cookie = defined(sessionCookie(signedIn), 'a session cookie');
+        await database.pool.query(`UPDATE session SET expires_at = $2 WHERE token = $1`, [
+          tokenOf(cookie),
+          new Date(Date.now() + 5 * day),
+        ]);
+        await call(app, 'GET', '/auth/get-session', { cookie, origin: '' });
+        const refreshed = (await sessionRows(email)).find((row) => row.token === tokenOf(cookie));
+        expect(defined(refreshed, 'the session').expires_at.getTime()).toBeGreaterThan(
+          Date.now() + 7 * day - 60_000,
+        );
+      },
+    );
 
     it('rejects a cookie-bearing mutation without a trusted Origin', async () => {
       const email = 'origin@example.test';
