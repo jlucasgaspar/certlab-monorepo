@@ -178,7 +178,7 @@ made by `@reviewer-certlab`
 
 ### Author reply template
 
-After the push that addresses a finding, the author replies in the original conversation with the new SHA and the evidence of the checks, and leaves the conversation open. Only the reviewer resolves it, after verifying the fix on the new SHA. When the author does not fix a finding, the reply gives the reason and the conversation stays open for the maintainer.
+After the push that addresses a finding, the author replies in the original conversation with the new SHA and the evidence of the checks, and leaves the conversation open. The reviewer resolves it after verifying the fix on the new SHA. When the author does not fix a finding, the reply gives the reason and the conversation stays open for the maintainer. When the maintainer accepts a documented exception, the conversation records the reason as an exception and the maintainer resolves it.
 
 ```markdown
 made by `@dev-certlab`
@@ -201,7 +201,7 @@ made by `@dev-certlab`
 
 ## Verify the fix
 
-The author replies in the original conversation with the fix, its SHA, and the evidence of the checks, and leaves the conversation open. After the independent pass on the new head, check each reported fix against the earlier finding. Cover every relevant finding from earlier rounds, including conversations already marked as resolved, so a partial fix cannot drop out of the review. Rerun the relevant validation before resolving a conversation. The reviewer resolves it only after the fix is verified on the new SHA or the maintainer accepts a documented exception. When a blocker persists, keep the conversation open, reply there with the evidence, and list it in the next round summary. When a resolved conversation hides a blocker that persists, ask the maintainer to reopen it. Record the result in the next round summary against the latest SHA. Official approval and merge remain with the maintainer.
+The author replies in the original conversation with the fix, its SHA, and the evidence of the checks, and leaves the conversation open. After the independent pass on the new head, check each reported fix against the earlier finding. Cover every relevant finding from earlier rounds, including conversations already marked as resolved, so a partial fix cannot drop out of the review. Rerun the relevant validation before resolving a conversation. The reviewer resolves it only after the fix is verified on the new SHA. When the maintainer accepts a documented exception, record the reason as an exception in the conversation and in the next round summary, and leave the conversation for the maintainer to resolve. When a blocker persists, keep the conversation open, reply there with the evidence, and list it in the next round summary. When a resolved conversation hides a blocker that persists, ask the maintainer to reopen it. Record the result in the next round summary against the latest SHA. Official approval and merge remain with the maintainer.
 
 ## Optional focused pass with Codex
 
