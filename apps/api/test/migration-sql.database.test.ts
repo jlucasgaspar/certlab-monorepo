@@ -3,55 +3,69 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { pushSchema } from 'drizzle-kit/api';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import * as schema from '../src/auth/schema';
-import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
+import { catalogFingerprint, createTestDatabase, runDatabaseTests } from './helpers/test-database';
 
 // `db:check` compares the schema with the migration snapshots, never with the SQL that the
-// migrator runs. This test applies the committed SQL to an empty database and asks drizzle-kit
-// for the statements that would bring that database to the schema: there must be none.
+// migrator runs. This test builds one empty database from the committed SQL and another one
+// straight from the schema, and compares their PostgreSQL catalogs: columns, constraint
+// definitions (CHECK expressions included) and index definitions.
 
 const migrationsFolder = join(import.meta.dirname, '..', 'migrations');
 
+/** Catalog of a new empty database after setup runs on it. */
+async function catalogAfter(setup: (db: NodePgDatabase) => Promise<unknown>) {
+  const database = await createTestDatabase();
+  try {
+    await setup(drizzle({ client: database.pool }));
+    return await catalogFingerprint(database.pool);
+  } finally {
+    await database.drop();
+  }
+}
+
+/** Catalogs built from the schema and from the SQL of the migrations in folder. */
+const catalogs = (folder: string) =>
+  Promise.all([
+    catalogAfter(async (db) => (await pushSchema(schema, db, ['public'])).apply()),
+    catalogAfter((db) => migrate(db, { migrationsFolder: folder })),
+  ]);
+
 describe.skipIf(!runDatabaseTests)('committed migration SQL on PostgreSQL', () => {
-  const databases: TestDatabase[] = [];
-  const workDirs: string[] = [];
-
-  /** Statements that would bring a database migrated from folder to the schema. */
-  const pendingStatements = async (folder: string) => {
-    const database = await createTestDatabase();
-    databases.push(database);
-    const db = drizzle({ client: database.pool });
-    await migrate(db, { migrationsFolder: folder });
-    return (await pushSchema(schema, db, ['public'])).statementsToExecute;
-  };
-
-  afterAll(async () => {
-    await Promise.all(databases.map((database) => database.drop()));
-    await Promise.all(workDirs.map((dir) => rm(dir, { recursive: true, force: true })));
-  });
-
   it('builds exactly the schema from the committed SQL', async () => {
-    expect(await pendingStatements(migrationsFolder)).toEqual([]);
+    const [fromSchema, fromSql] = await catalogs(migrationsFolder);
+    expect(fromSql).toEqual(fromSchema);
   });
 
-  it('fails when only the SQL of a migration drifts from the schema', async () => {
+  it.each([
+    [
+      'a missing index',
+      'CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");',
+      'SELECT 1;',
+    ],
+    [
+      'a changed CHECK expression',
+      `CHECK ("stage_invite"."token_hash" ~ '^[0-9a-f]{64}$')`,
+      `CHECK ("stage_invite"."token_hash" ~ '^[0-9a-f]{32}$')`,
+    ],
+  ])('fails when only the SQL drifts from the schema: %s', async (_, from, to) => {
     const workDir = await mkdtemp(join(tmpdir(), 'certlab-migration-sql-'));
-    workDirs.push(workDir);
-    const folder = join(workDir, 'migrations');
-    await cp(migrationsFolder, folder, { recursive: true });
-    const sqlFile = join(folder, '0000_auth_schema.sql');
-    const sql = await readFile(sqlFile, 'utf8');
-    const index =
-      'CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");';
-    expect(sql).toContain(index);
-    await writeFile(sqlFile, sql.replace(index, 'SELECT 1;'));
+    try {
+      const folder = join(workDir, 'migrations');
+      await cp(migrationsFolder, folder, { recursive: true });
+      const sqlFile = join(folder, '0000_auth_schema.sql');
+      const sql = await readFile(sqlFile, 'utf8');
+      expect(sql).toContain(from);
+      await writeFile(sqlFile, sql.split(from).join(to));
 
-    expect(await pendingStatements(folder)).toEqual([
-      expect.stringContaining('"verification_identifier_idx"'),
-    ]);
+      const [fromSchema, fromSql] = await catalogs(folder);
+      expect(fromSql).not.toEqual(fromSchema);
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
   });
 });

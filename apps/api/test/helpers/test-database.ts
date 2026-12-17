@@ -21,6 +21,38 @@ export interface TestDatabase {
   drop: () => Promise<void>;
 }
 
+export interface ColumnRow {
+  table_name: string;
+  column_name: string;
+  data_type: string;
+  is_nullable: 'YES' | 'NO';
+  column_default: string | null;
+}
+
+/** Catalog fingerprint of the public schema: tables, columns, constraints and indexes. */
+export async function catalogFingerprint(pool: pg.Pool) {
+  const query = async <Row extends pg.QueryResultRow>(text: string) =>
+    (await pool.query<Row>(text)).rows;
+  return {
+    columns: await query<ColumnRow>(
+      `SELECT table_name, column_name, data_type, is_nullable, column_default
+         FROM information_schema.columns WHERE table_schema = 'public'
+        ORDER BY table_name, column_name`,
+    ),
+    constraints: await query<{ table_name: string; conname: string; definition: string }>(
+      `SELECT conrelid::regclass::text AS table_name, conname, pg_get_constraintdef(oid) AS definition
+         FROM pg_constraint
+        -- PostgreSQL 18 also lists NOT NULL here (contype 'n'); the columns cover it.
+        WHERE connamespace = 'public'::regnamespace AND contype <> 'n'
+        ORDER BY 1, 2`,
+    ),
+    indexes: await query<{ tablename: string; indexname: string; indexdef: string }>(
+      `SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
+        ORDER BY 1, 2`,
+    ),
+  };
+}
+
 /**
  * Reads CERTLAB_TEST_DATABASE_URL into an explicit connection config. Only
  * postgres://user[:password]@<loopback>[:port]/database is accepted, with no
