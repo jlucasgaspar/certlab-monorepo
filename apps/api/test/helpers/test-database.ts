@@ -25,19 +25,36 @@ export interface ColumnRow {
   table_name: string;
   column_name: string;
   data_type: string;
+  /** The type with its modifiers, such as `timestamp(0) without time zone`. */
+  full_type: string;
   is_nullable: 'YES' | 'NO';
   column_default: string | null;
+  collation_name: string | null;
+  is_identity: 'YES' | 'NO';
+  identity_generation: string | null;
+  is_generated: string;
+  generation_expression: string | null;
 }
 
-/** Catalog fingerprint of the public schema: tables, columns, constraints and indexes. */
+/**
+ * Catalog fingerprint of the public schema: tables, columns (full type with modifiers,
+ * nullability, default, collation, identity, generation), constraints and indexes.
+ */
 export async function catalogFingerprint(pool: pg.Pool) {
   const query = async <Row extends pg.QueryResultRow>(text: string) =>
     (await pool.query<Row>(text)).rows;
   return {
     columns: await query<ColumnRow>(
-      `SELECT table_name, column_name, data_type, is_nullable, column_default
-         FROM information_schema.columns WHERE table_schema = 'public'
-        ORDER BY table_name, column_name`,
+      `SELECT c.table_name, c.column_name, c.data_type,
+              format_type(a.atttypid, a.atttypmod) AS full_type, c.is_nullable, c.column_default,
+              c.collation_name, c.is_identity, c.identity_generation, c.is_generated,
+              c.generation_expression
+         FROM information_schema.columns c
+         JOIN pg_attribute a
+           ON a.attrelid = format('%I.%I', c.table_schema, c.table_name)::regclass
+          AND a.attname = c.column_name
+        WHERE c.table_schema = 'public'
+        ORDER BY c.table_name, c.column_name`,
     ),
     constraints: await query<{ table_name: string; conname: string; definition: string }>(
       `SELECT conrelid::regclass::text AS table_name, conname, pg_get_constraintdef(oid) AS definition

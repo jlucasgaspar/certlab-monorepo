@@ -52,6 +52,11 @@ describe.skipIf(!runDatabaseTests)('committed migration SQL on PostgreSQL', () =
       `CHECK ("stage_invite"."token_hash" ~ '^[0-9a-f]{64}$')`,
       `CHECK ("stage_invite"."token_hash" ~ '^[0-9a-f]{32}$')`,
     ],
+    [
+      'a changed timestamp precision',
+      '"updated_at" timestamp DEFAULT now() NOT NULL\n);',
+      '"updated_at" timestamp(0) DEFAULT now() NOT NULL\n);',
+    ],
   ])('fails when only the SQL drifts from the schema: %s', async (_, from, to) => {
     const workDir = await mkdtemp(join(tmpdir(), 'certlab-migration-sql-'));
     try {
