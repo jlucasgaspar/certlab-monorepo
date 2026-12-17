@@ -1,0 +1,108 @@
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { isAPIError } from 'better-auth/api';
+
+import type { RuntimeDatabase } from '../db/runtime-database';
+import { errorTypeOf } from '../http/thrown-values';
+import type { Logger } from '../observability/logger';
+import { admitUser, stageInviteModel } from './admission';
+import { authBasePath, disabledLibraryPaths } from './routes';
+import * as authSchema from './schema';
+import type { AuthSettings } from './settings';
+
+// The Better Auth 1.7.30 configuration of docs/auth-contract.md. Each option cites the rule of the
+// contract it implements; the defaults it relies on were checked against the sources of 1.7.30.
+
+const day = 24 * 60 * 60;
+
+/** The only request header Better Auth reads the client IP from (set by LAB-56). */
+export const clientIpHeader = 'x-certlab-client-ip';
+
+export interface AuthOptions {
+  settings: AuthSettings;
+  /** `BETTER_AUTH_SECRET` of the environment, read from SSM in stage. */
+  secret: string;
+  database: RuntimeDatabase;
+  logger: Logger;
+  /**
+   * Runs each flow in a real database transaction. Always `true`; the tests turn it off once to
+   * prove that the rollback test detects an adapter without transactions.
+   */
+  transaction?: boolean;
+}
+
+/**
+ * Routes the Better Auth logger to the application logger at `warn` and above. Messages and
+ * arguments can hold an email address or a database error with values, so only the level, a fixed
+ * message and the type of an error argument are logged.
+ */
+function libraryLogger(logger: Logger) {
+  return {
+    level: 'warn' as const,
+    log: (level: 'debug' | 'info' | 'warn' | 'error', _message: string, ...args: unknown[]) => {
+      if (level !== 'warn' && level !== 'error') return;
+      const error = args.find((arg) => arg instanceof Error);
+      logger[level](
+        {
+          source: 'better-auth',
+          ...(error === undefined ? {} : { errorType: errorTypeOf(error) }),
+        },
+        'auth library message',
+      );
+    },
+  };
+}
+
+export function createAuth({
+  settings,
+  secret,
+  database,
+  logger,
+  transaction = true,
+}: AuthOptions) {
+  const log = libraryLogger(logger);
+
+  return betterAuth({
+    appName: 'Certlab',
+    baseURL: settings.baseURL,
+    basePath: authBasePath,
+    secret,
+    trustedOrigins: [...settings.trustedOrigins],
+    database: drizzleAdapter(database.db, { provider: 'pg', schema: authSchema, transaction }),
+    // Email and password only. No email verification while stage sign-up needs an invite (D3).
+    emailAndPassword: { enabled: true, requireEmailVerification: false },
+    // Database sessions: 7 days, refreshed once a day of use, no cookie cache (D4).
+    session: { expiresIn: 7 * day, updateAge: day, cookieCache: { enabled: false } },
+    advanced: {
+      cookiePrefix: settings.cookiePrefix,
+      useSecureCookies: settings.secureCookies,
+      // Host-only cookies: no `Domain` attribute.
+      crossSubDomainCookies: { enabled: false },
+      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' },
+      // The origin and CSRF checks stay on. Better Auth 1.7.30 turns both off by default when
+      // NODE_ENV is `test`, so they are set explicitly: the tests exercise the stage behavior.
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+      // Never `X-Forwarded-For` or another client header (docs/auth-contract.md, "Rate limits").
+      ipAddress: { ipAddressHeaders: [clientIpHeader] },
+    },
+    // The limiter, its database storage and its rules arrive with LAB-56. Off explicitly, so it
+    // does not depend on NODE_ENV.
+    rateLimit: { enabled: false },
+    telemetry: { enabled: false },
+    disabledPaths: [...disabledLibraryPaths],
+    logger: log,
+    onAPIError: {
+      // Replaces the router's own logging, which writes error messages to the console.
+      onError: (error) => {
+        if (!isAPIError(error) || error.statusCode >= 500) {
+          log.log('error', '', error);
+        }
+      },
+    },
+    databaseHooks: { user: { create: { before: admitUser } } },
+    plugins: [stageInviteModel],
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;

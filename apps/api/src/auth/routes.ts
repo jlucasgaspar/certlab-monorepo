@@ -1,0 +1,107 @@
+import { OpenAPIHono } from '@hono/zod-openapi';
+import type { MiddlewareHandler } from 'hono';
+import { cors } from 'hono/cors';
+
+import { errorResponse } from '../http/errors';
+import { withValidationHooks } from '../http/validation';
+import { inviteHeader } from './admission';
+
+// The mount of Better Auth under `/auth/*` (docs/auth-contract.md, "Route matrix"). It is an
+// explicit allowlist: only the methods and paths below reach the Better Auth handler. Any other
+// method or path under `/auth/*` answers the application 404 without invoking it, so a library
+// upgrade that adds endpoints opens none.
+
+export const authBasePath = '/auth';
+
+/** The Better Auth rows of the route matrix that are enabled, as method and path under `/auth`. */
+export const authRouteMatrix = [
+  { method: 'POST', path: '/sign-up/email' },
+  { method: 'POST', path: '/sign-in/email' },
+  { method: 'GET', path: '/get-session' },
+  { method: 'POST', path: '/sign-out' },
+] as const;
+
+/**
+ * The library paths of Better Auth 1.7.30 that no row enables, as a second layer behind the
+ * allowlist: the handler answers 404 for them even if a request reached it. Better Auth compares
+ * this list with the concrete request path, so the paths with a parameter (`/callback/:id`,
+ * `/reset-password/:token`) rely on the allowlist alone. A ticket that enables a path removes it
+ * here and adds its row above, with its rate-limit rule and tests.
+ */
+export const disabledLibraryPaths = [
+  '/sign-in/social',
+  '/reset-password',
+  '/request-password-reset',
+  '/verify-password',
+  '/verify-email',
+  '/send-verification-email',
+  '/change-email',
+  '/change-password',
+  '/update-session',
+  '/update-user',
+  '/delete-user',
+  '/delete-user/callback',
+  '/list-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/link-social',
+  '/list-accounts',
+  '/unlink-account',
+  '/refresh-token',
+  '/get-access-token',
+  '/account-info',
+  '/ok',
+  '/error',
+] as const;
+
+/** Whether a concrete path matches a matrix path, where a `:name` segment matches one segment. */
+function matchesPath(pattern: string, path: string): boolean {
+  const expected = pattern.split('/');
+  const actual = path.split('/');
+  return (
+    expected.length === actual.length &&
+    expected.every((segment, index) => segment.startsWith(':') || segment === actual[index])
+  );
+}
+
+export function isAllowedAuthRoute(method: string, path: string): boolean {
+  if (!path.startsWith(`${authBasePath}/`)) return false;
+  const libraryPath = path.slice(authBasePath.length);
+  return authRouteMatrix.some((row) => row.method === method && matchesPath(row.path, libraryPath));
+}
+
+/** The CORS of `/auth/*` (docs/auth-contract.md, "CORS"): the trusted origins only, with credentials. */
+export function authCors(trustedOrigins: readonly string[]): MiddlewareHandler {
+  return cors({
+    origin: (origin) => (trustedOrigins.includes(origin) ? origin : null),
+    credentials: true,
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Accept-Language', inviteHeader],
+    exposeHeaders: ['X-Request-ID', 'Retry-After', 'Content-Language'],
+  });
+}
+
+export interface AuthMount {
+  trustedOrigins: readonly string[];
+  /** The Better Auth handler, `auth.handler`. */
+  handler: (request: Request) => Promise<Response>;
+}
+
+/**
+ * The CORS middleware and the allowlisted Better Auth routes, to mount at `/`. The routes are one
+ * `/auth/*` pattern per method, so the request log records `/auth/*`, never the path, which can hold
+ * a token. A path outside the matrix answers the application 404 from here; a method outside it
+ * matches no route and gets the not-found handler of the app.
+ */
+export function createAuthRoutes(mount: AuthMount) {
+  const pattern = `${authBasePath}/*`;
+  const routes = withValidationHooks(new OpenAPIHono());
+  routes.use(pattern, authCors(mount.trustedOrigins));
+  routes.on(['GET', 'POST'], pattern, (c) =>
+    isAllowedAuthRoute(c.req.method, c.req.path)
+      ? mount.handler(c.req.raw)
+      : errorResponse(c, 404, 'not_found'),
+  );
+  return routes;
+}

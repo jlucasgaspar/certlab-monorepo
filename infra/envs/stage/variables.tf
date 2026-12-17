@@ -30,3 +30,22 @@ variable "lambda_package_path" {
   type        = string
   default     = "../../../apps/api/dist/lambda-package/lambda.zip"
 }
+
+variable "auth_enabled" {
+  description = "AUTH_ENABLED of the API. true mounts /auth/* and its CORS; false leaves them unmounted, so they answer the application 404 and the function reads no auth secret. Changed only by a reviewed pull request (docs/auth-contract.md#roll-back)."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "auth_secret_version" {
+  description = "AUTH_SECRET_VERSION of the API, not secret. Raise it in a pull request after the maintainer stores a new /certlab/stage/auth/secret: the configuration change replaces every execution environment, and the new ones read the new secret (docs/auth-contract.md#roll-back)."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.auth_secret_version >= 1 && floor(var.auth_secret_version) == var.auth_secret_version
+    error_message = "The auth secret version must be a whole number, 1 or more."
+  }
+}

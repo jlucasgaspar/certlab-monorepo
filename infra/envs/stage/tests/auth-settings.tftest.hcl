@@ -1,0 +1,133 @@
+# Regression guard for the auth settings of the API (LAB-54, docs/auth-contract.md). The function
+# gets only non-secret values and the names of its SSM parameters, never a secret. AUTH_ENABLED and
+# AUTH_SECRET_VERSION are the rollback and rotation controls: both values of AUTH_ENABLED and a new
+# secret version must reach the function configuration. The aws provider is mocked, so no
+# credentials or network are used.
+
+mock_provider "aws" {
+  override_data {
+    target = data.aws_caller_identity.current
+    values = {
+      account_id = "111111111111"
+    }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = {
+      region = "us-east-1"
+    }
+  }
+
+  override_data {
+    target = data.aws_partition.current
+    values = {
+      partition = "aws"
+    }
+  }
+
+  # The mocked policy documents must still be valid JSON for the IAM resources. A document whose
+  # configuration is unknown at plan time is not read, so its json stays unknown, as in a real plan.
+  mock_data "aws_iam_policy_document" {
+    defaults = {
+      json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
+    }
+  }
+
+  # A mock provider cannot import, so the imported resources are overridden. Their attributes are
+  # still planned from the configuration, which is what the assertions below check.
+  override_resource {
+    target          = module.github_oidc.aws_iam_openid_connect_provider.github
+    override_during = plan
+    values = {
+      arn = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
+    }
+  }
+
+  override_resource {
+    target          = module.github_oidc.aws_iam_role.ci
+    override_during = plan
+    values = {
+      arn = "arn:aws:iam::111111111111:role/stage-certlab-ci-deploy"
+    }
+  }
+
+  override_resource {
+    target          = module.github_oidc.aws_iam_role_policy.ci
+    override_during = plan
+    values = {
+      id = "stage-certlab-ci-deploy:stage-certlab-ci-deploy"
+    }
+  }
+
+  override_resource {
+    target          = aws_iam_role.api_execution
+    override_during = plan
+    values = {
+      arn = "arn:aws:iam::111111111111:role/stage-certlab-api"
+    }
+  }
+
+  override_resource {
+    target          = aws_iam_role_policy.api_execution
+    override_during = plan
+    values = {
+      id = "stage-certlab-api:stage-certlab-api"
+    }
+  }
+}
+
+variables {
+  allowed_account_id = "111111111111"
+  state_bucket_name  = "stage-certlab-tfstate-abcdefgh"
+
+  # A plan hashes the package, and no zip exists offline.
+  lambda_package_path = "tests/fixtures/package-placeholder.txt"
+}
+
+run "auth_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition = aws_lambda_function.api.environment[0].variables == tomap({
+      AUTH_ENABLED           = "false"
+      AUTH_SECRET_VERSION    = "1"
+      AUTH_BASE_URL          = "https://api.stage.certlab.app"
+      AUTH_TRUSTED_ORIGINS   = "https://stage.certlab.app"
+      AUTH_COOKIE_PREFIX     = "certlab-stage"
+      AUTH_SECURE_COOKIES    = "true"
+      AUTH_SECRET_PARAMETER  = "/certlab/stage/auth/secret"
+      DATABASE_URL_PARAMETER = "/certlab/stage/database/runtime-url"
+    })
+    error_message = "The function must get exactly the stage auth settings, with auth off and secret version 1."
+  }
+}
+
+run "auth_enabled_and_a_new_secret_version_reach_the_function" {
+  command = plan
+
+  variables {
+    auth_enabled        = true
+    auth_secret_version = 2
+  }
+
+  assert {
+    condition     = aws_lambda_function.api.environment[0].variables["AUTH_ENABLED"] == "true"
+    error_message = "auth_enabled = true must set AUTH_ENABLED=true on the function."
+  }
+
+  assert {
+    condition     = aws_lambda_function.api.environment[0].variables["AUTH_SECRET_VERSION"] == "2"
+    error_message = "A new auth_secret_version must change AUTH_SECRET_VERSION on the function."
+  }
+}
+
+run "auth_secret_version_must_be_a_whole_number" {
+  command = plan
+
+  variables {
+    auth_secret_version = 1.5
+  }
+
+  expect_failures = [var.auth_secret_version]
+}

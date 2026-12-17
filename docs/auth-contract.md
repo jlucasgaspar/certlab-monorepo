@@ -5,7 +5,7 @@ The integration contract of Better Auth in `apps/api` and the order in which pha
 - **Status:** Accepted. The maintainer approved the product decisions on 2026-12-16, in LAB-49; they are listed in [Approved decisions](#approved-decisions) and referenced by ID (D1 to D9) where they apply. The technical rules are reviewed again with the code of the ticket that implements each one.
 - **Scope:** stage and local development. Production follows in phase 3 and reuses the rules marked as such.
 - **Baseline:** [ADR-0005](adr/0005-auth-better-auth.md) (Better Auth, PostgreSQL, Drizzle), [design.md §4.4, §4.5, §6.1, §8](design.md#45-authentication-routes-phase-14), the [Neon handoff](neon-stage-runbook.md#handoff-to-phase-14) and the [stage deploy contract](stage-api-deploy.md). The Web UI arrives in phase 1.6, so phase 1.4 has no browser client in stage.
-- **Library defaults** quoted below are those of Better Auth 1.7. The ticket that adds the dependency (LAB-54) pins the version and checks every quoted default against it.
+- **Library defaults** quoted below are those of Better Auth 1.7. LAB-54 pins `better-auth` and `@better-auth/core` at 1.7.30 and checked the defaults it relies on against the sources of that version. One differs from what a reader may expect: with `NODE_ENV=test`, 1.7.30 turns its origin and CSRF checks off unless `advanced.disableOriginCheck` and `advanced.disableCSRFCheck` are set, so the configuration sets both to `false` and the tests exercise the stage behavior.
 
 ## Summary
 

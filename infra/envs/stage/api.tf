@@ -17,7 +17,26 @@ locals {
 
   # Runtime connection URL of the stage database, a SecureString that the maintainer creates (phase
   # 1.4, LAB-52; docs/neon-stage-runbook.md#database-roles). Built from names for the same reason.
-  runtime_url_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter/certlab/stage/database/runtime-url"
+  runtime_url_parameter_name = "/certlab/stage/database/runtime-url"
+  runtime_url_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.runtime_url_parameter_name}"
+
+  # Better Auth secret of stage, a SecureString that the maintainer creates and rotates (LAB-54;
+  # docs/auth-contract.md#roll-back). Built from names for the same reason.
+  auth_secret_parameter_name = "/certlab/stage/auth/secret"
+  auth_secret_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.auth_secret_parameter_name}"
+
+  # Non-secret auth settings of the function (docs/auth-contract.md#configuration-per-environment).
+  # The function reads them at cold start; secrets stay in SSM and only their names are here.
+  api_environment = {
+    AUTH_ENABLED           = tostring(var.auth_enabled)
+    AUTH_SECRET_VERSION    = tostring(var.auth_secret_version)
+    AUTH_BASE_URL          = "https://${local.api_domain_name}"
+    AUTH_TRUSTED_ORIGINS   = "https://stage.certlab.app"
+    AUTH_COOKIE_PREFIX     = "certlab-stage"
+    AUTH_SECURE_COOKIES    = "true"
+    AUTH_SECRET_PARAMETER  = local.auth_secret_parameter_name
+    DATABASE_URL_PARAMETER = local.runtime_url_parameter_name
+  }
 
   # Built by `pnpm --filter @certlab/api package:lambda` in the same workflow run, before the plan.
   # The zip is never committed. The path and its hash are not read when the configuration is only
@@ -72,6 +91,15 @@ data "aws_iam_policy_document" "api_execution" {
     actions   = ["ssm:GetParameter"]
     resources = [local.runtime_url_parameter_arn]
   }
+
+  # LAB-54. The Better Auth secret of stage, read at cold start when AUTH_ENABLED is true. Same key
+  # as above, so no kms:Decrypt either.
+  statement {
+    sid       = "ReadAuthSecret"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.auth_secret_parameter_arn]
+  }
 }
 
 resource "aws_iam_role_policy" "api_execution" {
@@ -99,6 +127,12 @@ resource "aws_lambda_function" "api" {
 
   filename         = var.lambda_package_path
   source_code_hash = local.lambda_package_hash
+
+  # Changing any value updates the function configuration, so Lambda replaces every execution
+  # environment and the new ones read the settings and the secrets again at cold start.
+  environment {
+    variables = local.api_environment
+  }
 
   # Lambda writes its own lines as text. The application writes JSON lines to stdout (pino),
   # and Lambda forwards each one as is. No reserved concurrency.

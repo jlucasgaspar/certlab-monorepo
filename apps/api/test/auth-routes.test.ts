@@ -1,0 +1,185 @@
+import { errorEnvelopeSchema } from '@certlab/contracts/errors';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import pg from 'pg';
+import { describe, expect, it, vi } from 'vitest';
+
+import { createApp } from '../src/app';
+import { createAuth } from '../src/auth/auth';
+import { authRouteMatrix, disabledLibraryPaths } from '../src/auth/routes';
+import * as authSchema from '../src/auth/schema';
+import { testSecret, testSettings, trustedOrigin, untrustedOrigin } from './helpers/auth-harness';
+import { captureLogs } from './helpers/log-capture';
+
+// The mount of /auth/* (docs/auth-contract.md, "Route matrix" and "CORS"), with a stand-in for the
+// Better Auth handler, so no database is needed.
+
+function appWithHandler() {
+  const handler = vi.fn(() => Promise.resolve(new Response('{"from":"handler"}', { status: 200 })));
+  const app = createApp({ auth: { trustedOrigins: testSettings.trustedOrigins, handler } });
+  return { app, handler };
+}
+
+const preflight = (origin: string) => ({
+  method: 'OPTIONS',
+  headers: {
+    Origin: origin,
+    'Access-Control-Request-Method': 'POST',
+    'Access-Control-Request-Headers': 'content-type,x-certlab-invite',
+  },
+});
+
+describe('the /auth/* allowlist', () => {
+  it.each(authRouteMatrix.map((row) => [row.method, `/auth${row.path}`]))(
+    'passes %s %s to the handler',
+    async (method, path) => {
+      const { app, handler } = appWithHandler();
+
+      const response = await app.request(path, { method });
+
+      expect(response.status).toBe(200);
+      expect(handler).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    ['POST', '/auth/change-email'],
+    ['POST', '/auth/request-password-reset'],
+    ['GET', '/auth/reset-password/some-token'],
+    ['POST', '/auth/sign-in/social'],
+    ['GET', '/auth/callback/google'],
+    ['GET', '/auth/ok'],
+    ['GET', '/auth/sign-in/email'],
+    ['POST', '/auth/get-session'],
+    ['PUT', '/auth/sign-out'],
+    ['DELETE', '/auth/sign-out'],
+    ['POST', '/auth/sign-up/email/extra'],
+    ['GET', '/auth'],
+  ])('answers the application 404 for %s %s without the handler', async (method, path) => {
+    const { app, handler } = appWithHandler();
+
+    const response = await app.request(path, {
+      method,
+      headers: { 'Accept-Language': 'pt-BR' },
+    });
+
+    expect(response.status).toBe(404);
+    expect(errorEnvelopeSchema.parse(await response.json())).toEqual({
+      error: { code: 'not_found', message: 'O recurso solicitado não foi encontrado.' },
+    });
+    expect(response.headers.get('Content-Language')).toBe('pt-BR');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('logs the route pattern, never the path', async () => {
+    const logs = captureLogs();
+    const handler = () => Promise.resolve(new Response(null, { status: 204 }));
+    const app = createApp({
+      logger: logs.logger,
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler },
+    });
+
+    await app.request('/auth/reset-password/sentinel-token-path');
+    await app.request('/auth/get-session');
+
+    expect(logs.raw()).not.toContain('sentinel-token-path');
+    expect(logs.lines().map((line) => line.route)).toEqual(['/auth/*', '/auth/*']);
+  });
+
+  it('keeps the library 404 for every unused path, as a second layer', async () => {
+    // Building Better Auth opens no connection; no request below reaches the database.
+    const pool = new pg.Pool({ host: '127.0.0.1', port: 1 });
+    const auth = createAuth({
+      settings: testSettings,
+      secret: testSecret,
+      database: { pool, db: drizzle({ client: pool, schema: authSchema }) },
+      logger: captureLogs().logger,
+    });
+    const enabled = new Set<string>(authRouteMatrix.map((row) => row.path));
+    const libraryPaths = Object.values(auth.api)
+      .map((endpoint) => (endpoint as { path?: string }).path)
+      .filter((path): path is string => path !== undefined && !enabled.has(path));
+    const concrete = libraryPaths.filter((path) => !path.includes(':'));
+
+    // A library upgrade that adds a path fails here until the path is listed or enabled.
+    expect([...disabledLibraryPaths].sort()).toEqual([...concrete].sort());
+    for (const path of disabledLibraryPaths) {
+      const response = await auth.handler(
+        new Request(`${testSettings.baseURL}/auth${path}`, {
+          method: 'POST',
+          headers: { Origin: trustedOrigin },
+        }),
+      );
+      expect(response.status).toBe(404);
+    }
+    await pool.end();
+  });
+});
+
+describe('the CORS of /auth/*', () => {
+  it('answers a preflight from a trusted origin with credentials', async () => {
+    const { app, handler } = appWithHandler();
+
+    const response = await app.request('/auth/sign-in/email', preflight(trustedOrigin));
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(trustedOrigin);
+    expect(response.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+    expect(response.headers.get('Access-Control-Allow-Methods')).toBe('GET,POST,OPTIONS');
+    expect(response.headers.get('Access-Control-Allow-Headers')).toBe(
+      'Content-Type,Accept-Language,X-Certlab-Invite',
+    );
+    expect(response.headers.get('Access-Control-Expose-Headers')).toBe(
+      'X-Request-ID,Retry-After,Content-Language',
+    );
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('gives an untrusted origin no Access-Control-Allow-Origin', async () => {
+    const { app } = appWithHandler();
+
+    const preflightResponse = await app.request('/auth/sign-in/email', preflight(untrustedOrigin));
+    const request = await app.request('/auth/get-session', {
+      headers: { Origin: untrustedOrigin },
+    });
+
+    expect(preflightResponse.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(request.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('leaves /health without CORS', async () => {
+    const { app } = appWithHandler();
+
+    const response = await app.request('/health', { headers: { Origin: trustedOrigin } });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+});
+
+describe('with AUTH_ENABLED=false', () => {
+  const app = createApp();
+
+  it.each([
+    ['POST', '/auth/sign-in/email'],
+    ['GET', '/auth/get-session'],
+  ])('answers the application 404 for %s %s', async (method, path) => {
+    const response = await app.request(path, { method, headers: { Origin: trustedOrigin } });
+
+    expect(response.status).toBe(404);
+    expect(errorEnvelopeSchema.parse(await response.json()).error.code).toBe('not_found');
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('answers a preflight with the 404 and no CORS headers', async () => {
+    const response = await app.request('/auth/sign-in/email', preflight(trustedOrigin));
+
+    expect(response.status).toBe(404);
+    expect(errorEnvelopeSchema.parse(await response.json()).error.code).toBe('not_found');
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(response.headers.get('Access-Control-Allow-Methods')).toBeNull();
+  });
+
+  it('keeps GET /health', async () => {
+    expect((await app.request('/health')).status).toBe(200);
+  });
+});
