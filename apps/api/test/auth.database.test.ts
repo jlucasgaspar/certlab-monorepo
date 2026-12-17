@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueInvite } from '../src/auth/invites';
 import {
@@ -356,21 +356,59 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
     it('answers an error and keeps the session when the revocation fails, then revokes on a retry', async () => {
       const email = 'signout-failure@example.test';
       const cookie = await signUp(app, email);
+      // The database error carries the session token and a sentinel, as an adapter error can.
       await database.pool.query(`
         CREATE FUNCTION test_fail_session_delete() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN RAISE EXCEPTION 'injected failure'; END $$;
+        BEGIN RAISE EXCEPTION 'sentinel-revocation-failure %', OLD.token; END $$;
         CREATE TRIGGER test_fail_session_delete BEFORE DELETE ON session
           FOR EACH ROW EXECUTE FUNCTION test_fail_session_delete();
       `);
+      const processOutput: string[] = [];
+      const record = (...args: unknown[]) => {
+        processOutput.push(
+          args.map((arg) => (arg instanceof Error ? arg.stack : String(arg))).join(' '),
+        );
+        return true;
+      };
+      const spies = [
+        vi.spyOn(process.stderr, 'write').mockImplementation(record),
+        vi.spyOn(process.stdout, 'write').mockImplementation(record),
+        ...(['error', 'warn', 'log', 'info', 'debug'] as const).map((method) =>
+          vi.spyOn(console, method).mockImplementation(record),
+        ),
+      ];
       let failed: Response;
       try {
         failed = await call(app, 'POST', '/auth/sign-out', { cookie });
       } finally {
+        for (const spy of spies) spy.mockRestore();
         await database.pool.query(`
           DROP TRIGGER test_fail_session_delete ON session;
           DROP FUNCTION test_fail_session_delete();
         `);
       }
+
+      // Only fixed events with the error type reach the application log. The router of the library
+      // writes the error it receives to the console, which is now the fixed revocation error. No
+      // database text and no session token reach either.
+      const token = tokenOf(cookie);
+      for (const output of [logs.raw(), processOutput.join('\n')]) {
+        expect(output).not.toContain('sentinel-revocation-failure');
+        expect(output).not.toContain(token);
+      }
+      expect(processOutput).toHaveLength(1);
+      expect(processOutput[0]).toContain(
+        'SessionRevocationError: The session could not be revoked.',
+      );
+      expect(
+        logs
+          .lines()
+          .filter((line) => line.source === 'better-auth')
+          .map((line) => [line.msg, line.errorType]),
+      ).toEqual([
+        ['auth library message', 'DrizzleQueryError'],
+        ['auth library message', 'SessionRevocationError'],
+      ]);
 
       // A sanitized error, the cookie kept and the session still valid: the client can repeat.
       expect(failed.status).toBe(500);
@@ -463,6 +501,16 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       expect(web.status).toBe(200);
       expect(web.headers.get('Location')).toBe(`${trustedOrigin}/home`);
       expect((await signIn('/home')).status).toBe(200);
+      // A trusted destination with a Unicode path is written to Location percent-encoded, and the
+      // client gets the new session.
+      const before = (await sessionRows(email)).length;
+      const unicode = await signIn(`${trustedOrigin}/início/日本?nome=José`);
+      expect(unicode.status).toBe(200);
+      expect(unicode.headers.get('Location')).toBe(
+        `${trustedOrigin}/in%C3%ADcio/%E6%97%A5%E6%9C%AC?nome=Jos%C3%A9`,
+      );
+      expect(sessionCookie(unicode)).toBeDefined();
+      expect(await sessionRows(email)).toHaveLength(before + 1);
       const protocolRelative = await signIn('//elsewhere.test/home');
       expect(protocolRelative.status).toBe(403);
       expect(await protocolRelative.json()).toEqual(refused);

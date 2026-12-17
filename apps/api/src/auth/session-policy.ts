@@ -23,50 +23,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Better Auth 1.7.30 also accepts its own `baseURL` as an absolute destination. An absolute
  * destination must be on one of the trusted origins; a relative path is left to the library.
+ * Returns the values with each absolute destination that holds characters a header cannot carry
+ * (such as a Unicode path) in its percent-encoded form, so the library can write it to `Location`
+ * after the session exists.
  */
-function rejectUntrustedDestinations(
-  values: Record<string, unknown>,
-  trustedOrigins: readonly string[],
-) {
+function checkedDestinations(values: Record<string, unknown>, trustedOrigins: readonly string[]) {
+  let checked = values;
   for (const [field, code] of destinations) {
     const value = values[field];
     if (typeof value !== 'string' || !URL.canParse(value)) continue;
-    if (!trustedOrigins.includes(new URL(value).origin)) throw APIError.from('FORBIDDEN', code);
+    const url = new URL(value);
+    if (!trustedOrigins.includes(url.origin)) throw APIError.from('FORBIDDEN', code);
+    if (/[^\x20-\x7e]/.test(value)) checked = { ...checked, [field]: url.href };
+  }
+  return checked;
+}
+
+/** A failed revocation, without the database error, which can hold values of the session. */
+class SessionRevocationError extends Error {
+  override name = 'SessionRevocationError';
+
+  constructor() {
+    super('The session could not be revoked.');
   }
 }
 
 export function createSessionPolicy(trustedOrigins: readonly string[]) {
   return createAuthMiddleware(async (ctx) => {
-    const body: unknown = ctx.body;
+    const received: unknown = ctx.body;
     const query: unknown = ctx.query;
+    let body = received;
     // On mutations, as the check of the library.
     if (ctx.request?.method === 'POST') {
-      if (isRecord(body)) rejectUntrustedDestinations(body, trustedOrigins);
-      if (isRecord(query)) rejectUntrustedDestinations(query, trustedOrigins);
+      if (isRecord(received)) body = checkedDestinations(received, trustedOrigins);
+      if (isRecord(query)) checkedDestinations(query, trustedOrigins);
     }
 
     // D4 on both entry routes: `rememberMe: false` would give a 1-day session that never
     // refreshes. Every session lasts 7 days and refreshes once a day of use, so the option is set
     // back to `true`.
-    if (sessionEntryPaths.has(ctx.path)) {
-      if (isRecord(body) && body.rememberMe === false) {
-        return { context: { body: { ...body, rememberMe: true } } };
-      }
-      return;
+    if (sessionEntryPaths.has(ctx.path) && isRecord(body) && body.rememberMe === false) {
+      body = { ...body, rememberMe: true };
     }
     // The sign-out endpoint logs a failed delete and still answers success, clearing the cookie.
     // The session row is deleted here first, once the body passes the schema of the endpoint (an
-    // invalid one gets its 400 and keeps the session): a failure throws, so the request answers 500
-    // with an empty body, keeps the cookie and can be repeated. The endpoint then finds no row and
-    // clears the cookie.
-    if (ctx.path === '/sign-out') {
-      if (!signOut.options.body.safeParse(body).success) return;
+    // invalid one gets its 400 and keeps the session). A failure is logged through the library
+    // logger, which keeps only the error type, and replaced by an error without its values: the
+    // request answers 500 with an empty body, keeps the cookie and can be repeated. The endpoint
+    // then finds no row and clears the cookie.
+    if (ctx.path === '/sign-out' && signOut.options.body.safeParse(body).success) {
       const token = await ctx.getSignedCookie(
         ctx.context.authCookies.sessionToken.name,
         ctx.context.secret,
       );
-      if (token) await ctx.context.internalAdapter.deleteSession(token);
+      if (token) {
+        try {
+          await ctx.context.internalAdapter.deleteSession(token);
+        } catch (error) {
+          ctx.context.logger.error('session revocation failed', error);
+          throw new SessionRevocationError();
+        }
+      }
     }
-    return;
+    return body === received ? undefined : { context: { body } };
   });
 }
