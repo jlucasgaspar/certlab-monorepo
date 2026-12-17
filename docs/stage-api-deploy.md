@@ -56,6 +56,7 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
 
 - The maintainer creates `stage-certlab-api` in the console, as `admin` on `certlab-stage`, with the exact values of the Terraform code: name `stage-certlab-api`, path `/`, trusted service `lambda.amazonaws.com`, a description stated by the code, the four standard tags (`project`, `environment`, `managed-by`, `owner`) from [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags) with `managed-by = terraform`, exactly as for the federation, because Terraform adopts the role and its `default_tags` apply that value (a different value would show as a tag update that the CI role cannot apply), and one inline policy named `stage-certlab-api`, no managed policy. The description and the four tags belong to the role only: an inline policy has neither.
 - The inline policy allows only `logs:CreateLogStream` and `logs:PutLogEvents` on the log group of the function (see the [matrix](github-oidc-runbook.md#phase-13-permission-matrix)). It has no `logs:CreateLogGroup`, so Lambda cannot create a log group without retention.
+- Phase 1.4 (LAB-52) adds `ssm:GetParameter` on `/certlab/stage/database/runtime-url` only, the runtime URL of the stage database. The parameter uses the AWS managed key `aws/ssm`, which every principal of the account can use through SSM, so the policy has no KMS action. The function never reads `/certlab/stage/database/migration-url`. The maintainer applies this statement in the console right before the merge that adds it, as [Database roles](neon-stage-runbook.md#maintainer-procedure) describes.
 - Exact values (also in the code, `infra/envs/stage/api.tf`). The maintainer pastes these documents as they are, replacing only `<account-id>`:
   - Description: `Execution role of the stage Certlab API Lambda function.`
   - Maximum session duration: 1 hour (the default). No managed policy, no permissions boundary.
@@ -85,6 +86,12 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
           "Effect": "Allow",
           "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
           "Resource": "arn:aws:logs:us-east-1:<account-id>:log-group:/aws/lambda/stage-certlab-api:*"
+        },
+        {
+          "Sid": "ReadRuntimeDatabaseUrl",
+          "Effect": "Allow",
+          "Action": "ssm:GetParameter",
+          "Resource": "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/database/runtime-url"
         }
       ]
     }

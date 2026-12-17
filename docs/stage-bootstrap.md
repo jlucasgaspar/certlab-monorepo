@@ -23,7 +23,7 @@ The repository is public. This page contains no account IDs, aliases, e-mail add
 - Three permission sets are defined. Each one is named after its account, and the name is what the access portal shows as the role:
   - `certlab-admin-read-write` for governance of the management account: Organizations, Identity Center, billing and budgets (`AdministratorAccess`), through the console only.
   - `certlab-stage-read-write` for administrative changes in stage, console work in stage and the exceptional bootstrap (`AdministratorAccess`), used through the console or, in the two cases below, through a temporary profile. It replaces the former `PowerUserAccess` console role, so it also allows IAM changes: use it only when the console needs it.
-  - `certlab-stage-read` for everyday inspection of stage (`ReadOnlyAccess`). It is the only level used from the terminal.
+  - `certlab-stage-read` for everyday inspection of stage (`ReadOnlyAccess`), plus the inline policy of [No secret values for the read profile](#no-secret-values-for-the-read-profile). It is the only level used from the terminal.
 - The only AWS CLI profile for Certlab is `certlab-stage-read`: it signs in as `admin` with the `certlab-stage-read` permission set on `certlab-stage`. Each future account gets the same read-only profile, named `certlab-<account>-read`. No permanent profile exists for a `read-write` permission set, the management account or root. Agents inspect AWS only with `certlab-stage-read`. See [maintainer-local-setup.md](maintainer-local-setup.md#aws-cli-profile).
 - **Temporary administrator profile (explicit exception).** The maintainer may create a temporary AWS CLI profile for `certlab-stage-read-write` on `certlab-stage`, signed in as `admin`, for exactly two cases: the one-time bootstrap of the stage state backend and the recovery of that state, both in [infra/README.md](../infra/README.md). The profile has no name in the repository, is created with `aws configure sso`, and is removed when the procedure ends: run `aws sso logout` first, then delete the profile and unset `AWS_PROFILE`. It never stays configured, and agents never use it. The exception does not cover importing the OIDC pieces (see the next point). Any other administrative task runs in the console.
 - The administrator must be able to open Billing and Budgets in a temporary session. If it cannot, enable billing access for IAM and Identity Center roles in the management account settings.
@@ -41,12 +41,110 @@ Agents do not create, change or delete external resources. The maintainer runs t
 Conventions in force for that governance, beyond the sections above:
 
 - **Identity Center** is a single-Region instance in `us-east-1`, tied to the Organization; its primary region cannot be changed later. MFA is required at every sign-in (always-on), with an authenticator app or a security key.
-- **Permission sets** use only the AWS managed policies named above, with no customer-managed or inline policy. Sessions last 1 hour for `certlab-admin-read-write` and `certlab-stage-read-write`, and up to 8 hours for `certlab-stage-read`.
+- **Permission sets** use only the AWS managed policies named above, with no customer-managed policy and no inline policy other than the deny on `certlab-stage-read` below. Sessions last 1 hour for `certlab-admin-read-write` and `certlab-stage-read-write`, and up to 8 hours for `certlab-stage-read`.
 - **Root.** The management account root has two registered MFA devices, a tested MFA sign-in and no access keys. Member accounts use centralized root access and keep no persistent root credentials.
 - **Budget recipients** must be confirmed and active; a pending recipient does not count. The budget also has no account filter (see [Budget](#budget)).
 - **Accounts.** Only `certlab-admin` and `certlab-stage` exist until a decision adds `certlab-prod`.
 
 The read-only checks, recovery, exceptional root use and the periodic review are in [aws-organization-runbook.md](aws-organization-runbook.md). The record of the initial setup and of the access migrations is archived in Linear (LAB-21, LAB-27 and LAB-47; see [where to find it](../README.md#project-history-and-archived-records)).
+
+### No secret values for the read profile
+
+`ReadOnlyAccess` includes `ssm:Get*`, and a `SecureString` parameter with the AWS managed key `aws/ssm` needs no key policy change to be decrypted. Without a deny, the `certlab-stage-read` profile that agents use could read the database URLs of [Neon and secrets](#neon-and-secrets). Parameter Store decrypts a `SecureString` with `kms:Decrypt` and the encryption context `PARAMETER_ARN`, the ARN of the parameter, so one inline policy on the permission set blocks the decryption of every parameter of the account and keeps the metadata (name, type, key, tags and version) readable. The maintainer decided this on 2026-12-17 (LAB-52).
+
+1. Before the first `SecureString` value is stored, as `admin` with `certlab-admin-read-write` in the management account: **IAM Identity Center → Permission sets → `certlab-stage-read` → Inline policy → Edit**, paste this document, save, and update the provisioned account `certlab-stage` if the console asks:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "DenySecureStringDecryption",
+         "Effect": "Deny",
+         "Action": "kms:Decrypt",
+         "Resource": "*",
+         "Condition": {
+           "StringLike": { "kms:EncryptionContext:PARAMETER_ARN": "arn:aws:ssm:*:*:parameter/*" }
+         }
+       }
+     ]
+   }
+   ```
+
+2. Prove the deny on the final parameter names, with a non-secret value, before any credential is stored. `--query` filters only what the CLI prints, so a decrypting read of a real credential would bring it into the process if the deny were missing: never run a decrypting read on a parameter that holds a credential.
+   1. As `admin` with `certlab-stage-read-write` on `certlab-stage`, create `/certlab/stage/database/runtime-url` and `/certlab/stage/database/migration-url` in **Systems Manager → Parameter Store**, as the [Neon runbook](neon-stage-runbook.md#maintainer-procedure) describes in step 3 (tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, the [standard tags](#naming-and-tags) with `managed-by = manual`), each with the value `not-a-secret`.
+   2. After a new sign-in of the read profile (`aws sso login --profile certlab-stage-read`), run this block. It works the same from bash, zsh and fish. It first checks, by metadata only, that `/certlab/stage/database` holds exactly the two new parameters, both at version 1 (never edited), and stops before any decrypting read otherwise. Then it passes only when each read fails with an explicit deny on `kms:Decrypt`: a success, a `ParameterNotFound`, an empty path or another error fails it. It prints no value and no error text, because the error contains the key ARN:
+
+      ```sh
+      sh -c '
+      tree="$(aws ssm describe-parameters --profile certlab-stage-read --region us-east-1 \
+          --parameter-filters "Key=Path,Option=Recursive,Values=/certlab/stage/database" \
+          --query "sort_by(Parameters, &Name)[].[Name,Version]" --output text 2>/dev/null)" ||
+        { echo "FAIL: metadata not read"; exit 1; }
+      expected="$(printf "/certlab/stage/database/migration-url\t1\n/certlab/stage/database/runtime-url\t1")"
+      [ "$tree" = "$expected" ] ||
+        { echo "FAIL: /certlab/stage/database must hold only the two new parameters, at version 1"; exit 1; }
+      echo "metadata: only the two new parameters"
+      for call in "get-parameter --name /certlab/stage/database/runtime-url" \
+          "get-parameter --name /certlab/stage/database/migration-url" \
+          "get-parameter-history --name /certlab/stage/database/runtime-url" \
+          "get-parameter-history --name /certlab/stage/database/migration-url" \
+          "get-parameters-by-path --path /certlab/stage/database --recursive"; do
+        if out="$(aws ssm $call --with-decryption --profile certlab-stage-read --region us-east-1 \
+            --query "length(@)" --output text 2>&1)"; then
+          echo "FAIL: ${call%% *} succeeded"; exit 1
+        fi
+        printf %s "$out" | grep -q AccessDeniedException &&
+          printf %s "$out" | grep -q "kms:Decrypt" &&
+          printf %s "$out" | grep -q "explicit deny" ||
+          { echo "FAIL: ${call%% *} did not fail with an explicit deny on kms:Decrypt"; exit 1; }
+        echo "denied: ${call%% *}"
+      done'
+      ```
+
+      Expect the `metadata:` line and five `denied:` lines. Only then replace each value with its credential (step 3 of the Neon runbook).
+
+3. After the credentials are stored, check the final setup without any decrypting read. Run it from the repository root, in bash. It checks that both parameters are `SecureString` with `aws/ssm`, that the policy provisioned on the role of the read profile in `certlab-stage` is the document of step 1 (compared by meaning with `scripts/compare-iam-policy.sh`), and that the IAM policy simulator gives `explicitDeny` for `kms:Decrypt` with the encryption context of each URL. It prints only fixed messages:
+
+   ```sh
+   (
+     set -euo pipefail
+     unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+     export AWS_REGION=us-east-1
+     tmp="$(mktemp -d)"
+     trap 'rm -r "$tmp"' EXIT
+     read_aws() { aws --profile certlab-stage-read "$@" 2>/dev/null; }
+     for name in runtime-url migration-url; do
+       meta="$(read_aws ssm describe-parameters \
+         --parameter-filters "Key=Name,Values=/certlab/stage/database/$name" \
+         --query 'Parameters[0].[Type,KeyId]' --output text)" || { echo "FAIL: metadata of $name"; exit 1; }
+       [[ "$meta" == $'SecureString\talias/aws/ssm' ]] || { echo "FAIL: metadata of $name"; exit 1; }
+       echo "metadata: $name"
+     done
+     role="$(read_aws iam list-roles --path-prefix /aws-reserved/sso.amazonaws.com/ \
+       --query 'Roles[?starts_with(RoleName, `AWSReservedSSO_certlab-stage-read_`)].RoleName' --output text)"
+     [[ "$role" =~ ^AWSReservedSSO_certlab-stage-read_[0-9a-f]+$ ]] || { echo 'FAIL: expected one role of certlab-stage-read'; exit 1; }
+     awk '/^### No secret values for the read profile/{f=1} f && /```json/{g=1; next} g && /```/{exit} g' \
+       docs/stage-bootstrap.md >"$tmp/expected.json"
+     read_aws iam get-role-policy --role-name "$role" --policy-name AwsSSOInlinePolicy \
+       --query PolicyDocument --output json >"$tmp/actual.json" || { echo 'FAIL: provisioned policy not read'; exit 1; }
+     scripts/compare-iam-policy.sh "$tmp/expected.json" "$tmp/actual.json" >/dev/null 2>&1 ||
+       { echo 'FAIL: the provisioned policy differs from step 1'; exit 1; }
+     echo 'policy: the provisioned deny matches step 1'
+     role_arn="$(read_aws iam get-role --role-name "$role" --query Role.Arn --output text)"
+     account="$(read_aws sts get-caller-identity --query Account --output text)"
+     for name in runtime-url migration-url; do
+       decision="$(read_aws iam simulate-principal-policy --policy-source-arn "$role_arn" \
+         --action-names kms:Decrypt --resource-arns '*' \
+         --context-entries "ContextKeyName=kms:EncryptionContext:PARAMETER_ARN,ContextKeyType=string,ContextKeyValues=arn:aws:ssm:us-east-1:$account:parameter/certlab/stage/database/$name" \
+         --query 'EvaluationResults[0].EvalDecision' --output text)" || { echo "FAIL: simulation of $name"; exit 1; }
+       [[ "$decision" == explicitDeny ]] || { echo "FAIL: kms:Decrypt on $name is $decision"; exit 1; }
+       echo "simulated explicitDeny: $name"
+     done
+   )
+   ```
+
+   Expect two `metadata:` lines, the `policy:` line and two `simulated explicitDeny:` lines. A `FAIL` on the policy or the simulation means the deny may no longer apply: stop, fix the permission set, and run step 2 again on new `not-a-secret` parameters before storing any credential.
 
 ## Budget
 
