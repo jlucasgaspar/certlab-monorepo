@@ -38,10 +38,13 @@ export function migrationConnection(value: string | undefined): MigrationConnect
   } catch {
     throw new MigrationStepError('CERTLAB_MIGRATION_DATABASE_URL is not a valid URL.');
   }
-  const endpoint = url.hostname.split('.')[0] ?? '';
+  // A postgres:// URL keeps the case of its host, and DNS ignores case and a final dot: compare the
+  // normalized name, so no spelling of the pooled host passes the checks below.
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  const endpoint = hostname.split('.')[0] ?? '';
   const password = decodeURIComponent(url.password);
   const secrets = [
-    ...new Set([url.hostname, endpoint, endpoint.replace(/-pooler$/, ''), password]),
+    ...new Set([url.hostname, hostname, endpoint, endpoint.replace(/-pooler$/, ''), password]),
   ].filter((secret) => secret !== '');
   // The refusals below print fixed messages, never a part of the URL.
   const refuse = (message: string) => new MigrationStepError(message);
@@ -51,8 +54,8 @@ export function migrationConnection(value: string | undefined): MigrationConnect
   }
   const database = decodeURIComponent(url.pathname.slice(1));
   if (
-    url.hostname === '' ||
-    url.hostname.includes(',') ||
+    hostname === '' ||
+    hostname.includes(',') ||
     url.username === '' ||
     database === '' ||
     database.includes('/') ||
@@ -64,7 +67,7 @@ export function migrationConnection(value: string | undefined): MigrationConnect
   if (names.some((name) => !allowedParameters.has(name)) || new Set(names).size !== names.length) {
     throw refuse('The migration URL may only carry sslmode and channel_binding, each once.');
   }
-  const local = loopbackHosts.has(url.hostname);
+  const local = loopbackHosts.has(hostname);
   const sslmode = url.searchParams.get('sslmode');
   if (!local && (sslmode === null || !['require', 'verify-full'].includes(sslmode))) {
     throw refuse('The migration URL must require TLS (sslmode=require).');
@@ -81,7 +84,7 @@ export function migrationConnection(value: string | undefined): MigrationConnect
 
   return {
     config: {
-      host: url.hostname === '[::1]' ? '::1' : url.hostname,
+      host: hostname === '[::1]' ? '::1' : hostname,
       port: url.port === '' ? 5432 : Number(url.port),
       user: decodeURIComponent(url.username),
       password: password === '' ? undefined : password,

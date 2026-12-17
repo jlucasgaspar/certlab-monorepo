@@ -246,6 +246,43 @@ describe.skipIf(!runDatabaseTests)(
       });
     });
 
+    it('stops a journal whose when is not an integer before it creates anything', async () => {
+      const { db, client } = await database();
+      const before = await databaseState(client, db);
+      // A hand edit that writes the timestamp as text: equal to 3000 for the order check, not a number.
+      const text = { ...b, when: '3000' as unknown as number };
+
+      await expect(run(client, await migrations([a, text]))).rejects.toThrow(
+        'The repository journal entry 0001_b has a when that is not a non-negative integer.',
+      );
+      expect(await databaseState(client, db)).toEqual(before);
+      expect(before.journal).toBeNull();
+    });
+
+    it('names the journal read after the migration as a phase of its own', async () => {
+      const { db, client } = await database();
+      // Fails the read of the journal rows after the migrator committed. On a clean database the read
+      // before the migrator finds no journal table and selects no row, so this is the first select.
+      const query = client.query.bind(client) as (text: unknown, values?: unknown) => unknown;
+      let reads = 0;
+      Object.assign(client, {
+        query: (text: unknown, values?: unknown) => {
+          if (typeof text === 'string' && text.startsWith('SELECT created_at, hash FROM')) {
+            reads += 1;
+            if (reads === 1) return Promise.reject(new Error('lost'));
+          }
+          return query(text, values);
+        },
+      });
+
+      const error = await run(client, await migrations([a])).catch((caught: unknown) => caught);
+      expect(describeError(error)).toBe(
+        'journal read after migration failed with client error unknown.',
+      );
+      // The batch committed before the read failed.
+      expect(await tablesOf(db)).toEqual(['a']);
+    });
+
     it('stops a duplicate timestamp before the migrator creates anything on a clean database', async () => {
       const { db, client } = await database();
       const before = await databaseState(client, db);

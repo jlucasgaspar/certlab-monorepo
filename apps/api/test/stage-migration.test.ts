@@ -135,6 +135,14 @@ describe('connection that the command opens', () => {
       'another channel binding',
       `postgres://u:p@${host}/db?sslmode=require&channel_binding=disable`,
     ],
+    [
+      'the pooled endpoint in upper case',
+      'postgres://u:p@EP-EXAMPLE-123456-POOLER.us-east-1.aws.neon.tech/db?sslmode=require',
+    ],
+    [
+      'the pooled endpoint with a final dot',
+      'postgres://u:p@ep-example-123456-pooler.us-east-1.aws.neon.tech./db?sslmode=require',
+    ],
   ])('refuses %s before it connects', (_, url) => {
     expect(() => migrationConnection(url)).toThrow(MigrationStepError);
   });

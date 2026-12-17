@@ -130,6 +130,16 @@ export async function readRepositoryMigrations(
   const journal = JSON.parse(
     await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
   ) as JournalFile;
+  // The journal is edited by hand in a recovery: check the types at run time, before the order check
+  // compares them and before anything reaches the database (the migrator stores `when` as a bigint).
+  for (const entry of journal.entries) {
+    const when: unknown = entry.when;
+    if (typeof when !== 'number' || !Number.isSafeInteger(when) || when < 0) {
+      throw new MigrationStepError(
+        `The repository journal entry ${entry.tag} has a when that is not a non-negative integer.`,
+      );
+    }
+  }
   const files = readMigrationFiles({ migrationsFolder });
   return journal.entries.map((entry, index) => {
     const file = files[index];
@@ -266,7 +276,11 @@ export async function runStageMigration(
     await inPhase('migration', () =>
       migrate(drizzle({ client }), { migrationsFolder: options.migrationsFolder }),
     );
-    const applied = await inPhase('journal read', () => readAppliedMigrations(client));
+    // The batch has committed (or its outcome is unknown) from here on: a failed read is reported as a
+    // phase of its own, which the runbook does not treat as "nothing changed".
+    const applied = await inPhase('journal read after migration', () =>
+      readAppliedMigrations(client),
+    );
     const isApplied = (migration: RepositoryMigration) =>
       applied.some((row) => row.when === migration.when && row.hash === migration.hash);
     const missing = pending.filter((migration) => !isApplied(migration));
