@@ -605,9 +605,9 @@ Expect the four alarms of the [table](#signals-and-thresholds) with `actions`, `
 
 ### Change or remove
 
-- **Change a threshold or a period.** A pull request that edits `alarms.tf`: an in-place update through `PutMetricAlarm`, applied by the push run.
+- **Change a threshold or a period.** A pull request that edits `alarms.tf`: an in-place update through `PutMetricAlarm`, applied by the push run. In the same change, update the fixed values that `infra/envs/stage/tests/alarms.tftest.hcl` asserts (the duration `threshold == 8000` and the `period == 300` of every alarm), or the `Terraform` CI check fails.
 - **Add an action.** The CI role cannot ([No alarm actions](github-oidc-runbook.md#phase-14-alarm-permissions)). Notifications need their own decision and a change of the CI policy.
-- **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks the plan. Follow [Delete and recreate a resource](#delete-and-recreate-a-resource), or [Forget one alarm](#forget-one-alarm) to keep it in AWS. A `git revert` of LAB-50 alone also fails at the guard. Keep the CI policy as it is while any alarm remains: the others still need it.
+- **Remove an alarm.** The CI role has no `cloudwatch:DeleteAlarms`, and the guard blocks a plan that destroys it. First follow [Forget one alarm](#forget-one-alarm): the alarm leaves the state and stays in AWS. To also delete it from AWS, after that apply the maintainer deletes the unmanaged alarm in the console with the `certlab-stage-read-write` permission set (agents never change AWS); Terraform no longer manages it, so no run recreates it. A `git revert` of LAB-50 alone also fails at the guard. Keep the CI policy as it is while any alarm remains: the others still need it.
 
 #### Forget one alarm
 
@@ -634,7 +634,7 @@ The four alarms are instances of one `for_each` resource, and a `removed` block 
 
 2. Then follow steps 2 to 4 of [Forget a resource](#forget-a-resource). The reviewed plan shows `aws_cloudwatch_metric_alarm.forgotten_lambda_duration` as `forget`, moved from `aws_cloudwatch_metric_alarm.api["lambda-duration"]`, the other three alarms with no change, and `0 to destroy`. The alarm stays in AWS, and the CI policy does not change.
 3. A later pull request may drop the two blocks once every state that held the alarm has applied them.
-- **Stop managing all four alarms.** After they are deleted or forgotten, remove only the three LAB-50 statements (`ReadApiAlarms`, `WriteApiAlarms`, `TagApiAlarms`) in a reviewed pull request based on the current `main`, and apply it in the order console, then merge ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). Never restore an older policy document: it would drop the permissions added since and drift from `main`.
+- **Stop managing all four alarms.** After they are deleted or forgotten, remove only the three LAB-50 statements (`ReadApiAlarms`, `WriteApiAlarms`, `TagApiAlarms`) in a reviewed pull request based on the current `main`. In the same change, set the expected statements in `scripts/test-stage-ci-policy.sh` to an empty object (`{}`) and keep its other checks, so the `Terraform` CI check passes and still fails on any SNS or CloudWatch action, `NotAction` or `NotResource` in an Allow statement. Then apply it it in the order console, then merge ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). Never restore an older policy document: it would drop the permissions added since and drift from `main`.
 
 ## Access logs deferred to phase 3
 
