@@ -3,7 +3,7 @@
 # CodeRabbit is an advisory, probabilistic review layer. It does not replace the
 # deterministic CI checks or human review (see docs/ci.md).
 
-language: en-US
+language: pt-BR
 
 reviews:
   # The strictest profile: more feedback, including nitpicks.
