@@ -425,6 +425,70 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       expect(await sessionRows(email)).toEqual([]);
     });
 
+    it('keeps the session when the sign-out body is invalid', async () => {
+      const email = 'signout-invalid@example.test';
+      const cookie = await signUp(app, email);
+
+      const rejected = await call(app, 'POST', '/auth/sign-out', {
+        cookie,
+        body: { disableRedirect: 'yes' },
+      });
+
+      expect(rejected.status).toBe(400);
+      expect(rejected.headers.getSetCookie()).toEqual([]);
+      expect(await sessionRows(email)).toHaveLength(1);
+      const still = await call(app, 'GET', '/auth/get-session', { cookie, origin: '' });
+      expect(await still.json()).not.toBeNull();
+    });
+
+    it('accepts only return destinations on the trusted origins, before the session changes', async () => {
+      const email = 'destination@example.test';
+      const cookie = await signUp(app, email);
+      const refused = { code: 'INVALID_CALLBACK_URL', message: 'Invalid callbackURL' };
+      const signIn = (callbackURL: string) =>
+        call(app, 'POST', '/auth/sign-in/email', { body: { email, password, callbackURL } });
+
+      // The API origin, which Better Auth 1.7.30 alone accepts, and another origin: refused with
+      // the code of the library, with a trusted Origin and no new session.
+      for (const callbackURL of [`${testSettings.baseURL}/done`, 'https://elsewhere.test/done']) {
+        const response = await signIn(callbackURL);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual(refused);
+        expect(response.headers.getSetCookie()).toEqual([]);
+      }
+      expect(await sessionRows(email)).toHaveLength(1);
+
+      // The trusted Web origin and a relative path pass; the library still refuses `//host`.
+      const web = await signIn(`${trustedOrigin}/home`);
+      expect(web.status).toBe(200);
+      expect(web.headers.get('Location')).toBe(`${trustedOrigin}/home`);
+      expect((await signIn('/home')).status).toBe(200);
+      const protocolRelative = await signIn('//elsewhere.test/home');
+      expect(protocolRelative.status).toBe(403);
+      expect(await protocolRelative.json()).toEqual(refused);
+
+      // The same rule on sign-up (the invite stays unconsumed) and on sign-out (the session stays).
+      const newEmail = 'destination-new@example.test';
+      const { token } = await issueInvite(database.pool, newEmail);
+      const signedUp = await call(app, 'POST', '/auth/sign-up/email', {
+        body: { ...signUpBody(newEmail), callbackURL: `${testSettings.baseURL}/done` },
+        invite: token,
+      });
+      expect(signedUp.status).toBe(403);
+      expect(await signedUp.json()).toEqual(refused);
+      expect(await count('user', newEmail)).toBe(0);
+      expect(await inviteState(newEmail)).toEqual([false]);
+      const signedOut = await call(app, 'POST', '/auth/sign-out', {
+        cookie,
+        body: { callbackURL: `${testSettings.baseURL}/done` },
+      });
+      expect(signedOut.status).toBe(403);
+      expect(await signedOut.json()).toEqual(refused);
+      expect(
+        await (await call(app, 'GET', '/auth/get-session', { cookie, origin: '' })).json(),
+      ).not.toBeNull();
+    });
+
     it.each([
       ['omitted', undefined],
       ['true', true],

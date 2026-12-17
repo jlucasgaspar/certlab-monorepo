@@ -8,7 +8,7 @@ import type { Logger } from '../observability/logger';
 import { admitUser, stageInviteModel } from './admission';
 import { authBasePath, disabledLibraryPaths } from './routes';
 import * as authSchema from './schema';
-import { sessionPolicy } from './session-policy';
+import { createSessionPolicy } from './session-policy';
 import type { AuthSettings } from './settings';
 
 // The Better Auth 1.7.30 configuration of docs/auth-contract.md. Each option cites the rule of the
@@ -101,7 +101,7 @@ export function createAuth({
         }
       },
     },
-    hooks: { before: sessionPolicy },
+    hooks: { before: createSessionPolicy(settings.trustedOrigins) },
     databaseHooks: { user: { create: { before: admitUser } } },
     plugins: [stageInviteModel],
   });
