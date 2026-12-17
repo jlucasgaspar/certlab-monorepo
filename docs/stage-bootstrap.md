@@ -71,15 +71,17 @@ The read-only checks, recovery, exceptional root use and the periodic review are
    }
    ```
 
-2. Check it on a test parameter, before any real value is stored. `--query` filters only what the CLI prints, so a read of a real parameter would bring its value into the process if the deny were missing. Read a parameter that holds a secret only in step 3, after this check passed.
-   1. As `admin` with `certlab-stage-read-write` on `certlab-stage`, create `/certlab/stage/canary/read-profile-check` in **Systems Manager → Parameter Store**: tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, value `not-a-secret`, and the [standard tags](#naming-and-tags) with `managed-by = manual`.
+2. Prove the deny on the final parameter names, with a non-secret value, before any credential is stored. `--query` filters only what the CLI prints, so a decrypting read of a real credential would bring it into the process if the deny were missing: never run a decrypting read on a parameter that holds a credential.
+   1. As `admin` with `certlab-stage-read-write` on `certlab-stage`, create `/certlab/stage/database/runtime-url` and `/certlab/stage/database/migration-url` in **Systems Manager → Parameter Store**, as the [Neon runbook](neon-stage-runbook.md#maintainer-procedure) describes in step 3 (tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, the [standard tags](#naming-and-tags) with `managed-by = manual`), each with the value `not-a-secret`.
    2. After a new sign-in of the read profile (`aws sso login --profile certlab-stage-read`), run this block. It works the same from bash, zsh and fish. It passes only when each read fails with an explicit deny on `kms:Decrypt`: a success, a `ParameterNotFound`, an empty path or another error fails it. It prints no value and no error text, because the error contains the key ARN:
 
       ```sh
       sh -c '
-      name=/certlab/stage/canary/read-profile-check
-      for call in "get-parameter --name $name" "get-parameter-history --name $name" \
-          "get-parameters-by-path --path /certlab/stage/canary --recursive"; do
+      for call in "get-parameter --name /certlab/stage/database/runtime-url" \
+          "get-parameter --name /certlab/stage/database/migration-url" \
+          "get-parameter-history --name /certlab/stage/database/runtime-url" \
+          "get-parameter-history --name /certlab/stage/database/migration-url" \
+          "get-parameters-by-path --path /certlab/stage/database --recursive"; do
         if out="$(aws ssm $call --with-decryption --profile certlab-stage-read --region us-east-1 \
             --query "length(@)" --output text 2>&1)"; then
           echo "FAIL: ${call%% *} succeeded"; exit 1
@@ -92,32 +94,49 @@ The read-only checks, recovery, exceptional root use and the periodic review are
       done'
       ```
 
-      Expect three `denied:` lines.
+      Expect five `denied:` lines. Only then replace each value with its credential (step 3 of the Neon runbook).
 
-   3. Delete `/certlab/stage/canary/read-profile-check` in the console. The deny matches every parameter ARN, so the result holds for the parameters stored after it. The same calls without `--with-decryption` still list the metadata, so the read-only checks of the runbooks keep working.
-
-3. Check the real parameters once they exist ([Neon runbook](neon-stage-runbook.md#maintainer-procedure), step 3), only after step 2 passed and with a new sign-in of the read profile. The block reads them the same way and prints no value and no error text:
+3. After the credentials are stored, check the final setup without any decrypting read. Run it from the repository root, in bash. It checks that both parameters are `SecureString` with `aws/ssm`, that the policy provisioned on the role of the read profile in `certlab-stage` is the document of step 1 (compared by meaning with `scripts/compare-iam-policy.sh`), and that the IAM policy simulator gives `explicitDeny` for `kms:Decrypt` with the encryption context of each URL. It prints only fixed messages:
 
    ```sh
-   sh -c '
-   for call in "get-parameter --name /certlab/stage/database/runtime-url" \
-       "get-parameter --name /certlab/stage/database/migration-url" \
-       "get-parameter-history --name /certlab/stage/database/runtime-url" \
-       "get-parameter-history --name /certlab/stage/database/migration-url" \
-       "get-parameters-by-path --path /certlab/stage/database --recursive"; do
-     if out="$(aws ssm $call --with-decryption --profile certlab-stage-read --region us-east-1 \
-         --query "length(@)" --output text 2>&1)"; then
-       echo "FAIL: ${call%% *} succeeded. Stop, and reset both role passwords in the Neon console."; exit 1
-     fi
-     printf %s "$out" | grep -q AccessDeniedException &&
-       printf %s "$out" | grep -q "kms:Decrypt" &&
-       printf %s "$out" | grep -q "explicit deny" ||
-       { echo "FAIL: ${call%% *} did not fail with an explicit deny on kms:Decrypt"; exit 1; }
-     echo "denied: ${call%% *}"
-   done'
+   (
+     set -euo pipefail
+     unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+     export AWS_REGION=us-east-1
+     tmp="$(mktemp -d)"
+     trap 'rm -r "$tmp"' EXIT
+     read_aws() { aws --profile certlab-stage-read "$@" 2>/dev/null; }
+     for name in runtime-url migration-url; do
+       meta="$(read_aws ssm describe-parameters \
+         --parameter-filters "Key=Name,Values=/certlab/stage/database/$name" \
+         --query 'Parameters[0].[Type,KeyId]' --output text)" || { echo "FAIL: metadata of $name"; exit 1; }
+       [[ "$meta" == $'SecureString\talias/aws/ssm' ]] || { echo "FAIL: metadata of $name"; exit 1; }
+       echo "metadata: $name"
+     done
+     role="$(read_aws iam list-roles --path-prefix /aws-reserved/sso.amazonaws.com/ \
+       --query 'Roles[?starts_with(RoleName, `AWSReservedSSO_certlab-stage-read_`)].RoleName' --output text)"
+     [[ "$role" =~ ^AWSReservedSSO_certlab-stage-read_[0-9a-f]+$ ]] || { echo 'FAIL: expected one role of certlab-stage-read'; exit 1; }
+     awk '/^### No secret values for the read profile/{f=1} f && /```json/{g=1; next} g && /```/{exit} g' \
+       docs/stage-bootstrap.md >"$tmp/expected.json"
+     read_aws iam get-role-policy --role-name "$role" --policy-name AwsSSOInlinePolicy \
+       --query PolicyDocument --output json >"$tmp/actual.json" || { echo 'FAIL: provisioned policy not read'; exit 1; }
+     scripts/compare-iam-policy.sh "$tmp/expected.json" "$tmp/actual.json" >/dev/null 2>&1 ||
+       { echo 'FAIL: the provisioned policy differs from step 1'; exit 1; }
+     echo 'policy: the provisioned deny matches step 1'
+     role_arn="$(read_aws iam get-role --role-name "$role" --query Role.Arn --output text)"
+     account="$(read_aws sts get-caller-identity --query Account --output text)"
+     for name in runtime-url migration-url; do
+       decision="$(read_aws iam simulate-principal-policy --policy-source-arn "$role_arn" \
+         --action-names kms:Decrypt --resource-arns '*' \
+         --context-entries "ContextKeyName=kms:EncryptionContext:PARAMETER_ARN,ContextKeyType=string,ContextKeyValues=arn:aws:ssm:us-east-1:$account:parameter/certlab/stage/database/$name" \
+         --query 'EvaluationResults[0].EvalDecision' --output text)" || { echo "FAIL: simulation of $name"; exit 1; }
+       [[ "$decision" == explicitDeny ]] || { echo "FAIL: kms:Decrypt on $name is $decision"; exit 1; }
+       echo "simulated explicitDeny: $name"
+     done
+   )
    ```
 
-   Expect five `denied:` lines. A success means the deny no longer applies and a value reached the process: treat both credentials as exposed.
+   Expect two `metadata:` lines, the `policy:` line and two `simulated explicitDeny:` lines. A `FAIL` on the policy or the simulation means the deny may no longer apply: stop, fix the permission set, and run step 2 again on new `not-a-secret` parameters before storing any credential.
 
 ## Budget
 
