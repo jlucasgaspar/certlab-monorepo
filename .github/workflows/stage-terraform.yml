@@ -1,9 +1,10 @@
 name: Stage Terraform
 
 # Deploys infra/envs/stage and the API from main, in the `stage` environment, one run at a time:
-# build, OIDC role, saved plan, plan guard, apply of that same plan, smoke test. A push to main
-# always applies; a manual dispatch applies only when `apply` is checked. The zip and the plan
-# file stay on the runner and are never uploaded. Runbook: docs/stage-api-deploy.md#triggers.
+# build, OIDC role, saved plan, plan guard, tip check, database migration, tip check again, apply of
+# that same plan, smoke test. A push to main always applies; a manual dispatch applies only when
+# `apply` is checked. The zip and the plan file stay on the runner and are never uploaded.
+# Runbook: docs/stage-api-deploy.md#triggers.
 run-name: >-
   ${{ github.event_name == 'push' && 'Stage deploy' || 'Stage Terraform' }} ${{ github.sha }}
 
@@ -119,30 +120,38 @@ jobs:
       - name: Check that the revision is still the tip of main
         id: tip
         if: env.APPLY == 'true'
-        # A re-run, or a run that planned while a newer commit was merged, must not apply older code
-        # over a newer deploy. A push run then skips the apply and the smoke test with a warning (the
-        # run of the newer commit deploys it); a manual dispatch fails, and so does any event when the
-        # tip cannot be read. The repository is public, so this read needs no token.
-        # See docs/stage-api-deploy.md#triggers.
-        shell: bash
-        run: |
-          tip="$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
-          if [[ ! "${tip}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Could not read the tip of main."
-            exit 1
-          fi
-          if [[ "${tip}" == "${GITHUB_SHA}" ]]; then
-            echo "current=true" >>"${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          if [[ "${GITHUB_EVENT_NAME}" != push ]]; then
-            echo "::error::main is at ${tip}, not at ${GITHUB_SHA}, the revision of this run. Not applying it."
-            exit 1
-          fi
-          echo "::warning::main is at ${tip}, not at ${GITHUB_SHA}. Not applied; confirm that the run of ${tip} deploys it."
-          echo "- Not applied: superseded by \`${tip}\`" >>"${GITHUB_STEP_SUMMARY}"
-      - name: Terraform apply
+        # A re-run, or a run that planned while a newer commit was merged, must not migrate or apply
+        # older code over a newer deploy. A push run then skips the migration, the apply and the smoke
+        # test with a warning (the run of the newer commit deploys it); a manual dispatch fails, and so
+        # does any event when the tip cannot be read. See docs/stage-api-deploy.md#triggers.
+        run: scripts/check-stage-tip.sh "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_EVENT_NAME}" "${GITHUB_SHA}" migration
+      - name: Migrate the stage database
         if: steps.tip.outputs.current == 'true'
+        # The first write of the run, and the only step that reads the migrator credential. It checks
+        # the journal, migrates in one transaction, runs grants.sql and verify-grants.sql, and fails
+        # the run before the apply on any error. It prints only tags, counts and check names, and adds
+        # the schema revision to the summary. See docs/stage-api-deploy.md#migrations.
+        shell: bash
+        env:
+          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          url="$(aws ssm get-parameter --name /certlab/stage/database/migration-url --with-decryption \
+            --query Parameter.Value --output text)"
+          if [[ -z "${url}" ]]; then
+            echo "::error::The migration URL is empty."
+            exit 1
+          fi
+          echo "::add-mask::${url}"
+          CERTLAB_MIGRATION_DATABASE_URL="${url}" pnpm --filter @certlab/api db:migrate:stage
+      - name: Check again that the revision is still the tip of main
+        id: tip_apply
+        if: steps.tip.outputs.current == 'true'
+        # main can advance while the migration runs. The same rule, back to back with the apply: a
+        # superseded push run skips the apply and the smoke test (the schema is ahead of the live code,
+        # which still works because migrations are additive), and a manual dispatch fails.
+        run: scripts/check-stage-tip.sh "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_EVENT_NAME}" "${GITHUB_SHA}" apply
+      - name: Terraform apply
+        if: steps.tip_apply.outputs.current == 'true'
         working-directory: infra/envs/stage
         # Applies exactly the plan shown in the previous step. The plan file never leaves the runner.
         # Redacted like the plan, also when the apply fails.
@@ -156,7 +165,7 @@ jobs:
           AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
         run: scripts/check-terraform-log-redaction.sh stage-certlab-api "${AWS_DEFAULT_REGION}" "${RUNNER_TEMP}/terraform.log"
       - name: Smoke test
-        if: steps.tip.outputs.current == 'true'
+        if: steps.tip_apply.outputs.current == 'true'
         working-directory: infra/envs/stage
         # The URL comes from the Terraform output, the single source, and is masked before any use.
         # It never goes to the job summary. Contract: docs/stage-api-deploy.md#smoke-test.
