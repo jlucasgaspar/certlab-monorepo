@@ -7,7 +7,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runStageMigration } from '../src/db/stage-migration';
-import { migrateStage } from './helpers/migrate-stage';
+import { committedTags, migrateStage } from './helpers/migrate-stage';
 import { parseTestDatabaseUrl, runDatabaseTests } from './helpers/test-database';
 
 // The database roles and grants of apps/api/db/roles (LAB-52), on a disposable PostgreSQL 18, run the
@@ -231,16 +231,19 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
         grantsSql: await roleSql('grants.sql'),
         verifySql: await roleSql('verify-grants.sql'),
       });
+    const tags = await committedTags();
     const result = await step();
-    expect(result.applied).toEqual(['0000_auth_schema']);
-    expect(result.schemaRevision).toBe('0000_auth_schema');
+    expect(result.applied).toEqual(tags);
+    expect(result.schemaRevision).toBe(tags.at(-1));
     // The only failing check is the table of the owner in this test (see the verify-grants test).
     expect(result.checks).toHaveLength(54);
     expect(result.checks.filter((check) => !check.ok)).toEqual([
       { check_name: 'certlab_migrator owns every table of public', ok: false },
     ]);
     expect(await step()).toEqual({ ...result, applied: [] });
-    expect(await rows(adminDb, 'SELECT id FROM drizzle.__drizzle_migrations')).toHaveLength(1);
+    expect(await rows(adminDb, 'SELECT id FROM drizzle.__drizzle_migrations')).toHaveLength(
+      tags.length,
+    );
 
     await grants();
     const first = await rows<TableRow>(adminDb, matrixSql);
@@ -248,7 +251,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     expect(await rows<TableRow>(adminDb, matrixSql)).toEqual(first);
   });
 
-  it('the command of the workflow runs both database checks when the job summary cannot be written', () => {
+  it('the command of the workflow runs both database checks when the job summary cannot be written', async () => {
     const url = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
     url.username = 'certlab_migrator';
     url.password = passwords.certlab_migrator;
@@ -258,7 +261,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       CERTLAB_MIGRATION_DATABASE_URL: url.href,
       GITHUB_STEP_SUMMARY: tmpdir(),
     });
-    expect(result.stdout).toContain('Schema revision: 0000_auth_schema\n');
+    expect(result.stdout).toContain(`Schema revision: ${String((await committedTags()).at(-1))}\n`);
     expect(result.stdout).toContain('grants.sql: applied\n');
     // The table of the owner in this test fails one check, as in the step above.
     expect(result.stdout).toContain('verify-grants.sql: 54 checks, 1 failed\n');

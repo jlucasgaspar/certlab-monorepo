@@ -102,48 +102,66 @@ export function migrationConnection(value: string | undefined): MigrationConnect
 /** The pg 8.23.1 handlers of the authentication requests of the server (apps/api/package.json pins pg). */
 interface AuthenticationHandlers {
   connection: { emit(event: 'error', error: Error): boolean };
+  /** The SCRAM exchange in progress; pg clears it only when the signature of the server checks out. */
+  saslSession: { mechanism: string } | null;
   _handleAuthSASL(message: { mechanisms: string[] }): void;
+  _handleAuthSASLFinal(message: unknown): void;
   _handleAuthCleartextPassword(message: unknown): void;
   _handleAuthMD5Password(message: unknown): void;
 }
 
+const plus = 'SCRAM-SHA-256-PLUS';
 const unboundMessage =
   'The server did not authenticate with channel binding (SCRAM-SHA-256-PLUS), which channel_binding=require of the migration URL requires.';
 
 /**
- * Connects client. With channel_binding=require it enforces what pg 8 only prefers: pg falls back to
- * plain SCRAM-SHA-256, a password method or no authentication when the server does not offer
- * SCRAM-SHA-256-PLUS. As libpq does, the connection then fails, before the password leaves the client,
- * and a session that the server opened without authentication is closed.
+ * Makes client refuse any authentication but a completed SCRAM-SHA-256-PLUS exchange, before it
+ * connects. pg 8 only prefers channel binding: it falls back to plain SCRAM-SHA-256, a password method
+ * or no authentication, and it accepts AuthenticationOk without the final SCRAM message. As libpq
+ * does, a fallback fails before the password leaves the client. Returns whether the server completed
+ * the exchange with channel binding, its signature verified, which the caller checks after connect.
  */
-export async function connectMigrationClient(client: pg.Client, requireChannelBinding: boolean) {
-  if (!requireChannelBinding) {
-    await client.connect();
-    return;
-  }
+export function requireChannelBinding(client: pg.Client): () => boolean {
   const handlers = client as unknown as AuthenticationHandlers;
   const refuse = () => handlers.connection.emit('error', new MigrationStepError(unboundMessage));
   const startSasl = handlers._handleAuthSASL.bind(client);
+  const finishSasl = handlers._handleAuthSASLFinal.bind(client);
   // An object, so the check after connect reads what the handler set.
   const channel = { bound: false };
   handlers._handleAuthSASL = (message) => {
-    if (!message.mechanisms.includes('SCRAM-SHA-256-PLUS')) {
+    if (!message.mechanisms.includes(plus)) {
       refuse();
       return;
     }
-    // pg picks SCRAM-SHA-256-PLUS first when enableChannelBinding is set and the server offers it.
-    channel.bound = true;
     startSasl(message);
+  };
+  handlers._handleAuthSASLFinal = (message) => {
+    const session = handlers.saslSession;
+    finishSasl(message);
+    channel.bound = session?.mechanism === plus && handlers.saslSession === null;
   };
   handlers._handleAuthCleartextPassword = refuse;
   handlers._handleAuthMD5Password = refuse;
+  return () => channel.bound;
+}
+
+/**
+ * Connects client. With channel_binding=require, the session is used only after the server completed
+ * SCRAM-SHA-256-PLUS (requireChannelBinding); any other session is closed.
+ */
+export async function connectMigrationClient(client: pg.Client, channelBinding: boolean) {
+  if (!channelBinding) {
+    await client.connect();
+    return;
+  }
+  const bound = requireChannelBinding(client);
   try {
     await client.connect();
   } catch (error) {
     await client.end().catch(() => undefined);
     throw error;
   }
-  if (!channel.bound) {
+  if (!bound()) {
     await client.end().catch(() => undefined);
     throw new MigrationStepError(unboundMessage);
   }

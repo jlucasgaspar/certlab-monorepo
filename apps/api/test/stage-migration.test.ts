@@ -10,7 +10,11 @@ import {
   pendingMigrations,
   readRepositoryMigrations,
 } from '../src/db/stage-migration';
-import { connectMigrationClient, migrationConnection } from '../src/db/migration-url';
+import {
+  connectMigrationClient,
+  migrationConnection,
+  requireChannelBinding,
+} from '../src/db/migration-url';
 import { committedTags, migrateStage } from './helpers/migrate-stage';
 
 // The journal guard and the checks that the command of the workflow runs before it connects, with no
@@ -210,4 +214,68 @@ describe('channel binding that the URL requires', () => {
       }
     },
   );
+});
+
+describe('SCRAM-SHA-256-PLUS exchange that the URL requires', () => {
+  // The smallest DER that pg reads the signature algorithm from: sha256WithRSAEncryption.
+  const certificate = Buffer.from('300f3000300b06092a864886f70d01010b', 'hex');
+
+  interface Exchange {
+    saslSession: { clientNonce: string; serverSignature?: string } | null;
+    _handleAuthSASL(message: { mechanisms: string[] }): void;
+    _handleAuthSASLContinue(message: { data: string }): Promise<void>;
+    _handleAuthSASLFinal(message: { data: string }): void;
+  }
+
+  /** A client whose connection records the mechanism it sends and stands in for a TLS stream. */
+  function exchange() {
+    const client = new pg.Client({
+      user: 'certlab_migrator',
+      password: 'secret',
+      enableChannelBinding: true,
+    });
+    const sent: string[] = [];
+    const errors: Error[] = [];
+    const connection = (client as unknown as { connection: NodeJS.EventEmitter }).connection;
+    Object.assign(connection, {
+      stream: { getPeerCertificate: () => ({ raw: certificate }) },
+      sendSASLInitialResponseMessage: (mechanism: string) => sent.push(mechanism),
+      sendSCRAMClientFinalMessage: () => sent.push('client-final'),
+    });
+    connection.on('error', (error: Error) => errors.push(error));
+    const bound = requireChannelBinding(client);
+    const handlers = client as unknown as Exchange;
+    const start = async () => {
+      handlers._handleAuthSASL({ mechanisms: ['SCRAM-SHA-256-PLUS', 'SCRAM-SHA-256'] });
+      const nonce = `${handlers.saslSession?.clientNonce ?? ''}server`;
+      await handlers._handleAuthSASLContinue({
+        data: `r=${nonce},s=${Buffer.from('salt').toString('base64')},i=4096`,
+      });
+    };
+    return { bound, sent, errors, handlers, start };
+  }
+
+  it('does not count an offer of SCRAM-SHA-256-PLUS until the server signature checks out', async () => {
+    const { bound, sent, errors, handlers, start } = exchange();
+    await start();
+    expect(sent).toEqual(['SCRAM-SHA-256-PLUS', 'client-final']);
+    // A server that answers AuthenticationOk here, with no final message, leaves it unbound.
+    expect(bound()).toBe(false);
+
+    handlers._handleAuthSASLFinal({
+      data: `v=${Buffer.from('not the signature').toString('base64')}`,
+    });
+    expect(errors.map((error) => error.message)).toEqual([
+      'SASL: SCRAM-SERVER-FINAL-MESSAGE: server signature does not match',
+    ]);
+    expect(bound()).toBe(false);
+  });
+
+  it('counts a completed exchange whose server signature checks out', async () => {
+    const { bound, errors, handlers, start } = exchange();
+    await start();
+    handlers._handleAuthSASLFinal({ data: `v=${handlers.saslSession?.serverSignature ?? ''}` });
+    expect(errors).toEqual([]);
+    expect(bound()).toBe(true);
+  });
 });

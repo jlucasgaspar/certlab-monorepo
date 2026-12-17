@@ -394,7 +394,7 @@ The job summary of a run that migrated shows, under its `Revision`:
 
 A later run with no new migration shows `applied by this run: none`.
 
-The schema revision is the tag of the newest applied migration, so the summary ties the schema to the commit that the run deployed. To find the schema of stage, open the newest `Stage Terraform` run whose `Migrate the stage database` step printed a `Schema revision` line, also when the step failed later (in `grants.sql` or `verify-grants.sql`). Before you report that line, check the later runs that reached the step: when one of them ended with an uncertain outcome (`migration failed with client error`, or `journal read after migration failed`, where the batch may have committed) and no run after it printed a `Schema revision` line, the schema is unknown. Do not report the older line; follow the row of that error in [Migration failure and resume](#migration-failure-and-resume). A run that did not reach the step (a dispatch without apply, a push run superseded at the first check) has no schema line.
+The schema revision is the tag of the newest applied migration, so the summary ties the schema to the commit that the run deployed. To find the schema of stage, open the newest `Stage Terraform` run whose `Migrate the stage database` step printed a `Schema revision` line, also when the step failed later (in `grants.sql` or `verify-grants.sql`). Before you report that line, check the later runs that reached the step. One of them is inconclusive when its step printed no `Schema revision` line and no failure line of a phase before the migrator (`connection`, `role check`, `lock`, `journal read`, a journal guard message, `Another migration holds the lock`) or `migration failed with SQLSTATE`, which leave the schema as it was. That covers `migration failed with client error`, `journal read after migration failed`, and a step that was cancelled, timed out or lost its runner, where the batch may have committed. When an inconclusive run has no later run with a `Schema revision` line, the schema is unknown. Do not report the older line; keep the schema unknown and follow the row of `journal read after migration failed` in [Migration failure and resume](#migration-failure-and-resume), whose next run settles it. A run that did not reach the step (a dispatch without apply, a push run superseded at the first check) has no schema line.
 
 #### Migration failure and resume
 
@@ -438,7 +438,7 @@ The evidence of a migration is the authorized run itself. Nobody reads the migra
 - the `Schema revision` line and the `applied by this run` tags;
 - the `verify-grants.sql: <n> checks, 0 failed` line. For the first migration of the auth schema (LAB-52) it is `54 checks, 0 failed`.
 
-When that run committed the migration but stopped in `grants.sql` or `verify-grants.sql`, record it as above, then the first later authorized run whose step passed `verify-grants.sql`: its link, its `Revision`, its `Schema revision` line, which includes the migration, with `applied by this run: none`, and its `verify-grants.sql` line. Together they close the runtime privilege check of the [Neon runbook](neon-stage-runbook.md#evidence-to-record). They do not close the gate of LAB-64 ([What blocks exposure](auth-contract.md#what-blocks-exposure)), which still needs one run that applied a migration and passed both tip checks.
+When the run that migrated did not pass `verify-grants.sql`, because it stopped in `grants.sql` or `verify-grants.sql`, or it was inconclusive ([Schema revision](#schema-revision)) and printed no tags, the runtime privilege check of the [Neon runbook](neon-stage-runbook.md#evidence-to-record) closes with a later run. Record the first run with its link, its `Revision` and its last line (its tags, or its failure line). Then record the first later authorized run whose step printed a `Schema revision` line and passed `verify-grants.sql`: its link, its `Revision`, its `Schema revision` line with its `applied by this run` tags, and its `verify-grants.sql` line. It counts only when its schema includes the migration: the migration is in the journal of its `Revision`, at or before the entry of its `Schema revision`, because the guard fails a run while an older entry is pending. It can apply other pending migrations; it still counts, because its verification ran on that schema. When the schema of no such run can be shown to include the migration, the check stays open. They do not close the gate of LAB-64 ([What blocks exposure](auth-contract.md#what-blocks-exposure)), which still needs one run that applied a migration and passed both tip checks.
 
 Never record the URL, the host, the endpoint ID, a password or the account ID.
 
@@ -465,15 +465,20 @@ Open the failed run and read the first failed step. Before the apply, nothing ch
 
 ### Roll back
 
-1. Open a pull request that reverts only the runtime code of the merge that broke stage. It goes through the same checks and the Code Owner approval. An applied migration stays in the database, so its history stays on `main`: keep the migration SQL files, the snapshots and the journal entries of `apps/api/migrations`, and the files that `db:check` and the database tests compare with them (`apps/api/src/auth/schema.ts` and `apps/api/db/roles`). A later `db:generate` then starts from the applied schema. With a merge commit:
+1. Open a pull request that reverts only the runtime files of the merge that broke stage. It goes through the same checks and the Code Owner approval. The runtime files are the Lambda source in `apps/api/src` and the `packages` it bundles, with their tests in `apps/api/test`, except the migration step (`apps/api/src/db`), the schema (`apps/api/src/auth/schema.ts`) and the tests of both (`apps/api/test/helpers/migrate-stage.ts`, `apps/api/test/helpers/test-database.ts`, the `*.database.test.ts` files, `stage-migration.test.ts` and `migration-drift.test.ts`). Every other file of the merge stays on `main`, in particular:
+   - the migration history: an applied migration stays in the database, so `apps/api/migrations` (SQL files, snapshots and journal entries), `apps/api/src/auth/schema.ts` and `apps/api/db/roles`, which `db:check` and the database tests compare with it, stay. A later `db:generate` then starts from the applied schema;
+   - the controls of the deploy: `.github/workflows`, `scripts` and `infra`.
+
+   If the fault is in one of the files that stay, fix it forward in a pull request instead. With a merge commit, list the runtime files of the merge, take each one back to the parent, and check the result before the commit:
 
    ```sh
-   git revert --no-commit -m 1 <merge>
-   git restore --source=HEAD --staged --worktree -- apps/api/migrations apps/api/src/auth/schema.ts apps/api/db/roles
-   git commit
+   git diff --name-status <merge>^1 <merge> -- apps/api/src apps/api/test packages ':!apps/api/src/db' ':!apps/api/src/auth/schema.ts' ':!apps/api/test/helpers/migrate-stage.ts' ':!apps/api/test/helpers/test-database.ts' ':!apps/api/test/*.database.test.ts' ':!apps/api/test/stage-migration.test.ts' ':!apps/api/test/migration-drift.test.ts'
+   git restore --source=<merge>^1 --staged --worktree -- <each listed file that is M or D>
+   git rm -- <each listed file that is A>
+   git diff --cached --name-only
    ```
 
-   Resolve any conflict of the revert before `git commit`. `pnpm --filter @certlab/api db:check` must pass on the pull request.
+   The last command must list only files of the first one. If it lists anything else, start again. Then `git commit`. `pnpm --filter @certlab/api db:check` must pass on the pull request.
 2. After the merge, the push run builds the previous source. The plan shows an in-place update of the function and the guard passes.
 3. The smoke test must pass. The job summary shows the revision now live.
 
