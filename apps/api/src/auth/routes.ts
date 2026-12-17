@@ -82,6 +82,44 @@ export function authCors(trustedOrigins: readonly string[]): MiddlewareHandler {
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Removes the session token from a successful JSON body (docs/auth-contract.md, "Session token
+ * only in the cookie"):
+ * `token` of sign-up and sign-in, and `session.token` of get-session. The session lives only in
+ * the signed HttpOnly cookie. The status and every header but `Content-Length`, the cookies
+ * included, stay as Better Auth set them; other bodies and errors pass through unchanged.
+ */
+export async function withoutSessionToken(response: Response): Promise<Response> {
+  if (!response.ok || !(response.headers.get('Content-Type') ?? '').includes('application/json')) {
+    return response;
+  }
+  let body: unknown;
+  try {
+    body = await response.clone().json();
+  } catch {
+    return response;
+  }
+  if (!isRecord(body)) return response;
+  const rest = { ...body };
+  delete rest.token;
+  if (isRecord(rest.session)) {
+    const session = { ...rest.session };
+    delete session.token;
+    rest.session = session;
+  }
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  return new Response(JSON.stringify(rest), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export interface AuthMount {
   trustedOrigins: readonly string[];
   /** The Better Auth handler, `auth.handler`. */
@@ -98,9 +136,9 @@ export function createAuthRoutes(mount: AuthMount) {
   const pattern = `${authBasePath}/*`;
   const routes = withValidationHooks(new OpenAPIHono());
   routes.use(pattern, authCors(mount.trustedOrigins));
-  routes.on(['GET', 'POST'], pattern, (c) =>
+  routes.on(['GET', 'POST'], pattern, async (c) =>
     isAllowedAuthRoute(c.req.method, c.req.path)
-      ? mount.handler(c.req.raw)
+      ? withoutSessionToken(await mount.handler(c.req.raw))
       : errorResponse(c, 404, 'not_found'),
   );
   return routes;

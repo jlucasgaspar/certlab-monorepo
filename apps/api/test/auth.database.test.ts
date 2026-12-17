@@ -357,17 +357,49 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       expect(response.headers.getSetCookie()).toEqual([]);
     });
 
-    it('opens no session with the token of the body, without the signed cookie', async () => {
+    it('keeps the session token only in the signed cookie, out of every body', async () => {
       const email = 'body-token@example.test';
       const { token } = await issueInvite(database.pool, email);
-      const response = await call(app, 'POST', '/auth/sign-up/email', {
+      const signUpResponse = await call(app, 'POST', '/auth/sign-up/email', {
         body: signUpBody(email),
         invite: token,
       });
-      // Better Auth 1.7.30 returns the session token in the body; the cookie carries it signed.
-      const { token: sessionToken } = (await response.json()) as { token: string };
-      expect(defined(sessionCookie(response), 'a session cookie')).toContain(`=${sessionToken}.`);
+      const signInResponse = await call(app, 'POST', '/auth/sign-in/email', {
+        body: { email, password },
+      });
+      const cookie = defined(sessionCookie(signInResponse), 'a session cookie');
+      const sessionResponse = await call(app, 'GET', '/auth/get-session', { cookie, origin: '' });
 
+      // Better Auth 1.7.30 puts the session token in these bodies; the mount removes it and
+      // keeps the rest, the status and the content type.
+      const signUpBodyJson = (await signUpResponse.json()) as Record<string, unknown>;
+      const signInBodyJson = (await signInResponse.json()) as Record<string, unknown>;
+      const sessionBody = (await sessionResponse.json()) as {
+        session: Record<string, unknown>;
+        user: { email: string };
+      };
+      expect(signUpResponse.status).toBe(200);
+      expect(Object.keys(signUpBodyJson)).toEqual(['user']);
+      expect(signInResponse.status).toBe(200);
+      expect(Object.keys(signInBodyJson).sort()).toEqual(['redirect', 'user']);
+      expect(sessionResponse.status).toBe(200);
+      expect(sessionBody.user.email).toBe(email);
+      expect(sessionBody.session).toHaveProperty('expiresAt');
+      expect(sessionBody.session).not.toHaveProperty('token');
+      for (const response of [signUpResponse, signInResponse, sessionResponse]) {
+        expect(response.headers.get('Content-Type')).toMatch(/^application\/json/);
+      }
+
+      // The cookie is `<token>.<signature>`. The token alone, as a cookie or a bearer header,
+      // opens no session: the bearer plugin is not installed.
+      const sessionToken = defined(
+        decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)).split('.')[0],
+        'the session token',
+      );
+      const { rows } = await database.pool.query(`SELECT 1 FROM session WHERE token = $1`, [
+        sessionToken,
+      ]);
+      expect(rows).toHaveLength(1);
       for (const headers of [
         { Cookie: `${sessionCookieName}=${sessionToken}` },
         { Authorization: `Bearer ${sessionToken}` },

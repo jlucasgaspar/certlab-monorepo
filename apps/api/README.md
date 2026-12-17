@@ -111,14 +111,14 @@ The mount is an explicit allowlist. Only these rows reach Better Auth; any other
 
 | Route | Success | Better Auth errors (`{ code, message }`, English) |
 | --- | --- | --- |
-| `POST /auth/sign-up/email` | `200`, session cookie, `{ token, user }` | `403 SIGN_UP_NOT_ALLOWED` (no valid invite), `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, `422 FAILED_TO_CREATE_USER`, `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`, `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
-| `POST /auth/sign-in/email` | `200`, session cookie, `{ redirect, token, user }` | `401 INVALID_EMAIL_OR_PASSWORD` (also for an unknown email), `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
-| `GET /auth/get-session` | `200`, `{ session, user }`, or `null` without a valid session | none: an invalid, expired, revoked or wrongly signed cookie answers `null` |
+| `POST /auth/sign-up/email` | `200`, session cookie, `{ user }` | `403 SIGN_UP_NOT_ALLOWED` (no valid invite), `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, `422 FAILED_TO_CREATE_USER`, `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`, `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
+| `POST /auth/sign-in/email` | `200`, session cookie, `{ redirect, user }` | `401 INVALID_EMAIL_OR_PASSWORD` (also for an unknown email), `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
+| `GET /auth/get-session` | `200`, `{ session, user }` (no `session.token`), or `null` without a valid session | none: an invalid, expired, revoked or wrongly signed cookie answers `null` |
 | `POST /auth/sign-out` | `200`, `{ success: true }`, clears the cookie | `403 INVALID_ORIGIN`, `403 MISSING_OR_NULL_ORIGIN` |
 
 - These responses are Better Auth's and are not in the Certlab OpenAPI document. Their `message` is always English and ignores `Accept-Language`; clients map the stable upper-case `code` to their own translation keys. The application responses of `/auth/*` (its `404` and a `500` from an exception that escapes the handler) use the shared envelope and localization ([Errors](#errors)).
 - A failure that Better Auth handles itself, such as a database error, answers `500` with an empty body.
-- The `token` of the bodies is the session id. Without the bearer plugin, which is off, it opens no session: Better Auth reads only the session cookie, whose value is that id signed with the auth secret. The bodies pass through unchanged, as the contract asks; `test/auth.database.test.ts` proves that the unsigned token, as a cookie or as an `Authorization: Bearer` header, gets no session.
+- The session token stays in the signed `HttpOnly` cookie only. Better Auth 1.7.30 also puts it in these bodies (`token`, and `session.token` of get-session); the mount removes that field from a successful JSON body and keeps the rest, the status and the headers ([docs/auth-contract.md](../../docs/auth-contract.md), "Session token only in the cookie"). Without the bearer plugin, which is off, the unsigned token opens no session: `test/auth.database.test.ts` checks the three bodies and that the token, as a cookie or as an `Authorization: Bearer` header, gets no session.
 - Cookie-bearing mutations need a trusted `Origin`, and sign-up and sign-in reject an untrusted one. Better Auth 1.7.30 turns its origin and CSRF checks off when `NODE_ENV` is `test`; the configuration turns them on explicitly, so the tests exercise the stage behavior.
 
 ### Session and cookies

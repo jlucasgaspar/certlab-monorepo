@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app';
 import { createAuth } from '../src/auth/auth';
-import { authRouteMatrix, disabledLibraryPaths } from '../src/auth/routes';
+import { authRouteMatrix, disabledLibraryPaths, withoutSessionToken } from '../src/auth/routes';
 import { runtimeDatabaseOn } from '../src/db/runtime-database';
 import { testSecret, testSettings, trustedOrigin, untrustedOrigin } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
@@ -180,5 +180,56 @@ describe('with AUTH_ENABLED=false', () => {
 
   it('keeps GET /health', async () => {
     expect((await app.request('/health')).status).toBe(200);
+  });
+});
+
+describe('the session token of the bodies', () => {
+  const json = (body: unknown, status = 200) => {
+    const headers = new Headers({
+      'Content-Type': 'application/json',
+      'Content-Length': '999',
+      'X-Kept': 'yes',
+    });
+    headers.append('Set-Cookie', 'a=1; Path=/; HttpOnly');
+    headers.append('Set-Cookie', 'b=2; Path=/; HttpOnly');
+    return new Response(JSON.stringify(body), { status, headers });
+  };
+
+  it.each([
+    ['sign-up', { token: 'secret-token', user: { id: 'u1' } }, { user: { id: 'u1' } }],
+    [
+      'sign-in',
+      { redirect: false, token: 'secret-token', user: { id: 'u1' } },
+      { redirect: false, user: { id: 'u1' } },
+    ],
+    [
+      'get-session',
+      { session: { id: 's1', token: 'secret-token', expiresAt: 'x' }, user: { id: 'u1' } },
+      { session: { id: 's1', expiresAt: 'x' }, user: { id: 'u1' } },
+    ],
+  ])('removes it from the %s body and keeps status and headers', async (_route, body, expected) => {
+    const response = await withoutSessionToken(json(body));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(expected);
+    expect(response.headers.get('Content-Type')).toBe('application/json');
+    expect(response.headers.get('X-Kept')).toBe('yes');
+    expect(response.headers.get('Content-Length')).toBeNull();
+    expect(response.headers.getSetCookie()).toEqual([
+      'a=1; Path=/; HttpOnly',
+      'b=2; Path=/; HttpOnly',
+    ]);
+  });
+
+  it.each([
+    ['an error', json({ code: 'INVALID_EMAIL_OR_PASSWORD', token: 'kept' }, 401)],
+    ['a null session', json(null)],
+    ['a body without JSON', new Response('ok', { status: 200 })],
+    [
+      'an unreadable JSON body',
+      new Response('', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    ],
+  ])('passes %s through unchanged', async (_case, original) => {
+    expect(await withoutSessionToken(original)).toBe(original);
   });
 });
