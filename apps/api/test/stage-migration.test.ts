@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -9,28 +8,16 @@ import {
   pendingMigrations,
   readRepositoryMigrations,
 } from '../src/db/stage-migration';
+import { migrateStage } from './helpers/migrate-stage';
 
 // The journal guard and the checks that the command of the workflow runs before it connects, with no
 // database. test/stage-migration.database.test.ts runs the step on PostgreSQL.
 
 const apiRoot = join(import.meta.dirname, '..');
 
-/** Runs the command of the workflow with this URL, outside GitHub Actions unless asked. */
-function migrateStage(url: string | undefined, env: Record<string, string> = {}) {
-  const rest = { ...process.env };
-  delete rest.CERTLAB_MIGRATION_DATABASE_URL;
-  return spawnSync(join(apiRoot, 'node_modules', '.bin', 'tsx'), ['src/db/migrate-stage.ts'], {
-    cwd: apiRoot,
-    encoding: 'utf8',
-    env: {
-      ...rest,
-      GITHUB_ACTIONS: 'false',
-      GITHUB_STEP_SUMMARY: '',
-      ...(url === undefined ? {} : { CERTLAB_MIGRATION_DATABASE_URL: url }),
-      ...env,
-    },
-  });
-}
+/** Runs the command of the workflow with this URL. */
+const migrateStageWith = (url: string | undefined, env: Record<string, string> = {}) =>
+  migrateStage({ ...(url === undefined ? {} : { CERTLAB_MIGRATION_DATABASE_URL: url }), ...env });
 
 const migration = (tag: string, when: number, hash = tag) => ({ tag, when, hash });
 
@@ -83,14 +70,14 @@ describe('command of the workflow, before it connects', () => {
       'must use the direct endpoint',
     ],
   ])('refuses %s and prints neither host nor password', (_, url, message) => {
-    const result = migrateStage(url);
+    const result = migrateStageWith(url);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(message);
     expect(result.stdout + result.stderr).not.toMatch(/ep-example|secret/);
   });
 
   it('masks the host, the endpoint ID and the password in GitHub Actions', () => {
-    const result = migrateStage(
+    const result = migrateStageWith(
       `postgres://user:s%40cret@ep-example-123456-pooler.us-east-1.aws.neon.tech/db?sslmode=require`,
       { GITHUB_ACTIONS: 'true' },
     );
@@ -104,7 +91,7 @@ describe('command of the workflow, before it connects', () => {
   });
 
   it('reports a client error by its code only', () => {
-    const result = migrateStage('postgres://user:secret@db.invalid/db?sslmode=require');
+    const result = migrateStageWith('postgres://user:secret@db.invalid/db?sslmode=require');
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/^Migration step failed: Client error \S+ \(details withheld/);
     expect(result.stderr).not.toMatch(/db\.invalid|secret/);

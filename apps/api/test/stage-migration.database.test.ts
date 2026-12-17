@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,11 +7,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   describeError,
+  lockSql,
   migrationLockKey,
   MigrationStepError,
   runStageMigration,
+  unlockSql,
   type MigrationOptions,
 } from '../src/db/stage-migration';
+import { migrateStage } from './helpers/migrate-stage';
 import {
   catalogFingerprint,
   createTestDatabase,
@@ -98,13 +100,8 @@ async function databaseState(client: pg.Client, db: TestDatabase) {
   return { schemas: schemas.rows, journal, catalog: await catalogFingerprint(db.pool) };
 }
 
-const tablesOf = async (client: pg.Client) =>
-  (
-    await client.query<{ relname: string }>(
-      `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
-        ORDER BY 1`,
-    )
-  ).rows.map((row) => row.relname);
+const tablesOf = async (db: TestDatabase) =>
+  (await catalogFingerprint(db.pool)).tables.map((table) => table.table_name);
 
 const a = { tag: '0000_a', when: 1_000, sql: 'CREATE TABLE "a" ("id" integer);' };
 const b = { tag: '0001_b', when: 3_000, sql: 'CREATE TABLE "b" ("id" integer);' };
@@ -131,7 +128,7 @@ describe.skipIf(!runDatabaseTests)(
     });
 
     it('rolls back the whole batch, journal rows included, when the second migration fails', async () => {
-      const { client } = await database();
+      const { db, client } = await database();
       const folder = await migrations([
         a,
         { tag: '0001_broken', when: 2_000, sql: 'SELECT * FROM "missing_table";' },
@@ -143,7 +140,7 @@ describe.skipIf(!runDatabaseTests)(
       expect(describeError(await failure.catch((error: unknown) => error))).toBe(
         'PostgreSQL error 42P01: relation "missing_table" does not exist',
       );
-      expect(await tablesOf(client)).toEqual([]);
+      expect(await tablesOf(db)).toEqual([]);
       // Only the journal schema and table, which the migrator creates before its transaction, remain.
       expect((await client.query('SELECT * FROM drizzle.__drizzle_migrations')).rows).toEqual([]);
 
@@ -153,7 +150,7 @@ describe.skipIf(!runDatabaseTests)(
     });
 
     it('runs the grants after the migrations commit, in a transaction of their own', async () => {
-      const { client } = await database();
+      const { db, client } = await database();
       const folder = await migrations([a]);
 
       await expect(
@@ -162,7 +159,7 @@ describe.skipIf(!runDatabaseTests)(
         }),
       ).rejects.toMatchObject({ code: '22012' });
       // The migration stays applied; the next run migrates nothing and runs the grants again.
-      expect(await tablesOf(client)).toEqual(['a']);
+      expect(await tablesOf(db)).toEqual(['a']);
       expect(await run(client, folder)).toMatchObject({ applied: [], schemaRevision: '0000_a' });
     });
 
@@ -234,7 +231,7 @@ describe.skipIf(!runDatabaseTests)(
     it('waits for the lock, and fails without a change when it does not get it in time', async () => {
       const { db, client } = await database();
       const holder = await connect(db);
-      await holder.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [migrationLockKey]);
+      await holder.query(lockSql, [migrationLockKey]);
       const before = await databaseState(client, db);
 
       await expect(run(client, migrationsFolder, { lockTimeout: '200ms' })).rejects.toThrow(
@@ -245,7 +242,7 @@ describe.skipIf(!runDatabaseTests)(
       const waiting = run(client, migrationsFolder);
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect((await databaseState(holder, db)).journal).toBeNull();
-      await holder.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [migrationLockKey]);
+      await holder.query(unlockSql, [migrationLockKey]);
       expect(await waiting).toMatchObject({ applied: ['0000_auth_schema'] });
     });
 
@@ -259,20 +256,10 @@ describe.skipIf(!runDatabaseTests)(
       await writeFile(summary, '');
 
       // The real grants.sql refuses any role but certlab_migrator, here the superuser of the test.
-      const result = spawnSync(
-        join(apiRoot, 'node_modules', '.bin', 'tsx'),
-        ['src/db/migrate-stage.ts'],
-        {
-          cwd: apiRoot,
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            CERTLAB_MIGRATION_DATABASE_URL: server.href,
-            GITHUB_STEP_SUMMARY: summary,
-            GITHUB_ACTIONS: 'false',
-          },
-        },
-      );
+      const result = migrateStage({
+        CERTLAB_MIGRATION_DATABASE_URL: server.href,
+        GITHUB_STEP_SUMMARY: summary,
+      });
       expect(result.status).toBe(1);
       expect(result.stderr).toMatch(
         /^Migration step failed: PostgreSQL error P0001: run grants.sql as certlab_migrator, not as /,

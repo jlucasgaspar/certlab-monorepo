@@ -37,6 +37,10 @@ run() {
 }
 
 for before in migration apply; do
+  case "$before" in
+    migration) skipped='Not migrated or applied' ;;
+    apply) skipped='Migrated, not applied' ;;
+  esac
   for event in push workflow_dispatch; do
     run "$repo" "$event" "$tip" "$before"
     [[ $status -eq 0 ]] || fail "$event at the tip, before the $before: exit $status"
@@ -47,9 +51,10 @@ for before in migration apply; do
   run "$repo" push "$old" "$before"
   [[ $status -eq 0 ]] || fail "superseded push before the $before: exit $status"
   [[ ! -s "$workdir/output" ]] || fail "superseded push before the $before: wrote an output"
-  grep -q "^::warning::main is at $tip, not at $old\." "$workdir/log" ||
+  grep -qx "::warning::main is at $tip, not at $old\. $skipped; confirm that the run of $tip deploys it\." \
+    "$workdir/log" ||
     fail "superseded push before the $before: no warning"
-  grep -q "superseded by \`$tip\`" "$workdir/summary" ||
+  grep -qx -- "- $skipped: superseded by \`$tip\`" "$workdir/summary" ||
     fail "superseded push before the $before: no summary line"
 
   run "$repo" workflow_dispatch "$old" "$before"
@@ -58,13 +63,6 @@ for before in migration apply; do
     fail "superseded dispatch before the $before: no error"
   [[ ! -s "$workdir/output" ]] || fail "superseded dispatch before the $before: wrote an output"
 done
-
-run "$repo" push "$old" migration
-grep -q "^- Not migrated or applied: superseded by" "$workdir/summary" ||
-  fail "before the migration: wrong summary line"
-run "$repo" push "$old" apply
-grep -q "^- Migrated, not applied: superseded by" "$workdir/summary" ||
-  fail "before the apply: wrong summary line"
 
 for event in push workflow_dispatch; do
   run "$workdir/missing" "$event" "$tip" migration

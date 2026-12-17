@@ -16,15 +16,17 @@ import pg from 'pg';
 // an older or equal migration without an error, which the journal guard below turns into a failure.
 // test/stage-migration.database.test.ts checks this behavior on PostgreSQL.
 
-/** Schema and table of the Drizzle journal (the defaults of `migrate`). */
-const journalSchema = 'drizzle';
-const journalTable = '__drizzle_migrations';
+/** The Drizzle journal table (the default schema and table of `migrate`). */
+const journalTable = 'drizzle.__drizzle_migrations';
 
 /**
  * Key of the advisory lock that serializes migrations of one database. The GitHub concurrency group
  * already serializes the runs of the workflow; the lock also covers any other client of the database.
  */
 export const migrationLockKey = 'certlab:stage-migration';
+/** Takes and releases the lock, with migrationLockKey as $1. */
+export const lockSql = 'SELECT pg_advisory_lock(hashtextextended($1, 0))';
+export const unlockSql = 'SELECT pg_advisory_unlock(hashtextextended($1, 0))';
 
 /** A failure that the step reports with its message, which never holds a credential. */
 export class MigrationStepError extends Error {
@@ -135,7 +137,7 @@ export function pendingMigrations(
   repository: RepositoryMigration[],
   applied: AppliedMigration[],
 ): RepositoryMigration[] {
-  const newest = Math.max(-Infinity, ...applied.map((row) => row.when));
+  const newest = newestApplied(applied)?.when ?? -Infinity;
   const pending = repository.filter(
     (migration) =>
       !applied.some((row) => row.when === migration.when && row.hash === migration.hash),
@@ -149,16 +151,23 @@ export function pendingMigrations(
   return pending;
 }
 
+/** The applied row with the newest timestamp, the one that the migrator compares with. */
+function newestApplied(applied: AppliedMigration[]): AppliedMigration | undefined {
+  return applied.reduce<AppliedMigration | undefined>(
+    (current, row) => (current === undefined || row.when > current.when ? row : current),
+    undefined,
+  );
+}
+
 /** Rows of the database journal, or none when the migrator never ran on this database. */
 async function readAppliedMigrations(client: pg.Client): Promise<AppliedMigration[]> {
-  const table = `${journalSchema}.${journalTable}`;
   const exists = await client.query<{ exists: boolean }>(
     'SELECT to_regclass($1) IS NOT NULL AS exists',
-    [table],
+    [journalTable],
   );
   if (exists.rows[0]?.exists !== true) return [];
   const rows = await client.query<{ created_at: string; hash: string }>(
-    `SELECT created_at, hash FROM ${table}`,
+    `SELECT created_at, hash FROM ${journalTable}`,
   );
   return rows.rows.map((row) => ({ when: Number(row.created_at), hash: row.hash }));
 }
@@ -190,7 +199,7 @@ export async function runStageMigration(
     options.lockTimeout ?? '2min',
   ]);
   try {
-    await client.query(`SELECT pg_advisory_lock(hashtextextended($1, 0))`, [migrationLockKey]);
+    await client.query(lockSql, [migrationLockKey]);
   } catch (error) {
     if ((error as { code?: string }).code === '55P03') {
       throw new MigrationStepError(
@@ -219,10 +228,7 @@ export async function runStageMigration(
     await inTransaction(client, options.grantsSql);
     const checks = (await client.query<VerifyCheck>(options.verifySql)).rows;
 
-    const newest = applied.reduce<AppliedMigration | undefined>(
-      (current, row) => (current === undefined || row.when > current.when ? row : current),
-      undefined,
-    );
+    const newest = newestApplied(applied);
     const schemaRevision =
       newest === undefined
         ? 'none'
@@ -231,8 +237,6 @@ export async function runStageMigration(
     return { applied: pending.map((migration) => migration.tag), schemaRevision, checks };
   } finally {
     // The lock also ends with the session. A failed unlock must not hide the error of the step.
-    await client
-      .query(`SELECT pg_advisory_unlock(hashtextextended($1, 0))`, [migrationLockKey])
-      .catch(() => undefined);
+    await client.query(unlockSql, [migrationLockKey]).catch(() => undefined);
   }
 }

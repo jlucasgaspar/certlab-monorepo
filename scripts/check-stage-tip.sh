@@ -35,10 +35,9 @@ if [[ "${event}" != push ]]; then
   echo "::error::main is at ${tip}, not at ${revision}, the revision of this run. Not running the ${before}."
   exit 1
 fi
-if [[ "${before}" == migration ]]; then
-  echo "::warning::main is at ${tip}, not at ${revision}. Not migrated and not applied; confirm that the run of ${tip} deploys it."
-  echo "- Not migrated or applied: superseded by \`${tip}\`" >>"${GITHUB_STEP_SUMMARY}"
-else
-  echo "::warning::main is at ${tip}, not at ${revision}. Migrated but not applied; confirm that the run of ${tip} deploys it."
-  echo "- Migrated, not applied: superseded by \`${tip}\`" >>"${GITHUB_STEP_SUMMARY}"
-fi
+case "${before}" in
+  migration) skipped='Not migrated or applied' ;;
+  apply) skipped='Migrated, not applied' ;;
+esac
+echo "::warning::main is at ${tip}, not at ${revision}. ${skipped}; confirm that the run of ${tip} deploys it."
+echo "- ${skipped}: superseded by \`${tip}\`" >>"${GITHUB_STEP_SUMMARY}"

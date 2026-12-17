@@ -30,10 +30,10 @@ function connectionConfig(value: string | undefined): pg.ClientConfig {
   } catch {
     throw new MigrationStepError('CERTLAB_MIGRATION_DATABASE_URL is not a valid URL.');
   }
+  const endpoint = url.hostname.split('.')[0] ?? '';
   if (process.env.GITHUB_ACTIONS === 'true') {
     // Masks the parts that a library or a server message could print, in addition to the whole URL
     // that the step masks: the host, its first label (the endpoint ID on Neon) and the password.
-    const endpoint = url.hostname.split('.')[0] ?? '';
     for (const secret of [
       url.hostname,
       endpoint,
@@ -51,7 +51,7 @@ function connectionConfig(value: string | undefined): pg.ClientConfig {
   if (!local && (sslmode === null || !['require', 'verify-full'].includes(sslmode))) {
     throw new MigrationStepError('The migration URL must require TLS (sslmode=require).');
   }
-  if (url.hostname.split('.')[0]?.endsWith('-pooler') === true) {
+  if (endpoint.endsWith('-pooler')) {
     throw new MigrationStepError(
       'The migration URL must use the direct endpoint: the lock and the transaction need a session.',
     );
@@ -75,11 +75,10 @@ async function main() {
     });
     const applied = result.applied.length === 0 ? 'none' : result.applied.join(', ');
     const failed = result.checks.filter((check) => !check.ok);
+    const verified = `verify-grants.sql: ${String(result.checks.length)} checks, ${String(failed.length)} failed`;
     print(`Migrations applied by this run: ${applied}`);
     print('grants.sql: applied');
-    print(
-      `verify-grants.sql: ${String(result.checks.length)} checks, ${String(failed.length)} failed`,
-    );
+    print(verified);
     for (const check of failed) print(`  failed: ${check.check_name}`);
     print(`Schema revision: ${result.schemaRevision}`);
 
@@ -89,7 +88,7 @@ async function main() {
         summary,
         [
           `- Schema revision: \`${result.schemaRevision}\`, applied by this run: ${applied}`,
-          `- verify-grants.sql: ${String(result.checks.length)} checks, ${String(failed.length)} failed`,
+          `- ${verified}`,
           '',
         ].join('\n'),
       );
