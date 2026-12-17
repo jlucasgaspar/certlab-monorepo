@@ -141,7 +141,11 @@ jobs:
             echo "::error::The migration URL is empty."
             exit 1
           fi
-          echo "::add-mask::${url}"
+          # Escaped as the GitHub Actions toolkit escapes command data, so the mask is the exact value.
+          mask="${url//%/%25}"
+          mask="${mask//$'\r'/%0D}"
+          mask="${mask//$'\n'/%0A}"
+          echo "::add-mask::${mask}"
           CERTLAB_MIGRATION_DATABASE_URL="${url}" pnpm --filter @certlab/api db:migrate:stage
       - name: Check again that the revision is still the tip of main
         id: tip_apply

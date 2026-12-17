@@ -225,6 +225,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     const step = async () =>
       runStageMigration(asMigrator, {
         migrationsFolder,
+        role: 'certlab_migrator',
         grantsSql: await roleSql('grants.sql'),
         verifySql: await roleSql('verify-grants.sql'),
       });

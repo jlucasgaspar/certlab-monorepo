@@ -8,6 +8,7 @@ import {
   pendingMigrations,
   readRepositoryMigrations,
 } from '../src/db/stage-migration';
+import { migrationConnection } from '../src/db/migration-url';
 import { migrateStage } from './helpers/migrate-stage';
 
 // The journal guard and the checks that the command of the workflow runs before it connects, with no
@@ -76,24 +77,65 @@ describe('command of the workflow, before it connects', () => {
     expect(result.stdout + result.stderr).not.toMatch(/ep-example|secret/);
   });
 
-  it('masks the host, the endpoint ID and the password in GitHub Actions', () => {
+  it('masks the host, the endpoint ID and the password in GitHub Actions, escaped', () => {
     const result = migrateStageWith(
-      `postgres://user:s%40cret@ep-example-123456-pooler.us-east-1.aws.neon.tech/db?sslmode=require`,
+      'postgres://user:s%25cret@ep-example-123456.invalid/db?sslmode=require',
       { GITHUB_ACTIONS: 'true' },
     );
     expect(result.status).toBe(1);
     expect(result.stdout.split('\n').filter((line) => line.startsWith('::add-mask::'))).toEqual([
-      '::add-mask::ep-example-123456-pooler.us-east-1.aws.neon.tech',
-      '::add-mask::ep-example-123456-pooler',
+      '::add-mask::ep-example-123456.invalid',
       '::add-mask::ep-example-123456',
-      '::add-mask::s@cret',
+      // The password is s%cret; the runner reads %25 back as %.
+      '::add-mask::s%25cret',
     ]);
   });
 
-  it('reports a client error by its code only', () => {
+  it('reports a client error by its phase and code only', () => {
     const result = migrateStageWith('postgres://user:secret@db.invalid/db?sslmode=require');
     expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/^Migration step failed: Client error \S+ \(details withheld/);
+    expect(result.stderr).toMatch(
+      /^Migration step failed: connection failed with client error [A-Z0-9_]+\.\n$/,
+    );
     expect(result.stderr).not.toMatch(/db\.invalid|secret/);
+  });
+});
+
+describe('connection that the command opens', () => {
+  const host = 'ep-example-123456.us-east-1.aws.neon.tech';
+
+  it('gives the driver only the checked fields, with certificate checks', () => {
+    expect(
+      migrationConnection(
+        `postgresql://certlab_migrator:p%40ss@${host}:5433/neondb?sslmode=require&channel_binding=require`,
+      ),
+    ).toEqual({
+      config: {
+        host,
+        port: 5433,
+        user: 'certlab_migrator',
+        password: 'p@ss',
+        database: 'neondb',
+        ssl: { rejectUnauthorized: true },
+        enableChannelBinding: true,
+        application_name: 'certlab-stage-migration',
+      },
+      secrets: [host, 'ep-example-123456', 'p@ss'],
+    });
+  });
+
+  it.each([
+    ['a host in the query string', `postgres://u:p@${host}/db?sslmode=require&host=evil.invalid`],
+    ['connection options', `postgres://u:p@${host}/db?sslmode=require&options=-c%20role%3Dx`],
+    ['a repeated sslmode', `postgres://u:p@${host}/db?sslmode=require&sslmode=disable`],
+    ['two hosts', `postgres://u:p@${host},evil.invalid/db?sslmode=require`],
+    ['no database', `postgres://u:p@${host}/?sslmode=require`],
+    ['no user', `postgres://${host}/db?sslmode=require`],
+    [
+      'another channel binding',
+      `postgres://u:p@${host}/db?sslmode=require&channel_binding=disable`,
+    ],
+  ])('refuses %s before it connects', (_, url) => {
+    expect(() => migrationConnection(url)).toThrow(MigrationStepError);
   });
 });

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   describeError,
   lockSql,
+  MigrationPhaseError,
   migrationLockKey,
   MigrationStepError,
   runStageMigration,
@@ -82,8 +83,15 @@ async function migrations(entries: FixtureMigration[]) {
   return folder;
 }
 
+/** The role of the test sessions, a superuser of the throwaway server. */
+const testRole = String(
+  parseTestDatabaseUrl(
+    process.env.CERTLAB_TEST_DATABASE_URL ?? 'postgres://postgres@localhost/postgres',
+  ).user,
+);
+
 const run = (client: pg.Client, folder: string, options: Partial<MigrationOptions> = {}) =>
-  runStageMigration(client, { migrationsFolder: folder, ...stubs, ...options });
+  runStageMigration(client, { migrationsFolder: folder, role: testRole, ...stubs, ...options });
 
 /** Everything a migration step can change: the public catalog, the schemas and the journal rows. */
 async function databaseState(client: pg.Client, db: TestDatabase) {
@@ -131,15 +139,15 @@ describe.skipIf(!runDatabaseTests)(
       const { db, client } = await database();
       const folder = await migrations([
         a,
-        { tag: '0001_broken', when: 2_000, sql: 'SELECT * FROM "missing_table";' },
+        // A failed cast quotes the value in the server message: a stand-in for data of stage.
+        { tag: '0001_broken', when: 2_000, sql: `SELECT 'fictitious-stage-value'::integer;` },
       ]);
 
       const failure = run(client, folder);
-      await expect(failure).rejects.toMatchObject({ cause: { code: '42P01' } });
-      // What the command of the workflow prints: the server error, not the Drizzle wrapper.
-      expect(describeError(await failure.catch((error: unknown) => error))).toBe(
-        'PostgreSQL error 42P01: relation "missing_table" does not exist',
-      );
+      const error = await failure.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(MigrationPhaseError);
+      // What the command of the workflow prints: the phase and the SQLSTATE, never the server text.
+      expect(describeError(error)).toBe('migration failed with SQLSTATE 22P02.');
       expect(await tablesOf(db)).toEqual([]);
       // Only the journal schema and table, which the migrator creates before its transaction, remain.
       expect((await client.query('SELECT * FROM drizzle.__drizzle_migrations')).rows).toEqual([]);
@@ -153,11 +161,16 @@ describe.skipIf(!runDatabaseTests)(
       const { db, client } = await database();
       const folder = await migrations([a]);
 
-      await expect(
-        run(client, folder, {
-          grantsSql: 'CREATE TABLE "grants_marker" ("id" integer); SELECT 1/0',
-        }),
-      ).rejects.toMatchObject({ code: '22012' });
+      const migrated: unknown[] = [];
+      const error = await run(client, folder, {
+        grantsSql: 'CREATE TABLE "grants_marker" ("id" integer); SELECT 1/0',
+        onMigrated: (schema) => {
+          migrated.push(schema);
+        },
+      }).catch((caught: unknown) => caught);
+      expect(describeError(error)).toBe('grants.sql failed with SQLSTATE 22012.');
+      // The schema revision was reported before the grants failed.
+      expect(migrated).toEqual([{ applied: ['0000_a'], schemaRevision: '0000_a' }]);
       // The migration stays applied; the next run migrates nothing and runs the grants again.
       expect(await tablesOf(db)).toEqual(['a']);
       expect(await run(client, folder)).toMatchObject({ applied: [], schemaRevision: '0000_a' });
@@ -205,6 +218,34 @@ describe.skipIf(!runDatabaseTests)(
       expect(await databaseState(client, db)).toEqual(before);
     });
 
+    it('resumes once the pending migration gets a timestamp newer than every applied one', async () => {
+      const { client } = await database();
+      await run(client, await migrations([a, b]));
+      const c = { tag: '0002_c', when: 2_000, sql: 'CREATE TABLE "c" ("id" integer);' };
+      await expect(run(client, await migrations([a, c, b]))).rejects.toThrow(/0002_c \(2000\)/);
+
+      // The fix of the runbook: only the pending entry changes, its `when` past the newest applied
+      // one and its place at the end of the journal. The applied entries stay as they are.
+      const resumed = await run(client, await migrations([a, b, { ...c, when: 4_000 }]));
+      expect(resumed).toMatchObject({ applied: ['0002_c'], schemaRevision: '0002_c' });
+    });
+
+    it('names the revision by timestamp and hash when two migrations have the same SQL', async () => {
+      const { client } = await database();
+      const same = 'SELECT 1;';
+      const result = await run(
+        client,
+        await migrations([
+          { tag: '0000_first', when: 1_000, sql: same },
+          { tag: '0001_second', when: 2_000, sql: same },
+        ]),
+      );
+      expect(result).toMatchObject({
+        applied: ['0000_first', '0001_second'],
+        schemaRevision: '0001_second',
+      });
+    });
+
     it('stops a duplicate timestamp before the migrator creates anything on a clean database', async () => {
       const { db, client } = await database();
       const before = await databaseState(client, db);
@@ -246,8 +287,9 @@ describe.skipIf(!runDatabaseTests)(
       expect(await waiting).toMatchObject({ applied: ['0000_auth_schema'] });
     });
 
-    it('the command of the workflow reports a failed grant with no URL, after the migration', async () => {
+    it('the command of the workflow stops a session of another role before any change', async () => {
       const { db, client } = await database();
+      const before = await databaseState(client, db);
       const server = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
       server.pathname = `/${db.name}`;
       const workDir = await mkdtemp(join(tmpdir(), 'certlab-stage-migration-cli-'));
@@ -255,18 +297,19 @@ describe.skipIf(!runDatabaseTests)(
       const summary = join(workDir, 'summary.md');
       await writeFile(summary, '');
 
-      // The real grants.sql refuses any role but certlab_migrator, here the superuser of the test.
+      // The command expects certlab_migrator; the session is the superuser of the test.
       const result = migrateStage({
         CERTLAB_MIGRATION_DATABASE_URL: server.href,
         GITHUB_STEP_SUMMARY: summary,
       });
       expect(result.status).toBe(1);
-      expect(result.stderr).toMatch(
-        /^Migration step failed: PostgreSQL error P0001: run grants.sql as certlab_migrator, not as /,
+      expect(result.stderr).toBe(
+        'Migration step failed: The session role is not certlab_migrator. Nothing was changed; fix the migration URL.\n',
       );
-      expect(result.stdout + result.stderr).not.toContain(server.href);
+      expect(result.stdout + result.stderr).not.toContain(testRole);
       expect(await readFile(summary, 'utf8')).toBe('');
-      expect((await databaseState(client, db)).journal).toHaveLength(1);
+      expect(await databaseState(client, db)).toEqual(before);
+      expect(before.journal).toBeNull();
     });
   },
 );

@@ -33,21 +33,44 @@ export class MigrationStepError extends Error {
   override name = 'MigrationStepError';
 }
 
+/** A failure of the database or of the driver in one phase of the step. */
+export class MigrationPhaseError extends Error {
+  override name = 'MigrationPhaseError';
+  constructor(
+    readonly phase: string,
+    cause: unknown,
+  ) {
+    super(`${phase} failed`, { cause });
+  }
+}
+
+/** Runs fn as one phase of the step: an error other than MigrationStepError names the phase. */
+export async function inPhase<T>(phase: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof MigrationStepError || error instanceof MigrationPhaseError) throw error;
+    throw new MigrationPhaseError(phase, error);
+  }
+}
+
 /**
- * A message that is safe to print: no host and no URL. A server error keeps its SQLSTATE and message,
- * also when Drizzle wraps it (its own message holds the query, not the server error). A client error,
- * such as a DNS or TLS failure, keeps only its code, because its message can name the host.
+ * A message that is safe to print in a public log: fixed text, the phase and a code. Never the text of
+ * the server or of the driver, which can hold the host, the role or a value of the database (a failed
+ * type conversion quotes the value). A server error keeps its SQLSTATE, also when Drizzle wraps it; a
+ * client error, such as DNS, TLS or a lost connection, keeps only its code.
  */
 export function describeError(error: unknown): string {
   if (error instanceof MigrationStepError) return error.message;
-  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+  const phase = error instanceof MigrationPhaseError ? error.phase : 'step';
+  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
     if (cause instanceof pg.DatabaseError) {
-      return `PostgreSQL error ${cause.code ?? 'unknown'}: ${cause.message}`;
+      return `${phase} failed with SQLSTATE ${/^[0-9A-Z]{5}$/.test(cause.code ?? '') ? String(cause.code) : 'unknown'}.`;
     }
   }
-  const code = (error as { code?: unknown } | null)?.code;
-  const name = error instanceof Error ? error.name : 'unknown';
-  return `Client error ${typeof code === 'string' ? code : name} (details withheld, they can name the host).`;
+  const root = error instanceof MigrationPhaseError ? error.cause : error;
+  const code = (root as { code?: unknown } | null)?.code;
+  return `${phase} failed with client error ${typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? code : 'unknown'}.`;
 }
 
 export interface RepositoryMigration {
@@ -68,16 +91,26 @@ export interface VerifyCheck {
   ok: boolean;
 }
 
-export interface MigrationResult {
+export interface MigratedSchema {
   /** Tags applied by this run, in order. Empty when the schema was already current. */
   applied: string[];
   /** Tag of the newest applied migration, or its hash prefix when this revision does not have it. */
   schemaRevision: string;
+}
+
+export interface MigrationResult extends MigratedSchema {
   checks: VerifyCheck[];
 }
 
 export interface MigrationOptions {
   migrationsFolder: string;
+  /** The role the session must have before anything runs: certlab_migrator in stage. */
+  role: string;
+  /**
+   * Called as soon as the migrations committed, before the grants, so the schema revision is reported
+   * even when a later phase fails.
+   */
+  onMigrated?: (schema: MigratedSchema) => Promise<void> | void;
   /** SQL that grants the runtime privileges, run in its own transaction after the migrator. */
   grantsSql: string;
   /** Read-only SQL that returns one `check_name`, `ok` row per runtime privilege check. */
@@ -195,46 +228,71 @@ export async function runStageMigration(
   const repository = await readRepositoryMigrations(options.migrationsFolder);
   checkJournalOrder(repository);
 
-  await client.query(`SELECT set_config('lock_timeout', $1, false)`, [
-    options.lockTimeout ?? '2min',
-  ]);
-  try {
-    await client.query(lockSql, [migrationLockKey]);
-  } catch (error) {
-    if ((error as { code?: string }).code === '55P03') {
-      throw new MigrationStepError(
-        'Another migration holds the lock of this database. Wait for it and run again.',
-      );
-    }
-    throw error;
+  // Before any write: a privileged URL stored by mistake would make the journal and the tables belong
+  // to the wrong role, which a later run with the right URL cannot fix.
+  const session = await inPhase('role check', () =>
+    client.query<{ role: string }>('SELECT current_user AS role'),
+  );
+  if (session.rows[0]?.role !== options.role) {
+    throw new MigrationStepError(
+      `The session role is not ${options.role}. Nothing was changed; fix the migration URL.`,
+    );
   }
+
+  await inPhase('lock', async () => {
+    await client.query(`SELECT set_config('lock_timeout', $1, false)`, [
+      options.lockTimeout ?? '2min',
+    ]);
+    try {
+      await client.query(lockSql, [migrationLockKey]);
+    } catch (error) {
+      if ((error as { code?: string }).code === '55P03') {
+        throw new MigrationStepError(
+          'Another migration holds the lock of this database. Wait for it and run again.',
+        );
+      }
+      throw error;
+    }
+  });
   try {
-    await client.query('RESET lock_timeout');
+    await inPhase('lock', () => client.query('RESET lock_timeout'));
     // Read under the lock, so no other migration can change the journal between the check and the
     // migrator.
-    const pending = pendingMigrations(repository, await readAppliedMigrations(client));
-
-    await migrate(drizzle({ client }), { migrationsFolder: options.migrationsFolder });
-    const applied = await readAppliedMigrations(client);
-    const missing = pending.filter(
-      (migration) => !applied.some((row) => row.hash === migration.hash),
+    const pending = pendingMigrations(
+      repository,
+      await inPhase('journal read', () => readAppliedMigrations(client)),
     );
+
+    await inPhase('migration', () =>
+      migrate(drizzle({ client }), { migrationsFolder: options.migrationsFolder }),
+    );
+    const applied = await inPhase('journal read', () => readAppliedMigrations(client));
+    const isApplied = (migration: RepositoryMigration) =>
+      applied.some((row) => row.when === migration.when && row.hash === migration.hash);
+    const missing = pending.filter((migration) => !isApplied(migration));
     if (missing.length > 0) {
       throw new MigrationStepError(
         `The migrator did not apply ${missing.map((migration) => migration.tag).join(', ')}.`,
       );
     }
-
-    await inTransaction(client, options.grantsSql);
-    const checks = (await client.query<VerifyCheck>(options.verifySql)).rows;
-
     const newest = newestApplied(applied);
-    const schemaRevision =
-      newest === undefined
-        ? 'none'
-        : (repository.find((migration) => migration.hash === newest.hash)?.tag ??
-          `unknown (hash ${newest.hash.slice(0, 12)})`);
-    return { applied: pending.map((migration) => migration.tag), schemaRevision, checks };
+    const schema: MigratedSchema = {
+      applied: pending.map((migration) => migration.tag),
+      schemaRevision:
+        newest === undefined
+          ? 'none'
+          : (repository.find(
+              (migration) => migration.when === newest.when && migration.hash === newest.hash,
+            )?.tag ?? `unknown (hash ${newest.hash.slice(0, 12)})`),
+    };
+    await options.onMigrated?.(schema);
+
+    await inPhase('grants.sql', () => inTransaction(client, options.grantsSql));
+    const checks = await inPhase(
+      'verify-grants.sql',
+      async () => (await client.query<VerifyCheck>(options.verifySql)).rows,
+    );
+    return { ...schema, checks };
   } finally {
     // The lock also ends with the session. A failed unlock must not hide the error of the step.
     await client.query(unlockSql, [migrationLockKey]).catch(() => undefined);
