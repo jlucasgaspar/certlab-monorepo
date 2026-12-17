@@ -55,9 +55,14 @@ async function check(workDir) {
     { cwd: apiRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
   if (result.error) throw result.error;
-  if (result.status !== 0) {
+  // drizzle-kit 0.31 catches a rejected prompt, writes it to stderr and still exits with 0.
+  if (result.status !== 0 || result.stderr.trim() !== '') {
     process.stderr.write(result.stdout + result.stderr);
-    console.error(`drizzle-kit generate exited with status ${result.status}.`);
+    console.error(
+      result.status !== 0
+        ? `drizzle-kit generate exited with status ${result.status}.`
+        : 'drizzle-kit generate wrote to stderr.',
+    );
     return 1;
   }
 
