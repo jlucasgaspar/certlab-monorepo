@@ -18,7 +18,7 @@ See [Code review](code-review.md) for finding severity, review conversations, an
 | `Commit messages`     | commitlint over every commit of the pull request (pull requests only)     |
 | `Secret scan`         | gitleaks over the full history, from a pinned and checksum-verified build |
 | `Dependency audit`    | `pnpm audit --audit-level=high`                                           |
-| `Terraform`           | `scripts/validate-terraform.sh` (format, validate and the offline mocked-provider tests) with a pinned, checksum-verified Terraform, and the tests of the mask, redaction, plan guard and smoke scripts |
+| `Terraform`           | `scripts/validate-terraform.sh` (format, validate and the offline mocked-provider tests) with a pinned, checksum-verified Terraform, and the tests of the mask, redaction, plan guard, smoke and tip check scripts |
 
 All nine jobs are required status checks of `main`. The `Terraform` job validates and tests the Terraform code with a mocked provider, without AWS credentials, and never runs `plan` or `apply` on `infra`. The plan guard test plans and applies only a throwaway configuration of `terraform_data` resources with a local state in a temporary directory, and the smoke test calls only a local server. It installs Terraform with the `.github/actions/setup-terraform` composite action, which pins the version and checksum.
 

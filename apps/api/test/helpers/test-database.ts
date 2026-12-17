@@ -17,6 +17,8 @@ export const runDatabaseTests = testDatabaseUrl !== undefined || process.env.CI 
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export interface TestDatabase {
+  /** Name of the database, on the server of CERTLAB_TEST_DATABASE_URL. */
+  name: string;
   pool: pg.Pool;
   drop: () => Promise<void>;
 }
@@ -148,6 +150,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   const pool = new pg.Pool({ ...server, database: name, max: 2 });
 
   return {
+    name,
     pool,
     drop: async () => {
       await pool.end();

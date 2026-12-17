@@ -12,6 +12,7 @@
     "package:lambda": "node scripts/package-lambda.mjs",
     "db:check": "drizzle-kit check && node scripts/check-migration-drift.mjs",
     "db:generate": "drizzle-kit generate",
+    "db:migrate:stage": "tsx src/db/migrate-stage.ts",
     "lint": "eslint src test",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
