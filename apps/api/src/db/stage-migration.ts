@@ -188,7 +188,7 @@ export function pendingMigrations(
   const stale = pending.find((migration) => migration.when <= newest);
   if (stale !== undefined) {
     throw new MigrationStepError(
-      `${stale.tag} (${String(stale.when)}) is not applied and is not newer than the newest applied migration (${String(newest)}), so the migrator would skip it. Give it a newer timestamp, or restore the SQL of an applied migration.`,
+      `${stale.tag} (${String(stale.when)}) is not applied and is not newer than the newest applied migration (${String(newest)}), so the migrator would skip it. Classify it before you change any timestamp: docs/stage-api-deploy.md#fix-a-rejected-timestamp.`,
     );
   }
   return pending;
@@ -250,12 +250,18 @@ export async function runStageMigration(
   }
 
   await inPhase('lock', async () => {
-    await client.query(`SELECT set_config('lock_timeout', $1, false)`, [
-      options.lockTimeout ?? '2min',
-    ]);
+    // The client belongs to the caller: its lock_timeout is back as it was on both paths.
+    const previous = await client.query<{ value: string }>(
+      `SELECT current_setting('lock_timeout') AS value`,
+    );
+    const setLockTimeout = (value: string) =>
+      client.query(`SELECT set_config('lock_timeout', $1, false)`, [value]);
+    const restore = () => setLockTimeout(previous.rows[0]?.value ?? '0');
+    await setLockTimeout(options.lockTimeout ?? '2min');
     try {
       await client.query(lockSql, [migrationLockKey]);
     } catch (error) {
+      await restore().catch(() => undefined);
       if ((error as { code?: string }).code === '55P03') {
         throw new MigrationStepError(
           'Another migration holds the lock of this database. Wait for it and run again.',
@@ -263,9 +269,14 @@ export async function runStageMigration(
       }
       throw error;
     }
+    try {
+      await restore();
+    } catch (error) {
+      await client.query(unlockSql, [migrationLockKey]).catch(() => undefined);
+      throw error;
+    }
   });
   try {
-    await inPhase('lock', () => client.query('RESET lock_timeout'));
     // Read under the lock, so no other migration can change the journal between the check and the
     // migrator.
     const pending = pendingMigrations(

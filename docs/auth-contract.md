@@ -284,7 +284,7 @@ Every merge to `main` runs `Stage Terraform` one at a time (concurrency group `s
 | Migration applied, grants or check failed | The migration batch and its journal rows committed, but `grants.sql` or a check of `verify-grants.sql` failed, so the runtime may lack a privilege on the new schema. The run fails before the apply and the smoke, and the live code is unchanged | Fix the cause; the next run migrates (no-op) and runs `grants.sql` and `verify-grants.sql` again before it applies |
 | Migration applied, apply skipped (superseded at step 5) | Schema ahead of the live code, which still works because the migration is additive | The run of the newer tip migrates (the applied migration is a no-op) and applies |
 | Migration applied, apply failed | Schema ahead of the live code, as above; the run fails | Fix the cause, then a re-run while the commit is the tip, a dispatch with apply, or the next merge migrates (no-op) and applies |
-| Migration and apply passed, smoke failed | New schema and code live; the run fails | Roll back the code (below); the migration stays |
+| Migration and apply passed, smoke failed | New schema and code live; the run fails | Roll back the runtime code (below); the migration and its files stay on `main` |
 
 ### Exposure point
 
@@ -296,7 +296,7 @@ LAB-64 opens the routes only when all of these hold, each with evidence in its t
 
 - [x] The product decisions are approved and recorded in [Approved decisions](#approved-decisions) (LAB-49, 2026-12-16).
 - [ ] The invite admission passes its tests for email sign-up and for OAuth, and the maintainer command issues invites (LAB-51, LAB-52, LAB-54, LAB-59, LAB-60).
-- [ ] A versioned migration was applied by the pipeline, not by hand, in a run that passed both tip checks (LAB-51, LAB-53).
+- [ ] A versioned migration was applied by the pipeline, not by hand, and a run passed both tip checks with it in the schema (LAB-51, LAB-53). The evidence is the run that applied it (its `applied by this run` tags) and the first authorized run, the same or a later one, that passed both tip checks, `verify-grants.sql` and the apply with a `Schema revision` that includes it. After a supersession (`Migrated, not applied: superseded`), the second run is the run of the newer tip, which migrates nothing ([Migration evidence](stage-api-deploy.md#migration-evidence)).
 - [ ] `certlab_app` and `certlab_migrator` exist with their grants, each consumer reads only its parameter, and the owner credentials are replaced (LAB-52).
 - [ ] Sign-up, sign-in, session, sign-out, cookie attributes and CORS pass their tests (LAB-54); the mount answers 404 outside the matrix (LAB-54); protected routes reject missing, invalid, expired and revoked sessions (LAB-55); the rate limits pass with a shared counter, path-free keys and the IP rejection (LAB-56).
 - [ ] The SES identity is verified and a controlled send reached a test recipient (LAB-57), before the reset flow is smoked; the reset is refused for an OAuth-only account (LAB-58).
@@ -323,7 +323,7 @@ During and after the exposure (LAB-64):
 
 ### Roll back
 
-- **Code.** Revert the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay.
+- **Code.** Revert only the runtime code of the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay applied, so their SQL files, snapshots and journal entries stay on `main` and later schema generation starts from the applied schema ([Roll back](stage-api-deploy.md#roll-back)).
 - **Exposure.** Reverting only the exposure pull request is not a rollback: its push run plans the deletion of the routes, the plan guard blocks it, and the routes keep reaching the auth code deployed before LAB-64. The fast path is to turn the auth code off instead. The Lambda environment variable `AUTH_ENABLED`, declared in Terraform, decides at cold start whether the app mounts `/auth/*`, registers `/v1/me` and installs the CORS middleware of those paths ([CORS](#cors)), so no preflight answers `204` when it is `false`. A pull request that sets it to `false` is an in-place update that the guard allows. It replaces the execution environments, and the Lambda then answers every exposed route with the application 404. LAB-54 adds the variable, and LAB-64 tests both values before the exposure, including an `OPTIONS` preflight that answers 404 when it is `false`. Removing the routes themselves is a delete: follow [Delete and recreate a resource](stage-api-deploy.md#delete-and-recreate-a-resource) for the routes and their Lambda permissions. A failed migration stops every push run before the apply (step 4 of [Order of a deploy](#order-of-a-deploy)), so the `AUTH_ENABLED=false` change cannot reach the Lambda. In that case, the maintainer stops the API by hand, as [Failure, drift and rollback limits](stage-api-deploy.md#failure-drift-and-rollback-limits) describes, and later resumes as **Resume after a manual shutdown** below describes.
 - **Credentials.** A leaked secret is rotated in SSM. The Lambda reads the auth secret at cold start, so a warm execution environment keeps the old secret, and keeps accepting cookies signed with it, until it is replaced. Rotating the auth secret takes three steps:
   1. The maintainer stores the new value in `/certlab/stage/auth/secret`.

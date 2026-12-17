@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import pg from 'pg';
 
-import { escapeCommandData, migrationConnection } from './migration-url';
+import { connectMigrationClient, escapeCommandData, migrationConnection } from './migration-url';
 import {
   describeError,
   inPhase,
@@ -25,10 +25,18 @@ const apiRoot = join(import.meta.dirname, '..', '..');
 
 const print = (line: string) => process.stdout.write(`${line}\n`);
 
-/** Appends lines to the job summary, when the step has one. */
+let summaryFailed = false;
+
+/**
+ * Appends lines to the job summary, when the step has one. A failed write never stops the database
+ * checks: the log already has the same lines, and the failure is reported after the checks.
+ */
 async function summarize(...lines: string[]) {
   const summary = process.env.GITHUB_STEP_SUMMARY;
-  if (summary !== undefined && summary !== '') await appendFile(summary, `${lines.join('\n')}\n`);
+  if (summary === undefined || summary === '') return;
+  await appendFile(summary, `${lines.join('\n')}\n`).catch(() => {
+    summaryFailed = true;
+  });
 }
 
 async function main() {
@@ -46,7 +54,9 @@ async function main() {
       `Migration step: ${describeError(new MigrationPhaseError('connection', error))}\n`,
     );
   });
-  await inPhase('connection', () => client.connect());
+  await inPhase('connection', () =>
+    connectMigrationClient(client, config.enableChannelBinding === true),
+  );
   try {
     const result = await runStageMigration(client, {
       migrationsFolder: join(apiRoot, 'migrations'),
@@ -74,7 +84,16 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  process.stderr.write(`Migration step failed: ${describeError(error)}\n`);
-  process.exitCode = 1;
-});
+main()
+  .catch((error: unknown) => {
+    process.stderr.write(`Migration step failed: ${describeError(error)}\n`);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    // After the result of the database checks, which stays the result of the step.
+    if (summaryFailed) {
+      process.stderr.write(
+        'Migration step: the job summary could not be written; the log of this step has its lines.\n',
+      );
+    }
+  });

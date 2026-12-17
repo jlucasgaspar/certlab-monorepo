@@ -1,5 +1,7 @@
+import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 
+import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -8,8 +10,8 @@ import {
   pendingMigrations,
   readRepositoryMigrations,
 } from '../src/db/stage-migration';
-import { migrationConnection } from '../src/db/migration-url';
-import { migrateStage } from './helpers/migrate-stage';
+import { connectMigrationClient, migrationConnection } from '../src/db/migration-url';
+import { committedTags, migrateStage } from './helpers/migrate-stage';
 
 // The journal guard and the checks that the command of the workflow runs before it connects, with no
 // database. test/stage-migration.database.test.ts runs the step on PostgreSQL.
@@ -25,8 +27,8 @@ const migration = (tag: string, when: number, hash = tag) => ({ tag, when, hash 
 describe('journal guard', () => {
   it('reads the committed journal with the hash of the migrator', async () => {
     const migrations = await readRepositoryMigrations(join(apiRoot, 'migrations'));
-    expect(migrations.map((entry) => entry.tag)).toEqual(['0000_auth_schema']);
-    expect(migrations[0]?.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(migrations.map((entry) => entry.tag)).toEqual(await committedTags());
+    for (const entry of migrations) expect(entry.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(() => {
       checkJournalOrder(migrations);
     }).not.toThrow();
@@ -146,4 +148,66 @@ describe('connection that the command opens', () => {
   ])('refuses %s before it connects', (_, url) => {
     expect(() => migrationConnection(url)).toThrow(MigrationStepError);
   });
+});
+
+describe('channel binding that the URL requires', () => {
+  /** A backend message: its type, its length and its body. */
+  const message = (type: string, body: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeInt32BE(body.length + 4);
+    return Buffer.concat([Buffer.from(type), length, body]);
+  };
+  const int32 = (value: number) => {
+    const buffer = Buffer.alloc(4);
+    buffer.writeInt32BE(value);
+    return buffer;
+  };
+  const authentication = {
+    'plain SCRAM-SHA-256': message(
+      'R',
+      Buffer.concat([int32(10), Buffer.from('SCRAM-SHA-256\0\0')]),
+    ),
+    'a cleartext password': message('R', int32(3)),
+    'an MD5 password': message('R', Buffer.concat([int32(5), Buffer.from('salt')])),
+    'no authentication': Buffer.concat([message('R', int32(0)), message('Z', Buffer.from('I'))]),
+  };
+
+  it.each(Object.entries(authentication))(
+    'refuses %s, and no password leaves the client',
+    async (_, request) => {
+      // A stand-in server without TLS that answers the startup message with this request and records
+      // what the client sends after it.
+      const received: Buffer[] = [];
+      const sockets = new Set<Socket>();
+      const server = createServer((socket) => {
+        sockets.add(socket);
+        let startup = true;
+        socket.on('data', (data: Buffer) => {
+          if (startup) {
+            startup = false;
+            socket.write(request);
+          } else {
+            received.push(data);
+          }
+        });
+        socket.on('error', () => undefined);
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as { port: number };
+      try {
+        const { config } = migrationConnection(
+          `postgres://certlab_migrator:secret@localhost:${String(port)}/db?channel_binding=require`,
+        );
+        const client = new pg.Client({ ...config, host: '127.0.0.1' });
+        await expect(connectMigrationClient(client, true)).rejects.toThrow(
+          'The server did not authenticate with channel binding (SCRAM-SHA-256-PLUS), which channel_binding=require of the migration URL requires.',
+        );
+        // No password message (type p): at most the terminate message (type X) of the close.
+        expect(Buffer.concat(received).toString('latin1')).not.toMatch(/p|secret/);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    },
+  );
 });

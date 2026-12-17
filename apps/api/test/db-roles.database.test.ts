@@ -1,11 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runStageMigration } from '../src/db/stage-migration';
+import { migrateStage } from './helpers/migrate-stage';
 import { parseTestDatabaseUrl, runDatabaseTests } from './helpers/test-database';
 
 // The database roles and grants of apps/api/db/roles (LAB-52), on a disposable PostgreSQL 18, run the
@@ -244,6 +246,28 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     const first = await rows<TableRow>(adminDb, matrixSql);
     await grants();
     expect(await rows<TableRow>(adminDb, matrixSql)).toEqual(first);
+  });
+
+  it('the command of the workflow runs both database checks when the job summary cannot be written', () => {
+    const url = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
+    url.username = 'certlab_migrator';
+    url.password = passwords.certlab_migrator;
+    url.pathname = `/${database}`;
+    // A directory as the summary file: every append to it fails.
+    const result = migrateStage({
+      CERTLAB_MIGRATION_DATABASE_URL: url.href,
+      GITHUB_STEP_SUMMARY: tmpdir(),
+    });
+    expect(result.stdout).toContain('Schema revision: 0000_auth_schema\n');
+    expect(result.stdout).toContain('grants.sql: applied\n');
+    // The table of the owner in this test fails one check, as in the step above.
+    expect(result.stdout).toContain('verify-grants.sql: 54 checks, 1 failed\n');
+    // The database result stays the result of the step; the summary failure follows it.
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(
+      'Migration step failed: verify-grants.sql did not pass every check.\n' +
+        'Migration step: the job summary could not be written; the log of this step has its lines.\n',
+    );
   });
 
   it('gives certlab_app exactly the runtime privileges, on tables of certlab_migrator', async () => {

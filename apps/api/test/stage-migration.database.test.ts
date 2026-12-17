@@ -15,7 +15,7 @@ import {
   unlockSql,
   type MigrationOptions,
 } from '../src/db/stage-migration';
-import { migrateStage } from './helpers/migrate-stage';
+import { committedTags, migrateStage } from './helpers/migrate-stage';
 import {
   catalogFingerprint,
   createTestDatabase,
@@ -42,7 +42,12 @@ interface FixtureMigration {
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  // Every cleanup runs, also after one fails; the failures are reported together at the end.
+  const errors: unknown[] = [];
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup().catch((error: unknown) => errors.push(error));
+  }
+  if (errors.length > 0) throw new AggregateError(errors, 'A cleanup of the test failed.');
 });
 
 /** A new empty database and a client on it. */
@@ -121,17 +126,18 @@ describe.skipIf(!runDatabaseTests)(
     it('applies every migration to a clean database, then is a no-op on a re-run', async () => {
       const { db, client } = await database();
 
+      const tags = await committedTags();
       const first = await run(client, migrationsFolder);
       expect(first).toEqual({
-        applied: ['0000_auth_schema'],
-        schemaRevision: '0000_auth_schema',
+        applied: tags,
+        schemaRevision: tags.at(-1),
         checks: [{ check_name: 'stub', ok: true }],
       });
       const after = await databaseState(client, db);
-      expect(after.journal).toHaveLength(1);
+      expect(after.journal).toHaveLength(tags.length);
 
       const second = await run(client, migrationsFolder);
-      expect(second).toMatchObject({ applied: [], schemaRevision: '0000_auth_schema' });
+      expect(second).toMatchObject({ applied: [], schemaRevision: tags.at(-1) });
       expect(await databaseState(client, db)).toEqual(after);
     });
 
@@ -302,8 +308,9 @@ describe.skipIf(!runDatabaseTests)(
         run(client, migrationsFolder),
         run(other, migrationsFolder),
       ]);
-      expect(results.map((result) => result.applied).sort()).toEqual([[], ['0000_auth_schema']]);
-      expect((await databaseState(client, db)).journal).toHaveLength(1);
+      const tags = await committedTags();
+      expect(results.map((result) => result.applied).sort()).toEqual([[], tags]);
+      expect((await databaseState(client, db)).journal).toHaveLength(tags.length);
     });
 
     it('waits for the lock, and fails without a change when it does not get it in time', async () => {
@@ -321,7 +328,51 @@ describe.skipIf(!runDatabaseTests)(
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect((await databaseState(holder, db)).journal).toBeNull();
       await holder.query(unlockSql, [migrationLockKey]);
-      expect(await waiting).toMatchObject({ applied: ['0000_auth_schema'] });
+      expect(await waiting).toMatchObject({ applied: await committedTags() });
+    });
+
+    it('gives the session back with the lock_timeout of the caller, also when the lock times out', async () => {
+      const { db, client } = await database();
+      const holder = await connect(db);
+      const lockTimeout = async () =>
+        (await client.query<{ value: string }>(`SELECT current_setting('lock_timeout') AS value`))
+          .rows[0]?.value;
+      await client.query(`SET lock_timeout = '7s'`);
+
+      await holder.query(lockSql, [migrationLockKey]);
+      await expect(run(client, migrationsFolder, { lockTimeout: '200ms' })).rejects.toThrow(
+        /Another migration holds the lock/,
+      );
+      expect(await lockTimeout()).toBe('7s');
+
+      await holder.query(unlockSql, [migrationLockKey]);
+      await run(client, migrationsFolder, { lockTimeout: '200ms' });
+      expect(await lockTimeout()).toBe('7s');
+    });
+
+    it('releases the lock when the lock_timeout of the caller cannot be restored', async () => {
+      const { db, client } = await database();
+      const other = await connect(db);
+      // Fails the second set_config of the lock phase, the one that restores the caller's value.
+      const query = client.query.bind(client) as (text: unknown, values?: unknown) => unknown;
+      let sets = 0;
+      Object.assign(client, {
+        query: (text: unknown, values?: unknown) => {
+          if (typeof text === 'string' && text.includes(`set_config('lock_timeout'`)) {
+            sets += 1;
+            if (sets === 2) return Promise.reject(new Error('lost'));
+          }
+          return query(text, values);
+        },
+      });
+
+      const error = await run(client, migrationsFolder).catch((caught: unknown) => caught);
+      expect(describeError(error)).toBe('lock failed with client error unknown.');
+      const free = await other.query<{ locked: boolean }>(
+        'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked',
+        [migrationLockKey],
+      );
+      expect(free.rows[0]?.locked).toBe(true);
     });
 
     it('the command of the workflow stops a session of another role before any change', async () => {
@@ -343,7 +394,7 @@ describe.skipIf(!runDatabaseTests)(
       expect(result.stderr).toBe(
         'Migration step failed: The session role is not certlab_migrator. Nothing was changed; fix the migration URL.\n',
       );
-      expect(result.stdout + result.stderr).not.toContain(testRole);
+      expect(result.stdout).toBe('');
       expect(await readFile(summary, 'utf8')).toBe('');
       expect(await databaseState(client, db)).toEqual(before);
       expect(before.journal).toBeNull();

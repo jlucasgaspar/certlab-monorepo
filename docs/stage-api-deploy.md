@@ -379,7 +379,7 @@ The step `Migrate the stage database` applies the versioned SQL of `apps/api/mig
    - a migration that is not applied has a timestamp older than or equal to the newest applied one. A migration counts as applied when the journal table `drizzle.__drizzle_migrations` has a row with its timestamp and the hash of its SQL file, so an applied migration whose SQL changed is reported the same way.
 4. **Migrate.** `migrate` of `drizzle-orm/node-postgres/migrator` (drizzle-orm 0.45.4, pinned) runs every pending migration and its journal row in one transaction. A failure rolls back the whole batch. A migration that is already applied is a no-op, so a re-run is safe.
 5. **Grant and verify.** `apps/api/db/roles/grants.sql` runs in its own transaction, then `verify-grants.sql`. The step fails when either fails or when a check is false ([Database roles](neon-stage-runbook.md#database-roles)).
-6. **Report.** As soon as the migrations commit, before the grants, the log and the job summary get the tags applied by this run and the schema revision; the result of `verify-grants.sql` follows. An error prints only the phase (`connection`, `role check`, `lock`, `journal read`, `migration`, `journal read after migration`, `grants.sql`, `verify-grants.sql`) and its SQLSTATE, or the code of a client error such as DNS, TLS or a lost connection. Never the text of the server or of the driver, which can hold the host, the role or a value of the database, and never the URL.
+6. **Report.** As soon as the migrations commit, before the grants, the log and the job summary get the tags applied by this run and the schema revision; the result of `verify-grants.sql` follows. A failed write of the job summary does not stop the grants or the verification and does not change the result of the step: the log has the same lines, and the step prints `the job summary could not be written` after the result. An error prints only the phase (`connection`, `role check`, `lock`, `journal read`, `migration`, `journal read after migration`, `grants.sql`, `verify-grants.sql`) and its SQLSTATE, or the code of a client error such as DNS, TLS or a lost connection. Never the text of the server or of the driver, which can hold the host, the role or a value of the database, and never the URL.
 
 `apps/api/test/stage-migration.database.test.ts` runs the step in the disposable PostgreSQL 18 of the CI `Test` job, which has no AWS or stage credentials: a clean apply, a re-run, a batch whose second migration fails, a failed grant, each journal guard case with the database unchanged, two steps at the same time and the lock timeout. `apps/api/test/db-roles.database.test.ts` runs it as `certlab_migrator` with the real `grants.sql` and `verify-grants.sql`, and `apps/api/test/stage-migration.test.ts` checks the URL rules and the masks.
 
@@ -394,7 +394,7 @@ The job summary of a run that migrated shows, under its `Revision`:
 
 A later run with no new migration shows `applied by this run: none`.
 
-The schema revision is the tag of the newest applied migration, so the summary ties the schema to the commit that the run deployed. To find the schema of stage, open the newest `Stage Terraform` run whose `Migrate the stage database` step printed a `Schema revision` line, also when the step failed later (in `grants.sql` or `verify-grants.sql`). A run that did not reach the step (a dispatch without apply, a push run superseded at the first check) has no schema line.
+The schema revision is the tag of the newest applied migration, so the summary ties the schema to the commit that the run deployed. To find the schema of stage, open the newest `Stage Terraform` run whose `Migrate the stage database` step printed a `Schema revision` line, also when the step failed later (in `grants.sql` or `verify-grants.sql`). Before you report that line, check the later runs that reached the step: when one of them ended with an uncertain outcome (`migration failed with client error`, or `journal read after migration failed`, where the batch may have committed) and no run after it printed a `Schema revision` line, the schema is unknown. Do not report the older line; follow the row of that error in [Migration failure and resume](#migration-failure-and-resume). A run that did not reach the step (a dispatch without apply, a push run superseded at the first check) has no schema line.
 
 #### Migration failure and resume
 
@@ -408,7 +408,7 @@ The schema revision is the tag of the newest applied migration, so the summary t
 | `Migrate the stage database`, `Another migration holds the lock` | Another session is migrating the database; only this workflow should. Nothing changed | Wait for it to end, then re-run while the commit is the tip, or dispatch from `main` |
 | `Migrate the stage database`, an error reading the parameter, or `connection`, `role check`, `lock` or `journal read failed` (not `journal read after migration`) | The step could not read the parameter or reach the database before the migration. Nothing changed | Check the parameter metadata with the read-only profile and the Neon status. Re-run while the commit is the tip, or dispatch from `main` |
 | `Check again that the revision is still the tip of main`, warning `Migrated, not applied: superseded` | The schema is ahead of the live code, which still works because migrations are additive | The run of the newer commit migrates (no-op) and applies. If it has no run, dispatch from `main`: first without apply, then with apply and the digest |
-| `Terraform apply` or `Smoke test` after a migration | The schema is ahead of the live code, or new schema and code are live | See [Diagnosis](#diagnosis). A later run migrates nothing and applies. Roll back code with [Roll back](#roll-back); the migration stays |
+| `Terraform apply` or `Smoke test` after a migration | The schema is ahead of the live code, or new schema and code are live | See [Diagnosis](#diagnosis). A later run migrates nothing and applies. Roll back the runtime code with [Roll back](#roll-back); the migration and its files stay on `main` |
 
 Applying SQL by hand is not a substitute for the step: stage is migrated only by an authorized run of the pipeline, and the evidence is that run.
 
@@ -418,7 +418,7 @@ Applying SQL by hand is not a substitute for the step: stage is migrated only by
 
 1. **List the applied migrations.** Collect the `applied by this run` tags of every authorized run that migrated: the `Migration evidence` recorded in the issues and the `Schema revision` lines of the job summaries. Agents never read the database or the migrator credential for this.
 2. **Classify the entry that the error names**, and each entry of a repeated timestamp:
-   - listed as applied: its SQL changed after it ran. Restore its SQL file and its `when` from the `Revision` of the run that applied it, so the original pair is back, and do not move the entry;
+   - listed as applied: its SQL, its `when` or its position changed after it ran. Restore its SQL file and its `when` from the `Revision` of the run that applied it, so the original pair is back. When the applied entries are out of order (`out of order` names an applied entry), also put each applied entry back at its position in the revision that applied it, renumbering `idx` in order, without changing the SQL or the `when` of any applied entry;
    - never listed, and every run since its merge is accounted for: it is pending;
    - anything else, for example a run that ended with `migration failed with client error` or `journal read after migration failed` and no later run settled it: the state is uncertain. A later run that applies nothing is not enough to classify the entry, and a run cannot settle it while the guard rejects the journal. Stop and change no timestamp, then classify it from the applied journal:
      1. The maintainer reads the applied journal, read-only, with the owner credential from the password manager in `psql` as in the [Neon runbook](neon-stage-runbook.md#maintainer-procedure): `SELECT created_at, hash FROM drizzle.__drizzle_migrations ORDER BY created_at;`.
@@ -426,8 +426,8 @@ Applying SQL by hand is not a substitute for the step: stage is migrated only by
      3. **Applied:** a row equals a pair of the entry, timestamp and hash together, and no other tag has that same pair at any candidate revision. That version ran: restore the SQL file and the `when` of that revision, so the original pair is back, and do not move the entry.
      4. **Pending:** no row equals any pair of the entry at any candidate revision, no row has the hash of any of its versions under any timestamp, and every timestamp that the entry has at a candidate revision is either free of rows or held by a row that is proven to belong to another migration: its pair equals the pair of exactly one other tag at a candidate revision. Only then has it never run.
      5. **Undetermined:** anything else, for example a row whose pair belongs to more than one tag, a row with the hash of one of its versions under another timestamp, or a row at one of its candidate timestamps whose origin is not proven (an applied migration whose tag was replaced and whose SQL changed, even only by a comment, leaves such a row). Keep the entry undetermined, leave every timestamp intact and do not open the fix. Record only the tags and the result of each comparison.
-3. **Move only a pending entry.** In `apps/api/migrations/meta/_journal.json`, set its `when` to a time newer than the newest applied migration, for example the output of `date +%s000`, and move the entry to the end of `entries`, renumbering `idx` in order. Keep its `tag`, its SQL file and its snapshot, and leave every applied entry as it is. `when` must stay a JSON integer: the step refuses a journal with any other value before it connects.
-4. **Check.** Run `pnpm --filter @certlab/api db:check` and `pnpm test` with the database tests. `apps/api/test/stage-migration.database.test.ts` covers this resume: a migration older than the newest applied one fails, and the same migration with a newer `when` at the end of the journal applies.
+3. **Move only pending entries.** In `apps/api/migrations/meta/_journal.json`, move the pending entry together with every pending entry after it to the end of `entries`, in their original relative order, so a pending migration still runs after the ones it depends on. Give each moved entry a `when` newer than the newest applied migration and strictly greater than the `when` of the entry before it, for example the output of `date +%s000` for the first and one more millisecond for each next one, and renumber `idx` in order. Keep each `tag`, SQL file and snapshot. While you move pending entries, leave every applied entry as it is. `when` must stay a JSON integer: the step refuses a journal with any other value before it connects.
+4. **Check.** Run `pnpm --filter @certlab/api db:check` and `pnpm test` with the database tests. `apps/api/test/stage-migration.test.ts` runs the order check of the guard on the committed journal, so a passing `pnpm test` confirms that the guard accepts the restored or moved journal. `apps/api/test/stage-migration.database.test.ts` covers this resume: a migration older than the newest applied one fails, and the same migration with a newer `when` at the end of the journal applies.
 5. After the merge, the push run migrates the moved migration.
 
 #### Migration evidence
@@ -437,6 +437,8 @@ The evidence of a migration is the authorized run itself. Nobody reads the migra
 - the link of the run, its `Revision` and its event;
 - the `Schema revision` line and the `applied by this run` tags;
 - the `verify-grants.sql: <n> checks, 0 failed` line. For the first migration of the auth schema (LAB-52) it is `54 checks, 0 failed`.
+
+When that run did not finish (superseded at the second tip check, or stopped in `grants.sql` or `verify-grants.sql`), the evidence takes two runs. Record the run that applied the migration as above, then the first later authorized run that passed both tip checks, `verify-grants.sql` and the apply: its link, its `Revision`, its `Schema revision` line, which includes the migration, with `applied by this run: none`, and its `verify-grants.sql` line. Together they close the gate of LAB-64 ([What blocks exposure](auth-contract.md#what-blocks-exposure)) and the runtime privilege check of the [Neon runbook](neon-stage-runbook.md#evidence-to-record).
 
 Never record the URL, the host, the endpoint ID, a password or the account ID.
 
@@ -463,7 +465,15 @@ Open the failed run and read the first failed step. Before the apply, nothing ch
 
 ### Roll back
 
-1. Open a pull request with `git revert` of the merge that broke stage. It goes through the same checks and the Code Owner approval.
+1. Open a pull request that reverts only the runtime code of the merge that broke stage. It goes through the same checks and the Code Owner approval. An applied migration stays in the database, so its history stays on `main`: keep the migration SQL files, the snapshots and the journal entries of `apps/api/migrations`, and the files that `db:check` and the database tests compare with them (`apps/api/src/auth/schema.ts` and `apps/api/db/roles`). A later `db:generate` then starts from the applied schema. With a merge commit:
+
+   ```sh
+   git revert --no-commit -m 1 <merge>
+   git restore --source=HEAD --staged --worktree -- apps/api/migrations apps/api/src/auth/schema.ts apps/api/db/roles
+   git commit
+   ```
+
+   Resolve any conflict of the revert before `git commit`. `pnpm --filter @certlab/api db:check` must pass on the pull request.
 2. After the merge, the push run builds the previous source. The plan shows an in-place update of the function and the guard passes.
 3. The smoke test must pass. The job summary shows the revision now live.
 
