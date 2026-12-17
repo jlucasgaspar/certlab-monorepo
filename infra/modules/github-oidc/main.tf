@@ -8,6 +8,7 @@
 # Phase 1.3 adds the permissions that Terraform needs for the stage API (Lambda function, HTTP API,
 # log group, and read access plus iam:PassRole for the execution role). They name exact resources
 # and include no delete action. LAB-37 adds the ACM certificate and the custom domain of the API.
+# Phase 1.4 (LAB-50) adds the CloudWatch alarms of the API, without actions and without delete.
 
 locals {
   github_oidc_host = "token.actions.githubusercontent.com"
@@ -78,6 +79,10 @@ locals {
 
   state_bucket_arn = "arn:${local.partition}:s3:::${var.state_bucket_name}"
 
+  # Migrator connection URL of the stage database, a SecureString that the maintainer creates
+  # (phase 1.4, LAB-52; docs/neon-stage-runbook.md#database-roles). Only the migration step reads it.
+  migration_url_parameter_arn = "arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter/certlab/stage/database/migration-url"
+
   # Resources of the stage API (phase 1.3). Names come from the caller; see
   # docs/github-oidc-runbook.md#phase-13-permission-matrix.
   api_execution_role_arn = "arn:${local.partition}:iam::${local.account_id}:role/${var.api_name}"
@@ -86,6 +91,9 @@ locals {
   api_gateway_arn_prefix = "arn:${local.partition}:apigateway:${local.region}::"
   certificate_arn_prefix = "arn:${local.partition}:acm:${local.region}:${local.account_id}:certificate"
   api_domain_arn         = "${local.api_gateway_arn_prefix}/domainnames/${var.api_domain_name}"
+
+  # Error alarms of the stage API (phase 1.4, LAB-50). The names are fixed in infra/envs/stage/alarms.tf.
+  api_alarm_arn_prefix = "arn:${local.partition}:cloudwatch:${local.region}:${local.account_id}:alarm:${var.api_name}-"
 }
 
 data "aws_iam_policy_document" "permissions" {
@@ -125,6 +133,17 @@ data "aws_iam_policy_document" "permissions" {
     effect    = "Allow"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
     resources = ["${local.state_bucket_arn}/${var.state_key}.tflock"]
+  }
+
+  # LAB-52. The migration step reads the migrator URL of the stage database, and nothing else in
+  # SSM. Terraform does not read it. The parameter uses the AWS managed key aws/ssm, whose key policy
+  # lets principals of the account decrypt through SSM, so there is no kms:Decrypt here. There is no
+  # ssm:GetParameters or ssm:GetParametersByPath, and no access to the runtime URL.
+  statement {
+    sid       = "ReadMigrationDatabaseUrl"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.migration_url_parameter_arn]
   }
 
   # Read-only access to the federation itself, so Terraform can import and refresh it.
@@ -388,6 +407,46 @@ data "aws_iam_policy_document" "permissions" {
     effect    = "Allow"
     actions   = ["apigateway:PUT", "apigateway:AddCertificateToDomain", "apigateway:TagResource"]
     resources = ["${local.api_gateway_arn_prefix}/domainnames", local.api_domain_arn]
+  }
+
+  # LAB-50. Metric alarms whose names start with "<api_name>-". There is no cloudwatch:DeleteAlarms.
+  statement {
+    sid    = "ReadApiAlarms"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:ListTagsForResource",
+    ]
+    resources = ["${local.api_alarm_arn_prefix}*"]
+  }
+
+  # PutMetricAlarm creates and updates an alarm. cloudwatch:AlarmActions holds the actions of every
+  # state (ALARM, OK, INSUFFICIENT_DATA) in the CloudWatch guide. The alarms have no actions, so the
+  # key must be absent: CI can write an alarm that only changes state, never one that notifies or acts
+  # elsewhere (SNS, EC2, Auto Scaling, Systems Manager). scripts/test-stage-ci-policy.sh checks this
+  # statement on the rendered policy.
+  statement {
+    sid       = "WriteApiAlarms"
+    effect    = "Allow"
+    actions   = ["cloudwatch:PutMetricAlarm"]
+    resources = ["${local.api_alarm_arn_prefix}*"]
+
+    condition {
+      test     = "Null"
+      variable = "cloudwatch:AlarmActions"
+      values   = ["true"]
+    }
+  }
+
+  # PutMetricAlarm with the provider default tags also needs cloudwatch:TagResource.
+  statement {
+    sid    = "TagApiAlarms"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:TagResource",
+      "cloudwatch:UntagResource",
+    ]
+    resources = ["${local.api_alarm_arn_prefix}*"]
   }
 }
 

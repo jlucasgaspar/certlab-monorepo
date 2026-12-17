@@ -1,0 +1,494 @@
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { parseTestDatabaseUrl, runDatabaseTests } from './helpers/test-database';
+
+// The database roles and grants of apps/api/db/roles (LAB-52), on a disposable PostgreSQL 18, run the
+// way stage runs them: a database owner without superuser (like the Neon owner) runs bootstrap.sql,
+// the password reset of the console and enable-login.sql follow, certlab_migrator applies the real
+// migrations with the Drizzle migrator and then grants.sql, and each role tries what it may and may
+// not do. Roles belong to the whole server, so CERTLAB_TEST_DATABASE_URL must name a superuser of a
+// throwaway server where certlab_app and certlab_migrator do not exist yet. The test creates them,
+// with its own owner and database, and drops them at the end. See "Database" in apps/api/README.md.
+
+const apiRoot = join(import.meta.dirname, '..');
+const migrationsFolder = join(apiRoot, 'migrations');
+const roleSql = (file: string) => readFile(join(apiRoot, 'db', 'roles', file), 'utf8');
+
+const runtimeTables = ['account', 'rate_limit', 'session', 'user', 'verification'];
+const suffix = randomBytes(4).toString('hex');
+const database = `certlab_roles_${suffix}`;
+const owner = `certlab_test_owner_${suffix}`;
+const other = `certlab_test_other_${suffix}`;
+const password = () => randomBytes(24).toString('hex');
+const passwords = { owner: password(), certlab_migrator: password(), certlab_app: password() };
+
+interface TableRow {
+  table: string;
+  owner: string;
+  privileges: string[];
+  insert_columns: string[];
+  update_columns: string[];
+}
+
+// Privileges of certlab_app on every relation of the schema public.
+const matrixSql = `
+  SELECT c.relname::text AS table, pg_get_userbyid(c.relowner)::text AS owner,
+    ARRAY(SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES',
+        'TRIGGER', 'MAINTAIN']) WITH ORDINALITY AS u (p, o)
+      WHERE has_table_privilege('certlab_app', c.oid, p) ORDER BY o) AS privileges,
+    ARRAY(SELECT a.attname::text FROM pg_attribute AS a
+      WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        AND has_column_privilege('certlab_app', c.oid, a.attnum, 'INSERT') ORDER BY a.attnum)
+      AS insert_columns,
+    ARRAY(SELECT a.attname::text FROM pg_attribute AS a
+      WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        AND has_column_privilege('certlab_app', c.oid, a.attnum, 'UPDATE') ORDER BY a.attnum)
+      AS update_columns
+  FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+  ORDER BY 1`;
+
+describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_000 }, () => {
+  let server: pg.ClientConfig;
+  let admin: pg.Client; // superuser, on the database of the URL
+  let adminDb: pg.Client; // superuser, on the test database
+  let asOwner: pg.Client;
+  let asMigrator: pg.Client;
+  let asApp: pg.Client;
+  let createdRoles = false;
+  const clients: pg.Client[] = [];
+
+  const connect = async (user: string, userPassword: string | undefined, db = database) => {
+    const client = new pg.Client({ ...server, user, password: userPassword, database: db });
+    await client.connect();
+    clients.push(client);
+    return client;
+  };
+  const rows = async <Row extends object>(client: pg.Client, text: string) =>
+    (await client.query<Row>(text)).rows;
+  const columnsOf = async (table: string) =>
+    (
+      await rows<{ name: string }>(
+        adminDb,
+        `SELECT attname::text AS name FROM pg_attribute
+          WHERE attrelid = 'public.${table}'::regclass AND attnum > 0 AND NOT attisdropped
+          ORDER BY attnum`,
+      )
+    ).map((row) => row.name);
+
+  /** Runs the statement in a transaction that is rolled back. */
+  const attempt = async (client: pg.Client, text: string) => {
+    await client.query('BEGIN');
+    try {
+      await client.query(text);
+    } finally {
+      await client.query('ROLLBACK');
+    }
+  };
+  const expectAllowed = (client: pg.Client, text: string) =>
+    expect(attempt(client, text), text).resolves.toBeUndefined();
+  const expectDenied = (client: pg.Client, text: string) =>
+    expect(attempt(client, text), text).rejects.toMatchObject({ code: '42501' });
+
+  const bootstrap = async () => asOwner.query(await roleSql('bootstrap.sql'));
+  const grants = async () => asMigrator.query(await roleSql('grants.sql'));
+
+  beforeAll(async () => {
+    const url = process.env.CERTLAB_TEST_DATABASE_URL;
+    if (url === undefined) throw new Error('CERTLAB_TEST_DATABASE_URL is not set.');
+    server = parseTestDatabaseUrl(url);
+    admin = new pg.Client(server);
+    await admin.connect();
+
+    const existing = await rows(
+      admin,
+      `SELECT rolname FROM pg_roles WHERE rolname IN ('certlab_app', 'certlab_migrator')`,
+    );
+    if (existing.length > 0) {
+      throw new Error(
+        'certlab_app or certlab_migrator already exists on this server. Use a fresh server.',
+      );
+    }
+    createdRoles = true;
+
+    await admin.query(
+      `CREATE ROLE ${owner} LOGIN CREATEROLE CREATEDB PASSWORD '${passwords.owner}'`,
+    );
+    await admin.query(`CREATE ROLE ${other} NOLOGIN`);
+    await admin.query(`CREATE DATABASE ${database} OWNER ${owner}`);
+    adminDb = await connect(String(server.user), server.password as string | undefined);
+    asOwner = await connect(owner, passwords.owner);
+    // An object of the owner, which neither role may reach.
+    await asOwner.query('CREATE TABLE public.owner_fixture (id int)');
+  });
+
+  afterAll(async () => {
+    await Promise.all(clients.map((client) => client.end()));
+    if (createdRoles) {
+      await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      await admin.query(`DROP DATABASE IF EXISTS ${database}_probe`);
+      await admin.query(`DROP ROLE IF EXISTS certlab_app, certlab_migrator, ${other}, ${owner}`);
+    }
+    await admin.end();
+  });
+
+  it('bootstrap.sql creates NOLOGIN roles whose password the console can reset', async () => {
+    await bootstrap();
+    await bootstrap();
+
+    expect(
+      await rows(
+        admin,
+        `SELECT rolname::text, rolcanlogin, rolinherit, rolsuper, rolcreaterole, rolcreatedb,
+            rolreplication, rolbypassrls, rolpassword IS NOT NULL AS has_password
+          FROM pg_authid WHERE rolname IN ('certlab_app', 'certlab_migrator') ORDER BY 1`,
+      ),
+    ).toEqual(
+      ['certlab_app', 'certlab_migrator'].map((rolname) => ({
+        rolname,
+        rolcanlogin: false,
+        rolinherit: false,
+        rolsuper: false,
+        rolcreaterole: false,
+        rolcreatedb: false,
+        rolreplication: false,
+        rolbypassrls: false,
+        has_password: true,
+      })),
+    );
+    expect(
+      await rows(
+        admin,
+        `SELECT 1 FROM pg_auth_members AS m JOIN pg_roles AS r ON r.oid = m.member
+          WHERE r.rolname IN ('certlab_app', 'certlab_migrator')`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('the password reset and enable-login.sql let both roles log in', async () => {
+    // Stands in for the password reset in the Neon console, which keeps NOLOGIN.
+    for (const role of ['certlab_migrator', 'certlab_app'] as const) {
+      await admin.query(`ALTER ROLE ${role} PASSWORD '${passwords[role]}'`);
+    }
+    await expect(connect('certlab_app', passwords.certlab_app)).rejects.toMatchObject({
+      code: '28000',
+    });
+
+    await asOwner.query(await roleSql('enable-login.sql'));
+    // A second bootstrap after the login keeps LOGIN.
+    await bootstrap();
+    asMigrator = await connect('certlab_migrator', passwords.certlab_migrator);
+    asApp = await connect('certlab_app', passwords.certlab_app);
+
+    expect(
+      await rows(
+        adminDb,
+        `SELECT r.rolname::text AS role,
+            has_database_privilege(r.oid, current_database(), 'CONNECT') AS connect,
+            has_database_privilege(r.oid, current_database(), 'CREATE') AS create,
+            has_database_privilege(r.oid, current_database(), 'TEMPORARY') AS temporary,
+            has_schema_privilege(r.oid, 'public', 'USAGE') AS schema_usage,
+            has_schema_privilege(r.oid, 'public', 'CREATE') AS schema_create
+          FROM pg_roles AS r WHERE r.rolname IN ('certlab_app', 'certlab_migrator') ORDER BY 1`,
+      ),
+    ).toEqual([
+      {
+        role: 'certlab_app',
+        connect: true,
+        create: false,
+        temporary: false,
+        schema_usage: true,
+        schema_create: false,
+      },
+      {
+        role: 'certlab_migrator',
+        connect: true,
+        create: true,
+        temporary: false,
+        schema_usage: true,
+        schema_create: true,
+      },
+    ]);
+  });
+
+  it('certlab_migrator applies the migrations with the Drizzle migrator, then grants.sql', async () => {
+    await expect(asOwner.query(await roleSql('grants.sql'))).rejects.toThrow(
+      /run grants.sql as certlab_migrator/,
+    );
+
+    await migrate(drizzle({ client: asMigrator }), { migrationsFolder });
+    await migrate(drizzle({ client: asMigrator }), { migrationsFolder });
+    expect(await rows(adminDb, 'SELECT id FROM drizzle.__drizzle_migrations')).toHaveLength(1);
+
+    await grants();
+    const first = await rows<TableRow>(adminDb, matrixSql);
+    await grants();
+    expect(await rows<TableRow>(adminDb, matrixSql)).toEqual(first);
+  });
+
+  it('gives certlab_app exactly the runtime privileges, on tables of certlab_migrator', async () => {
+    const matrix = await rows<TableRow>(adminDb, matrixSql);
+    const dml = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+
+    // A table of the migrations that grants.sql does not list shows up here with no privilege.
+    expect(
+      matrix.map((row) => ({ table: row.table, owner: row.owner, privileges: row.privileges })),
+    ).toEqual(
+      [
+        ...runtimeTables.map((table) => ({ table, owner: 'certlab_migrator', privileges: dml })),
+        { table: 'stage_invite', owner: 'certlab_migrator', privileges: ['SELECT'] },
+        { table: 'owner_fixture', owner, privileges: [] },
+      ].sort((a, b) => a.table.localeCompare(b.table)),
+    );
+    expect(matrix.find((row) => row.table === 'stage_invite')).toMatchObject({
+      insert_columns: [],
+      update_columns: ['consumed_at'],
+    });
+    expect(
+      await rows(
+        adminDb,
+        `SELECT c.relname FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public'
+            AND CASE WHEN c.relkind = 'S'
+              THEN has_sequence_privilege('certlab_app', c.oid, 'USAGE, SELECT, UPDATE') END`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('verify-grants.sql, the evidence query of the runbook, passes every check', async () => {
+    const checks = await rows<{ check_name: string; ok: boolean }>(
+      asApp,
+      await roleSql('verify-grants.sql'),
+    );
+    // The only table that certlab_migrator does not own is the fixture of the owner in this test.
+    expect(checks.filter((check) => !check.ok)).toEqual([
+      { check_name: 'certlab_migrator owns every table of public', ok: false },
+    ]);
+    // 5 tables x 4 DML, 6 tables x 4 denied privileges, SELECT, INSERT and DELETE on the invites,
+    // one UPDATE check per invite column (6) and the ownership check.
+    expect(checks).toHaveLength(20 + 24 + 3 + 6 + 1);
+
+    // A privilege on one column fails the evidence too.
+    await asMigrator.query(
+      'GRANT INSERT ("email"), REFERENCES ("id") ON "stage_invite" TO certlab_app',
+    );
+    try {
+      const failing = (
+        await rows<{ check_name: string; ok: boolean }>(asApp, await roleSql('verify-grants.sql'))
+      )
+        .filter((check) => !check.ok)
+        .map((check) => check.check_name);
+      expect(failing).toEqual(
+        expect.arrayContaining([
+          'certlab_app no INSERT on any column of stage_invite',
+          'certlab_app no REFERENCES on any column of stage_invite',
+        ]),
+      );
+    } finally {
+      await grants();
+    }
+  });
+
+  it('certlab_app runs the runtime DML and deletes a user with its session', async () => {
+    for (const table of runtimeTables) {
+      const [column = 'id'] = await columnsOf(table);
+      await expectAllowed(asApp, `SELECT count(*) FROM "${table}"`);
+      await expectAllowed(asApp, `INSERT INTO "${table}" SELECT * FROM "${table}" WHERE false`);
+      await expectAllowed(asApp, `UPDATE "${table}" SET "${column}" = "${column}" WHERE false`);
+      await expectAllowed(asApp, `DELETE FROM "${table}" WHERE false`);
+      await expectDenied(asApp, `TRUNCATE "${table}"`);
+    }
+
+    // The foreign keys delete the session; referential actions run with the privileges of the owner.
+    await asApp.query(
+      `INSERT INTO "user" (id, name, email, updated_at)
+        VALUES ('lab52-user', 'Probe', 'probe@example.test', now())`,
+    );
+    await asApp.query(
+      `INSERT INTO "session" (id, expires_at, token, updated_at, user_id)
+        VALUES ('lab52-session', now() + interval '1 day', 'lab52-token', now(), 'lab52-user')`,
+    );
+    await asApp.query(`DELETE FROM "user" WHERE id = 'lab52-user'`);
+    expect(await rows(asApp, `SELECT id FROM "session" WHERE id = 'lab52-session'`)).toEqual([]);
+  });
+
+  it('certlab_app reads and consumes invites but cannot create, delete or change them', async () => {
+    // certlab_migrator stands in for the maintainer command, which issues invites.
+    await asMigrator.query(
+      `INSERT INTO "stage_invite" (email, token_hash, expires_at)
+        VALUES ('invitee@example.test', repeat('a', 64), now() + interval '7 days')`,
+    );
+    const consume = `UPDATE "stage_invite" SET "consumed_at" = now()
+      WHERE "token_hash" = repeat('a', 64) AND "consumed_at" IS NULL AND "expires_at" > now()`;
+    expect((await asApp.query(consume)).rowCount).toBe(1);
+    expect((await asApp.query(consume)).rowCount).toBe(0);
+    await asMigrator.query('DELETE FROM "stage_invite"');
+
+    await expectAllowed(asApp, 'SELECT * FROM "stage_invite"');
+    await expectDenied(
+      asApp,
+      'INSERT INTO "stage_invite" SELECT * FROM "stage_invite" WHERE false',
+    );
+    await expectDenied(asApp, 'DELETE FROM "stage_invite" WHERE false');
+    await expectDenied(asApp, 'TRUNCATE "stage_invite"');
+    for (const column of await columnsOf('stage_invite')) {
+      const update = `UPDATE "stage_invite" SET "${column}" = "${column}" WHERE false`;
+      if (column === 'consumed_at') await expectAllowed(asApp, update);
+      else await expectDenied(asApp, update);
+    }
+  });
+
+  it('certlab_app has no DDL and reaches nothing outside its tables', async () => {
+    for (const statement of [
+      'CREATE TABLE public.lab52_probe (id int)',
+      'CREATE TEMP TABLE lab52_probe (id int)',
+      'CREATE SCHEMA lab52_probe',
+      'CREATE FUNCTION public.lab52_probe() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
+      'CREATE INDEX lab52_probe ON "user" ("id")',
+      'ALTER TABLE "user" ADD COLUMN lab52_probe int',
+      'ALTER TABLE "stage_invite" DISABLE TRIGGER ALL',
+      'DROP TABLE "stage_invite"',
+      'DROP TABLE "user"',
+      'SELECT * FROM "drizzle"."__drizzle_migrations"',
+      'SELECT * FROM public.owner_fixture',
+      'SET ROLE certlab_migrator',
+    ]) {
+      await expectDenied(asApp, statement);
+    }
+  });
+
+  it('certlab_migrator stays inside the migration scope', async () => {
+    await expectAllowed(
+      asMigrator,
+      'CREATE TABLE public.lab52_probe (id int); ALTER TABLE public.lab52_probe ADD COLUMN note text; DROP TABLE public.lab52_probe',
+    );
+    await expectAllowed(asMigrator, 'ALTER TABLE "stage_invite" ADD COLUMN lab52_probe int');
+    await expectAllowed(asMigrator, 'CREATE SCHEMA IF NOT EXISTS "drizzle"');
+    for (const statement of [
+      'CREATE ROLE lab52_probe',
+      'ALTER ROLE certlab_app CREATEDB',
+      'GRANT certlab_app TO certlab_migrator',
+      'SET ROLE certlab_app',
+      'SELECT * FROM public.owner_fixture',
+      'DROP TABLE public.owner_fixture',
+      'ALTER SCHEMA public OWNER TO certlab_migrator',
+      `ALTER DATABASE ${database} SET statement_timeout = 0`,
+      'CREATE EXTENSION file_fdw',
+      'SELECT rolpassword FROM pg_authid',
+    ]) {
+      await expectDenied(asMigrator, statement);
+    }
+    // CREATE DATABASE cannot run in a transaction block, so it runs on its own.
+    await expect(asMigrator.query(`CREATE DATABASE ${database}_probe`)).rejects.toMatchObject({
+      code: '42501',
+    });
+  });
+
+  it('keeps a table or a function that a migration adds closed to the runtime', async () => {
+    await asMigrator.query('CREATE TABLE public.lab52_future (id int)');
+    await grants();
+    await expectDenied(asApp, 'SELECT * FROM public.lab52_future');
+    await expectDenied(asApp, 'INSERT INTO public.lab52_future VALUES (1)');
+    await asMigrator.query('DROP TABLE public.lab52_future');
+
+    await asMigrator.query(
+      'CREATE FUNCTION public.lab52_future() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
+    );
+    await expectDenied(asApp, 'SELECT public.lab52_future()');
+    await asMigrator.query('DROP FUNCTION public.lab52_future()');
+  });
+
+  it('grants.sql takes away a table or sequence privilege that PUBLIC holds', async () => {
+    await asMigrator.query('CREATE SEQUENCE public.lab52_public_seq');
+    await asMigrator.query('GRANT INSERT ON TABLE "stage_invite" TO PUBLIC');
+    await asMigrator.query('GRANT USAGE ON SEQUENCE public.lab52_public_seq TO PUBLIC');
+    await grants();
+    expect(
+      await rows(
+        adminDb,
+        `SELECT has_table_privilege('certlab_app', 'public.stage_invite', 'INSERT') AS invite_insert,
+            has_sequence_privilege('certlab_app', 'public.lab52_public_seq', 'USAGE') AS sequence_usage`,
+      ),
+    ).toEqual([{ invite_insert: false, sequence_usage: false }]);
+    await asMigrator.query('DROP SEQUENCE public.lab52_public_seq');
+  });
+
+  it('bootstrap.sql removes the extra privileges that the owner granted', async () => {
+    await asOwner.query(`GRANT TEMPORARY, CREATE ON DATABASE ${database} TO certlab_app`);
+    await asOwner.query('GRANT CREATE ON SCHEMA public TO certlab_app');
+    await bootstrap();
+
+    expect(
+      await rows(
+        adminDb,
+        `SELECT has_database_privilege('certlab_app', current_database(), 'TEMPORARY') AS temporary,
+            has_database_privilege('certlab_app', current_database(), 'CREATE') AS create,
+            has_schema_privilege('certlab_app', 'public', 'CREATE') AS schema_create`,
+      ),
+    ).toEqual([{ temporary: false, create: false, schema_create: false }]);
+  });
+
+  // Each step runs as the owner, as the superuser acting as the other role, or as the superuser.
+  type Step = ['owner' | 'other' | 'superuser', string];
+  it.each<{ name: string; setup: Step[]; undo: Step[]; error: RegExp }>([
+    {
+      name: 'a database privilege that another role granted',
+      setup: [
+        ['owner', `GRANT TEMPORARY ON DATABASE ${database} TO ${other} WITH GRANT OPTION`],
+        ['other', `GRANT TEMPORARY ON DATABASE ${database} TO certlab_app`],
+      ],
+      undo: [['owner', `REVOKE TEMPORARY ON DATABASE ${database} FROM ${other} CASCADE`]],
+      error: /unexpected privileges: certlab_app: TEMPORARY on database/,
+    },
+    {
+      name: 'a grant on a table that certlab_migrator does not own',
+      setup: [['owner', 'GRANT SELECT ON public.owner_fixture TO certlab_app']],
+      undo: [['owner', 'REVOKE SELECT ON public.owner_fixture FROM certlab_app']],
+      error: /unexpected privileges: certlab_app: grant on relation owner_fixture/,
+    },
+    {
+      name: 'a grant on a column of a table that certlab_migrator does not own',
+      setup: [['owner', 'GRANT UPDATE (id) ON public.owner_fixture TO certlab_app']],
+      undo: [['owner', 'REVOKE UPDATE (id) ON public.owner_fixture FROM certlab_app']],
+      error: /unexpected privileges: certlab_app: grant on column owner_fixture\.id/,
+    },
+    {
+      name: 'an object that certlab_app owns',
+      setup: [['superuser', 'ALTER TABLE public.owner_fixture OWNER TO certlab_app']],
+      undo: [['superuser', `ALTER TABLE public.owner_fixture OWNER TO ${owner}`]],
+      error: /unexpected privileges: .*certlab_app: owns relation owner_fixture/,
+    },
+    {
+      name: 'a membership in another role',
+      setup: [['superuser', `GRANT ${other} TO certlab_app`]],
+      undo: [['superuser', `REVOKE ${other} FROM certlab_app`]],
+      error: /unexpected memberships: certlab_app in /,
+    },
+    {
+      name: 'an extra attribute',
+      setup: [['superuser', 'ALTER ROLE certlab_app CREATEDB']],
+      undo: [['superuser', 'ALTER ROLE certlab_app NOCREATEDB']],
+      error: /unexpected attributes: certlab_app/,
+    },
+  ])('bootstrap.sql fails closed on $name', async ({ setup, undo, error }) => {
+    const run = async ([who, text]: Step) => {
+      if (who === 'owner') await asOwner.query(text);
+      else if (who === 'other') await adminDb.query(`SET ROLE ${other}; ${text}; RESET ROLE`);
+      else await adminDb.query(text);
+    };
+    for (const step of setup) await run(step);
+    try {
+      await expect(bootstrap()).rejects.toThrow(error);
+    } finally {
+      for (const step of undo) await run(step);
+    }
+    await bootstrap();
+  });
+});

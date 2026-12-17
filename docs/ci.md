@@ -12,7 +12,7 @@ See [Code review](code-review.md) for finding severity, review conversations, an
 | --------------------- | ------------------------------------------------------------------------- |
 | `Lint`                | `pnpm format:check` and `pnpm lint`                                       |
 | `Typecheck`           | `pnpm typecheck`                                                          |
-| `Test`                | `pnpm test`                                                               |
+| `Test`                | `pnpm --filter @certlab/api db:check` (migration drift) and `pnpm test`, with a `postgres:18.7` service for the database tests of `apps/api` |
 | `Build`               | `pnpm build`                                                              |
 | `Repository hygiene`  | `scripts/check-public-repo-hygiene.sh`                                    |
 | `Commit messages`     | commitlint over every commit of the pull request (pull requests only)     |

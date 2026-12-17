@@ -29,8 +29,10 @@ leaked=0
 
 # Case insensitive. An unredacted host name (also execute-api-fips) or API path ends in letters or
 # digits, a redacted one ends in ***. URL-encoded ids need no rule of their own: an id is letters and
-# digits, so it is never encoded, and the %2Fapis%2F path is covered here.
-if grep -Eiq '[a-z0-9]\.execute-api(-fips)?\.|(/|%2f)apis(/|%2f)[a-z0-9]' "$log_file"; then
+# digits, so it is never encoded, and the %2Fapis%2F path is covered here. The "ApiId" dimension of
+# the 5xx alarm can hold the id of a replaced API that the lookup below no longer returns, so its
+# value must be *** on both sides of a diff, whatever API exists now.
+if grep -Eiq '[a-z0-9]\.execute-api(-fips)?\.|(/|%2f)apis(/|%2f)[a-z0-9]|"apiid"[ ]*=[ ]*"[a-z0-9]|"apiid"[ ]*=[ ]*"[^"]*"[ ]*->[ ]*"[a-z0-9]' "$log_file"; then
   leaked=1
 fi
 

@@ -130,6 +130,21 @@ grep -Fq 'zzz999yyy8' <<<"$out" && fail 'replacement diff: the new value was not
 [[ "$(grep -c 'api_id = "\*\*\*" -> "\*\*\*"' <<<"$out")" -eq 2 ]] || fail 'replacement diff: both values must be redacted'
 grep -Fq '# forces replacement' <<<"$out" || fail 'replacement diff: the trailing comment changed'
 
+# 3b'. The 5xx alarm dimension, after the API was replaced: the old id is known to no lookup.
+dimension_diff="$(cat <<SAMPLE
+      ~ dimensions = {
+          ~ "ApiId" = "zzz999yyy8" -> "$id"
+            "Stage" = "\$default"
+        }
+      + "ApiId" = "zzz999yyy8"
+SAMPLE
+)"
+out="$(printf '%s\n' "$dimension_diff" | STAGE_API_IDS="" scripts/redact-terraform-output.sh)"
+assert_no_id "$out" 'alarm dimension'
+grep -Fq '~ "ApiId" = "***" -> "***"' <<<"$out" || fail 'alarm dimension: the replacement was not redacted as expected'
+grep -Fq '+ "ApiId" = "***"' <<<"$out" || fail 'alarm dimension: a single value was not redacted'
+grep -Fq '"Stage" = "$default"' <<<"$out" || fail 'alarm dimension: another dimension changed'
+
 # 3c. Case, the "elapsed" form, fips hosts, URL-encoded paths and provider errors in parentheses.
 upper_id="ABC123DEF4"
 forms="$(cat <<SAMPLE
@@ -213,12 +228,12 @@ if scripts/check-terraform-log-redaction.sh stage-certlab-api us-east-1 "$workdi
 scripts/check-terraform-log-redaction.sh stage-certlab-api us-east-1 "$workdir/missing.log" >/dev/null || fail 'the check failed when there is no log'
 
 # The check is case insensitive and knows fips hosts and encoded paths.
-for leak in "upper $(printf '%s' "$id" | tr 'a-z' 'A-Z') here" 'url https://zzz999yyy8.EXECUTE-API-FIPS.us-east-1.amazonaws.com/' 'arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fapis%2Fzzz999yyy8'; do
+for leak in "upper $(printf '%s' "$id" | tr 'a-z' 'A-Z') here" 'url https://zzz999yyy8.EXECUTE-API-FIPS.us-east-1.amazonaws.com/' 'arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fapis%2Fzzz999yyy8' '~ "ApiId" = "zzz999yyy8" -> "***"' '~ "ApiId" = "***" -> "qqq111www2"'; do
   printf '%s\n' "$leak" > "$workdir/leak-form.log"
   if scripts/check-terraform-log-redaction.sh stage-certlab-api us-east-1 "$workdir/leak-form.log" >"$workdir/check-out" 2>&1; then fail "the check passed on: $leak"; fi
   assert_no_id "$(cat "$workdir/check-out")" 'the check output'
 done
-printf 'redacted https://***.execute-api.us-east-1.amazonaws.com/ and /apis/*** and %%2Fapis%%2F***\n' > "$workdir/clean.log"
+printf 'redacted https://***.execute-api.us-east-1.amazonaws.com/ and /apis/*** and %%2Fapis%%2F*** and "ApiId" = "***" -> "***"\n' > "$workdir/clean.log"
 scripts/check-terraform-log-redaction.sh stage-certlab-api us-east-1 "$workdir/clean.log" >/dev/null || fail 'the check failed on a redacted log'
 
 # 7. mask-stage-api.sh hands the id to the next steps through GITHUB_ENV, and prints no id.

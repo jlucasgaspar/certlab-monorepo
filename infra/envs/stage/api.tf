@@ -15,6 +15,10 @@ locals {
   # does not exist yet. infra/envs/stage/tests/imports-known.tftest.hcl guards this.
   api_log_group_arn = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.api_name}"
 
+  # Runtime connection URL of the stage database, a SecureString that the maintainer creates (phase
+  # 1.4, LAB-52; docs/neon-stage-runbook.md#database-roles). Built from names for the same reason.
+  runtime_url_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter/certlab/stage/database/runtime-url"
+
   # Built by `pnpm --filter @certlab/api package:lambda` in the same workflow run, before the plan.
   # The zip is never committed. The path and its hash are not read when the configuration is only
   # validated, because they come from a variable (see lambda_package_path in variables.tf).
@@ -57,6 +61,16 @@ data "aws_iam_policy_document" "api_execution" {
     effect    = "Allow"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${local.api_log_group_arn}:*"]
+  }
+
+  # LAB-52. The function reads the runtime URL of the stage database and no other parameter. The
+  # parameter uses the AWS managed key aws/ssm, whose key policy lets principals of the account
+  # decrypt through SSM, so there is no kms:Decrypt here.
+  statement {
+    sid       = "ReadRuntimeDatabaseUrl"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.runtime_url_parameter_arn]
   }
 }
 
