@@ -287,7 +287,7 @@ Before public production and native store submission:
 ## 10. Observability
 
 - Phase 1.3 (delivered): structured JSON logs (pino) with request id, route, latency and status; CloudWatch Logs with 7-day retention in stage to keep cost down; throttling on the HTTP API stage. The user id joins the log line once authentication exists.
-- Phase 1.4: CloudWatch error alarms for the stage API, with an SNS topic and a private destination (deferred from 1.3, see [stage-api-deploy.md](stage-api-deploy.md#alarms-deferred-to-phase-14)).
+- Phase 1.4: CloudWatch error alarms for the stage API, to inspect in the console, with no notification (deferred from 1.3, see [stage-api-deploy.md](stage-api-deploy.md#error-alarms)).
 - Phase 3: API Gateway access logs, together with the production alarms. Stage keeps no access logs.
 - Phase 5: OpenTelemetry traces and metrics, dashboards (latency, error rate, sign-ups, lab completions), alerting, frontend error tracking.
 
