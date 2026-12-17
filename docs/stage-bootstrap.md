@@ -71,7 +71,7 @@ The read-only checks, recovery, exceptional root use and the periodic review are
    }
    ```
 
-2. Check it on a test parameter, before any real value is stored. `--query` filters only what the CLI prints, so a read of a real parameter would bring its value into the process if the deny were missing. Never run this check on a parameter that holds a secret.
+2. Check it on a test parameter, before any real value is stored. `--query` filters only what the CLI prints, so a read of a real parameter would bring its value into the process if the deny were missing. Read a parameter that holds a secret only in step 3, after this check passed.
    1. As `admin` with `certlab-stage-read-write` on `certlab-stage`, create `/certlab/stage/canary/read-profile-check` in **Systems Manager → Parameter Store**: tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, value `not-a-secret`, and the [standard tags](#naming-and-tags) with `managed-by = manual`.
    2. After a new sign-in of the read profile (`aws sso login --profile certlab-stage-read`), run this block. It works the same from bash, zsh and fish. It passes only when each read fails with an explicit deny on `kms:Decrypt`: a success, a `ParameterNotFound`, an empty path or another error fails it. It prints no value and no error text, because the error contains the key ARN:
 
@@ -95,6 +95,29 @@ The read-only checks, recovery, exceptional root use and the periodic review are
       Expect three `denied:` lines.
 
    3. Delete `/certlab/stage/canary/read-profile-check` in the console. The deny matches every parameter ARN, so the result holds for the parameters stored after it. The same calls without `--with-decryption` still list the metadata, so the read-only checks of the runbooks keep working.
+
+3. Check the real parameters once they exist ([Neon runbook](neon-stage-runbook.md#maintainer-procedure), step 3), only after step 2 passed and with a new sign-in of the read profile. The block reads them the same way and prints no value and no error text:
+
+   ```sh
+   sh -c '
+   for call in "get-parameter --name /certlab/stage/database/runtime-url" \
+       "get-parameter --name /certlab/stage/database/migration-url" \
+       "get-parameter-history --name /certlab/stage/database/runtime-url" \
+       "get-parameter-history --name /certlab/stage/database/migration-url" \
+       "get-parameters-by-path --path /certlab/stage/database --recursive"; do
+     if out="$(aws ssm $call --with-decryption --profile certlab-stage-read --region us-east-1 \
+         --query "length(@)" --output text 2>&1)"; then
+       echo "FAIL: ${call%% *} succeeded. Stop, and reset both role passwords in the Neon console."; exit 1
+     fi
+     printf %s "$out" | grep -q AccessDeniedException &&
+       printf %s "$out" | grep -q "kms:Decrypt" &&
+       printf %s "$out" | grep -q "explicit deny" ||
+       { echo "FAIL: ${call%% *} did not fail with an explicit deny on kms:Decrypt"; exit 1; }
+     echo "denied: ${call%% *}"
+   done'
+   ```
+
+   Expect five `denied:` lines. A success means the deny no longer applies and a value reached the process: treat both credentials as exposed.
 
 ## Budget
 
