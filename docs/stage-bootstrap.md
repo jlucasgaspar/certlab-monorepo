@@ -71,22 +71,30 @@ The read-only checks, recovery, exceptional root use and the periodic review are
    }
    ```
 
-2. Check it with the read profile, after a new sign-in (`aws sso login --profile certlab-stage-read`). Each query prints only a name or a version, never a value. Each command must fail with an access error and print nothing else. Record only that it failed, because the error can contain the key ARN:
+2. Check it on a test parameter, before any real value is stored. `--query` filters only what the CLI prints, so a read of a real parameter would bring its value into the process if the deny were missing. Never run this check on a parameter that holds a secret.
+   1. As `admin` with `certlab-stage-read-write` on `certlab-stage`, create `/certlab/stage/canary/read-profile-check` in **Systems Manager → Parameter Store**: tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, value `not-a-secret`, and the [standard tags](#naming-and-tags) with `managed-by = manual`.
+   2. After a new sign-in of the read profile (`aws sso login --profile certlab-stage-read`), run this block. It works the same from bash, zsh and fish. It passes only when each read fails with an explicit deny on `kms:Decrypt`: a success, a `ParameterNotFound`, an empty path or another error fails it. It prints no value and no error text, because the error contains the key ARN:
 
-   ```sh
-   aws ssm get-parameter --profile certlab-stage-read --region us-east-1 --with-decryption \
-     --name /certlab/stage/database/runtime-url --query Parameter.Name --output text
-   aws ssm get-parameter --profile certlab-stage-read --region us-east-1 --with-decryption \
-     --name /certlab/stage/database/migration-url --query Parameter.Name --output text
-   aws ssm get-parameter-history --profile certlab-stage-read --region us-east-1 --with-decryption \
-     --name /certlab/stage/database/runtime-url --query 'Parameters[].Version' --output text
-   aws ssm get-parameter-history --profile certlab-stage-read --region us-east-1 --with-decryption \
-     --name /certlab/stage/database/migration-url --query 'Parameters[].Version' --output text
-   aws ssm get-parameters-by-path --profile certlab-stage-read --region us-east-1 --with-decryption \
-     --path / --recursive --query 'Parameters[].Name' --output text
-   ```
+      ```sh
+      sh -c '
+      name=/certlab/stage/canary/read-profile-check
+      for call in "get-parameter --name $name" "get-parameter-history --name $name" \
+          "get-parameters-by-path --path /certlab/stage/canary --recursive"; do
+        if out="$(aws ssm $call --with-decryption --profile certlab-stage-read --region us-east-1 \
+            --query "length(@)" --output text 2>&1)"; then
+          echo "FAIL: ${call%% *} succeeded"; exit 1
+        fi
+        printf %s "$out" | grep -q AccessDeniedException &&
+          printf %s "$out" | grep -q "kms:Decrypt" &&
+          printf %s "$out" | grep -q "explicit deny" ||
+          { echo "FAIL: ${call%% *} did not fail with an explicit deny on kms:Decrypt"; exit 1; }
+        echo "denied: ${call%% *}"
+      done'
+      ```
 
-   The same calls without `--with-decryption` still list the metadata, so the read-only checks of the runbooks keep working.
+      Expect three `denied:` lines.
+
+   3. Delete `/certlab/stage/canary/read-profile-check` in the console. The deny matches every parameter ARN, so the result holds for the parameters stored after it. The same calls without `--with-decryption` still list the metadata, so the read-only checks of the runbooks keep working.
 
 ## Budget
 
