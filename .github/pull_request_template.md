@@ -25,6 +25,7 @@ Fixes LAB-NUMBER
 ## Checklist
 
 - [ ] The change is scoped to the Linear issue above; unrelated findings are reported separately
+- [ ] Labels name the kind of change and each affected area (see docs/code-review.md#open-the-pull-request)
 - [ ] No lint rule, test, type check or CI gate was weakened to make this pass
 - [ ] No secrets, personal paths or private identifiers were added
 - [ ] User-facing copy uses translation keys (`en` and `pt-BR`)
