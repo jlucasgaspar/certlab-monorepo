@@ -101,6 +101,60 @@ The OpenAPI 3.1 document is generated from the route definitions and the Zod sch
 
 The Lambda entry point does not serve them. The 404 documented on `GET /health` describes the Hono not-found behavior for any unknown route; `/health` itself never returns it.
 
+## Database
+
+The auth tables live in `src/auth/schema.ts` (Drizzle ORM, PostgreSQL) and their versioned SQL in `migrations/`, which `drizzle-kit generate` writes. They follow [docs/auth-contract.md](../../docs/auth-contract.md). The app does not connect to a database yet.
+
+| Table | Holds |
+| --- | --- |
+| `user`, `session`, `account`, `verification` | The Better Auth 1.7.30 core schema, as its Drizzle generator writes it for PostgreSQL |
+| `rate_limit` | The Better Auth limiter counters (`rateLimit` model): `key`, `count`, `last_request` (epoch milliseconds) |
+| `stage_invite` | The stage admission invites: lower-cased `email`, `token_hash` (lower-case hex SHA-256 of the token), `expires_at`, `consumed_at` (empty until used) and `created_at`. The token itself is never stored |
+
+The TypeScript names are the Better Auth model and field names (`rateLimit.lastRequest`), which the Drizzle adapter resolves; the SQL names are their snake_case form (`rate_limit.last_request`). The schema uses standard PostgreSQL only: `gen_random_uuid()` is built in since PostgreSQL 13, and no extension is needed.
+
+Primary keys, unique columns (`user.email`, `session.token`, `rate_limit.key`, `stage_invite.token_hash`) and foreign keys (`session.user_id` and `account.user_id` to `user.id`, `ON DELETE CASCADE`) are constraints. `stage_invite` also checks that `email` equals `lower(btrim(email))`, that `token_hash` is 64 lower-case hex characters, and that `expires_at` is after `created_at`. Every other index serves one access pattern:
+
+| Index | Access pattern |
+| --- | --- |
+| `session_userId_idx` on `session(user_id)` | Listing and revoking the sessions of a user (password reset, account deletion), and the cascade from `user` |
+| `account_userId_idx` on `account(user_id)` | Reading the accounts of a user (credential account on sign-in, reset and deletion, password update), and the cascade from `user` |
+| `verification_identifier_idx` on `verification(identifier)` | Finding, consuming and deleting a verification value, such as a reset token, by its identifier |
+
+Add an index only with the query it serves, in the schema comment and in this table.
+
+### Change the schema
+
+1. Edit `src/auth/schema.ts`.
+2. Run `pnpm --filter @certlab/api db:generate` and commit the new file under `migrations/` with the schema change. Never edit a migration that is already on `main`.
+3. `pnpm --filter @certlab/api db:check` fails while the schema has a change that no migration holds. It runs `drizzle-kit check` and generates into a temporary copy of `migrations/`; it never connects to a database. It compares the schema with the snapshots in `migrations/meta/`, not with the SQL; `test/migration-sql.database.test.ts` checks the SQL (see [Database tests](#database-tests)). The `Test` job of CI runs both.
+
+Migrations hold only statements that run inside a transaction, because the drizzle-orm migrator applies all pending ones in a single transaction and records them in `drizzle.__drizzle_migrations`. Applying them in stage is LAB-53.
+
+### Database tests
+
+`test/auth-schema.database.test.ts` applies the migrations to a new, empty database with the `drizzle-orm/node-postgres` migrator, checks the tables, columns, constraints and indexes in the catalog, runs the migrator again and checks that nothing changes, and exercises the `stage_invite` constraints, the unique keys and the cascades. `test/migration-sql.database.test.ts` builds one empty database from the committed SQL and another one from `src/auth/schema.ts` (`pushSchema` of `drizzle-kit/api`), and fails when their catalogs differ in tables (persistence, such as `UNLOGGED`, and row-level security), columns (full type with modifiers such as a timestamp precision, nullability, default, whether the column is generated, effective collation), constraint definitions (CHECK expressions included), index definitions, user triggers or rules, so a change to the SQL alone is caught too. Both run when `CERTLAB_TEST_DATABASE_URL` is set, in the form `postgres://user[:password]@<loopback host>[:port]/database` with no query string (any other host or form is refused); locally, without it, it is skipped. In CI (`CI=true`) it always runs, so a missing URL fails the job instead of skipping the tests. It creates a database with a random name on that server and drops it at the end. The `Test` job of CI provides a `postgres:18.7` service, published only on the loopback interface of the runner. Locally, with Docker, this command (it works the same from bash, zsh and fish) waits up to 30 s until PostgreSQL accepts TCP connections inside the container, which the temporary server of the image's first start does not. It runs the tests only then, reports a timeout, removes the container in both cases and exits with the status of the tests (1 on a timeout):
+
+```sh
+sh -c '
+docker run -d --rm --name certlab-pg18 -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54318:5432 postgres:18.7 >/dev/null || exit 1
+ready=no
+for i in $(seq 30); do
+  docker exec certlab-pg18 pg_isready -q -h 127.0.0.1 -U postgres && { ready=yes; break; }
+  sleep 1
+done
+if [ "$ready" = yes ]; then
+  CERTLAB_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:54318/postgres pnpm --filter @certlab/api test
+  status=$?
+else
+  echo "PostgreSQL did not accept connections within 30 s." >&2
+  status=1
+fi
+docker rm -f certlab-pg18 >/dev/null
+exit "$status"
+'
+```
+
 ## Test and build
 
 ```sh
