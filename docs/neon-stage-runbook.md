@@ -85,18 +85,11 @@ Do not take screenshots of connection dialogs. If a screenshot is useful, crop o
 
 ## Handoff to phase 1.4
 
-Phase 1.4 defines schema, roles and consumers. Until then this project only has the owner role and no schema.
+LAB-52 delivered this handoff; the roles, grants and parameters in force are in [Database roles](#database-roles). The rules that stay:
 
-- Create two roles: `certlab_app` for the runtime and `certlab_migrator` for migrations. Define grants from the access patterns of phase 1.4.
-- Store each connection URL in SSM Parameter Store as a `SecureString`:
-  - `/certlab/stage/database/runtime-url`: pooled URL of `certlab_app`.
-  - `/certlab/stage/database/migration-url`: direct URL of `certlab_migrator`.
-- The stage Lambda reads only `runtime-url`. The migration workflow, authenticated by OIDC, reads only `migration-url`. Give each its own IAM permission.
-- Do not copy these URLs to GitHub secrets.
-- Replace the initial owner credentials once the roles exist and are verified.
+- Two roles: `certlab_app` for the runtime (pooled endpoint) and `certlab_migrator` for migrations (direct endpoint).
+- Each URL lives in its own SSM `SecureString`: `/certlab/stage/database/runtime-url` and `/certlab/stage/database/migration-url`. Each consumer reads only its own, and neither goes to GitHub secrets.
 - If Terraform ever provisions these values, use Terraform 1.11 or later with `value_wo` fed by an ephemeral input ([Neon and secrets](stage-bootstrap.md#neon-and-secrets)).
-
-LAB-52 implements this handoff: see [Database roles](#database-roles).
 
 ## Database roles
 
@@ -152,14 +145,14 @@ Run these steps in this order. Steps 1 to 3 touch only Neon and SSM and can happ
    - CI role `stage-certlab-ci-deploy`: render the document from the head of the pull request and apply it as [Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator) describes. It adds `ReadMigrationDatabaseUrl`.
    - Execution role `stage-certlab-api`, inline policy `stage-certlab-api`: replace it with the document in [Execution role and bootstrap](stage-api-deploy.md#execution-role-and-bootstrap). It adds `ReadRuntimeDatabaseUrl`.
 
-   Then merge at once. Between this console change and the merge, no other pull request merges: its push run would plan the old documents as an update of console-managed IAM, and the [deletion guard](stage-api-deploy.md#deletion-guard) would fail it. A pull request that also changes the CI policy, such as LAB-50, merges first with its own console window; this pull request is then updated from `main`, and its document is rendered again from the updated head.
+   Then merge at once. Between this console change and the merge, no other pull request merges: its push run would plan the old documents as an update of console-managed IAM, and the [deletion guard](stage-api-deploy.md#deletion-guard) would fail it. If another pull request also changes the CI policy, it merges first with its own console window; render this document again from the updated head.
 5. **Confirm the push run.** The `Stage Terraform` run of the merge must pass the plan guard with `no-op` for the two policies.
 6. **Verify each consumer**, with the evidence below.
 7. **Replace the owner credentials.** Remove the owner connection strings from the local `.env` and any other local copy, reset the owner password in the Neon console, and keep the new one only in the password manager. Record the date of the reset, not the password.
 
 ### Hand-offs
 
-- **LAB-53** runs `grants.sql` and then `verify-grants.sql` as `certlab_migrator` in the [migration step](stage-api-deploy.md#migrations), right after the migrator and before the second tip check, and fails the run when either fails or a check is false. `grants.sql` names the tables, so it fails before the first migration; the table evidence below comes from the first authorized run that migrates, or from the two parts of [Migration evidence](stage-api-deploy.md#migration-evidence) when that run did not pass `verify-grants.sql`.
+- **Migration step.** It runs `grants.sql` and then `verify-grants.sql` as `certlab_migrator` right after the migrator ([Migrations](stage-api-deploy.md#migrations)) and fails the run when either fails or a check is false. The table evidence comes from that run ([Migration evidence](stage-api-deploy.md#migration-evidence)).
 - **LAB-54** reads `runtime-url` in the Lambda. Its maintainer command issues invites, which `certlab_app` cannot do. The Neon owner can: it is a member of `neon_superuser`, which holds `pg_write_all_data`, so it writes `stage_invite` without a grant even though `certlab_migrator` owns it. LAB-54 decided that the command uses the owner credential. After step 7 the maintainer takes the new owner password from the password manager for each invite run and passes the direct URL, with TLS required, to that one command as [Stage invites](../apps/api/README.md#stage-invites) shows: read at a prompt without echo, never typed on the command line, so neither a local file nor the shell history keeps it.
 - **Tests.** `apps/api/test/db-roles.database.test.ts` checks the four files in a disposable PostgreSQL with the real migrations: the owner without superuser runs the bootstrap, a password reset and `enable-login.sql` follow, `certlab_migrator` applies the migrations with the Drizzle migrator and runs the grants, `verify-grants.sql` passes, each role tries what it may and may not do, and `bootstrap.sql` fails closed on an extra attribute, membership, grant or owned object. It runs in `pnpm test` with the PostgreSQL service of the CI `Test` job, where a missing database URL fails it ([Database tests](../apps/api/README.md#database-tests)).
 

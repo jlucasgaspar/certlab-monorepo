@@ -23,6 +23,8 @@ OAuth credentials are stored by each client outside the repository. Never place 
 
 Use local instruction files only for details that do not apply to an unaffiliated contributor, such as private team identifiers or maintainer-specific permissions.
 
+Portable agent guidance lives in five root folders: `rules/`, `commands/`, `skills/`, `hooks/` and `agents/`. Each one has a `CONTEXT.md`. They hold only what an unaffiliated contributor can use: no private paths, accounts, tokens or client-specific permissions. A maintainer who wants a client to load a shared skill links or copies it into that client's own skill folder, which stays outside the repository.
+
 ## Verification
 
 Run the repository hygiene check before committing agent or maintainer configuration:
@@ -50,7 +52,7 @@ No permanent local profile exists for a `read-write` permission set, the managem
 
 The profile uses one `sso-session` named `certlab`, in `us-east-1`, defined in the private `~/.aws/config`. Create it with `aws configure sso --no-browser`, open the printed URL in the dedicated Certlab browser profile, sign in as `admin` and choose the `certlab-stage-read` role. Use `aws sso login --profile certlab-stage-read --no-browser` to sign in and to renew an expired session, always opening the printed URL in the Certlab browser profile, and `aws sso logout` to sign out.
 
-If the profile signs in as any identity other than `admin` (for example one created before LAB-47 with the tech lead user and `CertlabReadOnly`), recreate it, keeping the name, from a clean session:
+If the profile signs in as any identity other than `admin`, recreate it, keeping the name, from a clean session:
 
 1. Run `aws sso logout`. It signs out every SSO profile on the machine, not only this one, and the cached token of the old user would otherwise be reused by the shared `certlab` session.
 2. Delete the old `certlab-stage-read` profile from `~/.aws/config` and run `aws configure sso --no-browser` with the `certlab` session. Open the printed URL in the dedicated Certlab browser profile, so the authorization uses `admin`.

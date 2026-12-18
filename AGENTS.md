@@ -6,6 +6,23 @@ Certlab is a gamified, mobile-first learning platform for technical certificatio
 
 See `README.md` for setup and commands, `docs/vision.md` for the product vision, `docs/design.md` for the architecture, and `docs/roadmap.md` for the delivery plan.
 
+## Where to find agent guidance
+
+| Folder | What it holds |
+| --- | --- |
+| [`rules/`](rules/CONTEXT.md) | Short always-on rules: Markdown writing and review comments |
+| [`commands/`](commands/CONTEXT.md) | Procedures to run on request, such as `prepare-ticket.md` before any new issue |
+| [`skills/`](skills/CONTEXT.md) | The CertLab skills of every role |
+| [`hooks/`](hooks/CONTEXT.md) | Portable agent-client hooks (none yet; Git hooks are in `lefthook.yml`) |
+| [`agents/`](agents/CONTEXT.md) | Guidance per role: PM, Designer, Dev, Reviewer and QA |
+
+Each folder of `docs/`, `apps/` and `packages/`, and each code folder under `src/`, has a short `CONTEXT.md` that says what it is for.
+
+## Writing Markdown
+
+- Use the `i-have-adhd` skill ([`skills/i-have-adhd`](skills/i-have-adhd/SKILL.md)) whenever you write or rewrite any Markdown file of the monorepo, inside or outside `docs/`. See [`rules/markdown.md`](rules/markdown.md).
+- Keep documentation at the MVP minimum. Document an exception case only when it has a concrete impact on the acceptance criteria, on a contract in force, or a material risk such as security, data or recovery.
+
 ## Setup and commands
 
 - Prerequisites: Node.js 26 (see `.nvmrc`), pnpm (version pinned by the `packageManager` field), and [gitleaks](https://github.com/gitleaks/gitleaks) on your `PATH`. See `docs/git-hooks.md`.
@@ -49,6 +66,7 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 - Give each implementation issue one primary deliverable, explicit in-scope and out-of-scope boundaries, verifiable acceptance criteria, expected validation, and direct references.
 - When an issue references a broad roadmap item, design section, or ADR, state the exact subset that applies.
 - Do not invent a missing product or architecture decision. Resolve it first or create a focused discovery issue.
+- Before creating an issue, the PM runs [`commands/prepare-ticket.md`](commands/prepare-ticket.md): a `grill-me` interview with the maintainer about scope and acceptance criteria, with the decisions recorded in Linear.
 - End each roadmap phase or numbered workstream with a wrap-up issue that follows the consolidation rules in `docs/issue-writing-standard.md`.
 
 ## Project history in Linear
@@ -65,6 +83,13 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 - Every pull request links its Linear issue and carries the issue key in the title. Example: `build: scaffold pnpm and Turborepo monorepo (LAB-8)`.
 - The PR body states the Linear relation explicitly, separate from commit references: `Fixes LAB-123` in the final PR that delivers every acceptance criterion and external step, and `Contributes to LAB-123` in a partial PR. Never use `Refs:` in a PR body. `Refs:` stays a commit-body reference and does not decide whether the issue closes. See `docs/linear-pr-linking.md`.
 - Merge with a merge commit, which keeps the branch history. Every commit on the branch must be a valid Conventional Commit, because none is rewritten on merge; keep the branch history clean (no `wip` commits).
+
+## Pull requests and code review
+
+- Follow [`docs/code-review.md`](docs/code-review.md). In short: run the checks and the Claude Code `simplify` skill before opening the pull request, open it ready for review, and send the reviewer the link and the full head SHA right away.
+- In fix rounds, change only what the findings ask and list other findings apart for a later decision ([`code-review-fix-scope`](skills/code-review-fix-scope/SKILL.md)).
+- A pull request has at most three review rounds. If findings remain after the third, the PM takes them to the maintainer, who decides how to continue before another round.
+- Reviewer and author write every GitHub review comment with `i-have-adhd` ([`rules/review-comments.md`](rules/review-comments.md)).
 
 ## Code conventions
 

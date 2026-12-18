@@ -7,7 +7,6 @@ Certlab is a public repository on a personal GitHub account. Anyone can read it,
 - The maintainer (`@jlucasgaspar`) has admin access. `@certlab-adm` is a second account controlled by the same maintainer, with the `write` role, the lowest role whose approval counts for the Code Owner rule. It has no admin access and is not a bypass actor. Named exception, reviewed by 2027-03-01: write access is the lowest role whose approval counts, and it lets the account change a workflow on a branch, so it sits inside the trust boundary of the repository secrets. The remaining workflows do not require repository-level secrets; the stage AWS and Terraform secrets live in the Environment `stage`, which accepts `main` only. Each account uses its own authentication protected by 2FA or a passkey and never shares a session or token with the other. There are no other collaborators, no pending invitations and no deploy keys.
 - Treat anyone with write access as able to use the repository secrets, because they can change a workflow on a branch. Grant write access only by named exception, with a justification and a review date, and record it here.
 - Review the installed GitHub Apps and other integrations under **Settings → Integrations**. Each one must be limited to this repository and to the permissions it needs. Remove the ones that are not used.
-- The maintainer reviewed the installed GitHub Apps and integrations on 2026-11-27 and confirmed they are limited to this repository.
 - Agents authenticate with the maintainer's credentials. They never merge, never approve pull requests and never use `@certlab-adm`.
 
 ## Review of changes to `main`
@@ -23,15 +22,13 @@ Settings:
 - Merge commits only, no force pushes and no branch deletion.
 - No bypass actor: not the repository admin role, not either maintainer account, no GitHub App and no workflow.
 
-The bypass actor was removed on 2026-12-01, after a controlled pull request showed that the approval of `@certlab-adm` counts as a Code Owner approval and that a content-changing push dismisses it. The ruleset has no bypass actor. The reverse direction (`@certlab-adm` as author, `@jlucasgaspar` as approver) is covered by the same `CODEOWNERS` rules and was not exercised with a pull request, because `@certlab-adm` does not open routine pull requests.
+The evidence that removed the bypass actor, and the earlier bypass period, are archived in Linear (LAB-68; see [where to find it](../README.md#project-history-and-archived-records)).
 
 ### Review model: two maintainer accounts
 
 GitHub does not let an author approve their own pull request. Each pull request is therefore approved by the other Code Owner account: a pull request opened by `@jlucasgaspar` needs the approval of `@certlab-adm`, and the reverse. Routine pull requests are opened by `@jlucasgaspar`, and `@certlab-adm` reviews and approves them in a separate session. Only the maintainer merges.
 
 Both accounts belong to the same maintainer. This separates duties and prevents merging by accident without a review, but it is **not** an independent review by a second person. The control from [ADR-0008](adr/0008-ai-first-guardrails.md) that a human other than the author approves every change is met only in that operational sense. Bring in a second person as a reviewer when the project has one.
-
-History: from 2026-11-27 until the phase 1.2 wrap-up, the repository admin role was a bypass actor in `pull_request` mode, because the sole maintainer was the only Code Owner. That bypass was removed on 2026-12-01 and is no longer accepted or available.
 
 Rules:
 

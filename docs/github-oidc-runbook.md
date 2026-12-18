@@ -4,6 +4,14 @@ GitHub Actions reaches AWS through OpenID Connect. A trusted workflow exchanges 
 
 The repository is public. This page uses placeholders such as `<account-id>` and `<state-bucket>`. Never replace them in the repository, in an issue or in a pull request.
 
+| I need to… | Go to |
+|---|---|
+| Add an AWS permission for a new resource | [Expanding the permissions](#expanding-the-permissions) |
+| Apply a changed CI policy | [Generate the policy documents](#generate-the-policy-documents), then [Apply a policy change in the console](#apply-a-policy-change-in-the-console-administrator) |
+| Check that the console matches the code | [Verify the policy in the console](#verify-the-policy-in-the-console) |
+| Recover a lost provider or CI role | [Recreate the federation](#recreate-the-federation-administrator-recovery) |
+| Fix `Assume the CI role` | [Trust](#trust) and [Private values in GitHub](#private-values-in-github) |
+
 ## What exists
 
 | Piece | Where | Purpose |
@@ -119,34 +127,22 @@ Before a pull request adds a resource, check in the pinned provider code the rea
 
 #### Condition keys
 
-A condition key that an action does not support restricts nothing and can deny the call. Before a statement adds a condition, check the action in the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/reference.html), on the pages for [API Gateway V2](https://docs.aws.amazon.com/service-authorization/latest/reference/list_apigatewayv2.html), [API Gateway](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonapigatewaymanagement.html), [Lambda](https://docs.aws.amazon.com/service-authorization/latest/reference/list_lambda.html), [CloudWatch Logs](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatchlogs.html), [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html) and [ACM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awscertificatemanager.html). The matrix above records the conditions in force. The per-action research behind them is archived in Linear (LAB-33 and LAB-37; see [where to find it](../README.md#project-history-and-archived-records)).
+A condition key that an action does not support restricts nothing and can deny the call. Before a statement adds a condition, check the action in the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/reference.html). The matrix above records the conditions in force; the per-action research behind them is archived in Linear (LAB-33 and LAB-37; see [where to find it](../README.md#project-history-and-archived-records)).
 
-For API Gateway, no statement uses a tag condition, for these reasons:
-
-- A `POST` that creates an HTTP API, stage, route or integration has no resource ID before it succeeds, so an ARN with an ID cannot name it in advance.
-- The pages list `aws:ResourceTag` on the child types (stage, route, integration), but do not say that a child inherits the tags of its API. A condition that relies on inheritance could deny every call, so the contract does not depend on it.
-- The reference defines no tag resource type for the `/tags/*` paths, and it does not list a Stage or tags resource type for `apigateway:PUT`, so tag conditions on those calls are unclear.
-- The scope is therefore the paths `/apis`, `/apis/*` and `/tags/*` in `us-east-1`. The residual effect is that the CI role can write any HTTP or WebSocket API (API Gateway v2) of the account in that Region. In `certlab-stage` the stage API is the only one, and tag conditions can be added later if another one appears and a plan and apply prove them in practice.
+No API Gateway statement uses a tag condition: a create has no resource ID yet, and the reference does not document tag inheritance or a tag resource type for `/tags/*`. The residual effect is that the CI role can write any API Gateway v2 API in `us-east-1` of `certlab-stage`, where the stage API is the only one.
 
 #### Stage tags on create
 
-`CreateStage` is allowed by `WriteHttpApi`, but the call carries the provider default tags, and API Gateway authorizes them as the named action `apigateway:TagResource` on `/apis/<api-id>/stages`. Without `TagHttpApiStageOnCreate`, creating the `$default` stage fails with `AccessDenied` (observed in LAB-33).
-
-- The Service Authorization Reference does not list `apigateway:TagResource` (it maps tagging to HTTP verbs), so IAM policy validation may warn that the action is unknown. That warning is expected.
-- Scope: only `apigateway:TagResource`, only on `/apis/*/stages` in `us-east-1`. The wildcard keeps the API ID out of this public repository ([stage-api-deploy.md](stage-api-deploy.md) masks and redacts it), and a replaced API gets a new ID. No `UntagResource`.
-- It covers creating the stage only. A later tag change on the existing stage targets `/apis/<api-id>/stages/$default`, which this scope does not match. That case is not granted in advance: if a plan shows a tag update on the stage and the apply is denied, a new pull request follows the same rule.
-- Removing the tags from the stage is not an option: the provider `default_tags` put the [standard tags](stage-bootstrap.md#naming-and-tags) on every taggable resource.
+API Gateway authorizes the default tags of `CreateStage` as the named action `apigateway:TagResource` on `/apis/<api-id>/stages`, which the reference does not list (IAM validation may warn; that is expected). `TagHttpApiStageOnCreate` grants only that action on `/apis/*/stages`, with no `UntagResource`. A later tag change on the existing stage targets `/apis/<api-id>/stages/$default`, outside this scope: if an apply is denied, follow the rule for read actions discovered later.
 
 #### Custom domain on create
 
-**Residual scope.** `CreateDomainName` is a `POST` on the `/domainnames` collection, and the host name is in the request body, so no ARN limits it to `api.stage.certlab.app`. `CreateApiDomain` requires a regional endpoint and `TLS_1_2`, and denies a request without either key. A new domain name also needs an ACM certificate for that name in the account, and the CI role can request one only for `api.stage.certlab.app`. The CI role cannot list domain names (no `GET` on the collection) and cannot delete any. If a request key turns out absent from the call, the apply fails before the domain exists, and a follow-up pull request adjusts it.
+`CreateDomainName` is a `POST` on the `/domainnames` collection with the host name in the body, so no ARN limits it to `api.stage.certlab.app`. The residual scope is bounded:
 
-Granted in advance, because each failed apply costs a pull request, a console change and a merge:
-
-- **`apigateway:AddCertificateToDomain`.** The operation table of API Gateway V2 lists it for `CreateDomainName` and `UpdateDomainName`. The page describes it as an extra control for mTLS certificates, and this domain uses no mTLS, so the call may not evaluate it. Scoped to this domain and the `/domainnames` collection.
-- **`apigateway:PUT`.** The same operation table lists it for `CreateDomainName`. Same scope.
-- **`apigateway:TagResource`.** The provider sends its default tags with `CreateDomainName`. In LAB-33, `CreateStage` with tags was authorized as this named action, which the reference does not list (see [Stage tags on create](#stage-tags-on-create)). The same may apply here. Scoped to this domain and the `/domainnames` collection, with no `UntagResource`.
-- If an apply is still denied, the rule for an `AccessDenied` during the apply applies: stop, open a pull request with that one action, and check the next plan.
+- `CreateApiDomain` requires a regional endpoint and `TLS_1_2` and denies a request without either key.
+- A new domain needs an ACM certificate for that name, and the CI role can request one only for `api.stage.certlab.app`. It cannot list or delete domain names.
+- `apigateway:AddCertificateToDomain`, `apigateway:PUT` and `apigateway:TagResource` are granted in advance, scoped to this domain and the collection, because the operation table lists them for `CreateDomainName`.
+- If an apply is still denied, stop, open a pull request with that one action, and check the next plan.
 
 #### Wildcard and path-scope justification
 
@@ -316,7 +312,3 @@ removed {
 ```
 
 The push run of that merge fails at the deletion guard, because `forget` is allowed only on manual dispatch. A `Stage Terraform` dispatch without apply shows the plan for review, and the next dispatch with apply drops them from the state and leaves them in AWS (see [Forget a resource](stage-api-deploy.md#forget-a-resource)). Deleting them for real is a separate decision: the administrator removes them in the console, and every workflow loses AWS access.
-
-## Phase 1.3 deploy contract
-
-Phase 1.3 extends `Stage Terraform` without changing the identity rules: pull requests never receive AWS credentials and never declare `environment: stage`, the `stage` environment runs only from `main`, and the CI role cannot change its own trust or policy. The full contract (artifact, deletion guard, automatic deploy, rollback, domain, HTTP contract) is in [stage-api-deploy.md](stage-api-deploy.md), and the IAM matrix is in [Phase 1.3 permission matrix](#phase-13-permission-matrix).

@@ -1,106 +1,123 @@
 # Code review
 
-Complete the review locally on the exact PR head. Require evidence for each acceptance criterion and each materially risky path touched by the change. Put confirmed blockers in GitHub review conversations on the relevant lines or files. Keep optional suggestions and the overall verdict in the review summary.
+Review each pull request locally on its exact head SHA, block only on what matters for the MVP, and keep every finding and reply in GitHub review conversations.
+
+**Rules at a glance**
+
+1. Block only when a finding has a concrete impact on the acceptance criteria, on a contract in force, or a material risk such as security, data or recovery ([What blocks a pull request](#what-blocks-a-pull-request)).
+2. Every blocker says how to fix it, where, and how to prove it ([Post the review on GitHub](#post-the-review-on-github)).
+3. The author changes only what the findings ask ([Fix rounds](#fix-rounds)).
+4. At most three review rounds per pull request before the maintainer decides ([Fix rounds](#fix-rounds)).
+5. Reviewer and author write every review comment with the `i-have-adhd` skill ([Write comments that are easy to act on](#write-comments-that-are-easy-to-act-on)).
+
+## What blocks a pull request
+
+A finding blocks only when it has one of these impacts:
+
+- **Acceptance.** An acceptance criterion of the Linear issue is not met or not proven.
+- **Contract in force.** An API, data, deploy or procedure contract changes or breaks without its document and callers.
+- **Material risk.** A plausible scenario harms security, privacy, data or the ability to deploy, diagnose or recover.
+
+Use the same test for documentation. Missing or outdated documentation blocks only when it breaks one of those three, for example a runbook step that no longer matches the script. Ask for an exception case in a document only when it has that kind of impact. Everything else, including style, wording, hypothetical scenarios and "nice to have" detail, is an optional suggestion in the review summary.
 
 ## Review locally
 
-Start each review in a fresh session, including a re-review after a new push. Give the session the PR link, base and head SHAs, the current scope and acceptance criteria, and this guide. Keep earlier chats, findings, verdicts, and automated reviews out of the first pass. Record independent findings and questions before comparing them with earlier feedback and CI results.
+Start each review, including a re-review after a new push, in a fresh session. Give it the PR link, the base and head SHAs, the scope and acceptance criteria, and this guide. Record your own findings before you compare them with earlier feedback, CI and automated reviews.
 
-1. Read the Linear issue and the current scope in the PR description. Inspect the merge-base diff in a clean local checkout at the recorded head SHA. Use the [architecture](design.md), [accepted decisions](adr/README.md), and [repository security rules](repository-security.md) as references.
-2. Trace the changed behavior from its normal entry point to each affected caller, stored record, or external response. Check supported inputs, boundary cases, compatibility with existing data and clients, and failures at each step that can leave partial state.
-3. Make a separate pass over the risk areas below. Inspect the relevant assertions and fixtures as well as the implementation. For each material path, identify what proves it works and which behavior would fail if the change were wrong.
-4. Run the local checks that exercise those paths. Use disposable fixtures for database tests and local or mocked checks for infrastructure. Inspect the CI and automated review results for the same SHA. Report which checks ran, which passed, and which evidence is still missing.
-
-### Risk areas
+1. Read the Linear issue and the PR description. Inspect the merge-base diff in a clean checkout at the head SHA. Use the [architecture](design.md), [accepted decisions](adr/README.md) and [repository security rules](repository-security.md) as references.
+2. Trace the changed behavior from its entry point to each affected caller, stored record or external response, including failures that can leave partial state.
+3. Check the risk areas below that the change touches, and what proves each material path works.
+4. Run the local checks that exercise those paths (disposable databases, local or mocked infrastructure). Inspect CI and the automated review for the same SHA. Say which checks ran, passed, and which evidence is missing.
 
 | Area | Verify when affected |
 | --- | --- |
-| API and shared contracts | Callers handling success and error responses, status codes, headers, validation at boundaries, and clients using the previous contract. |
-| Auth, permissions, and privacy | Authorization at the entry point, isolation between users, the effective scope of database or IAM grants, and sensitive values in responses, errors, or logs. |
-| Data and migrations | How existing records are handled, who can read and write, transaction boundaries, what persists after a partial failure, and what happens on retry or concurrent runs. |
-| Deploys, infrastructure, and CI | The actual plan and apply sequence, destructive changes, least-privilege permissions, skipped or stale checks, and the documented recovery procedure. |
-| Tests and runbooks | The path the test really executes, whether the assertions catch the regression, whether a skip can look like success, and whether the commands and expected results match the implementation. |
+| API and shared contracts | Success and error responses, status codes, headers, validation, clients of the previous contract |
+| Auth, permissions and privacy | Authorization at the entry point, user isolation, the real scope of database or IAM grants, sensitive values in responses or logs |
+| Data and migrations | Existing records, who reads and writes, transactions, partial failure, retry and concurrent runs |
+| Deploys, infrastructure and CI | The real plan and apply sequence, destructive changes, least privilege, skipped or stale checks, the recovery procedure |
+| Tests and runbooks | What the test really executes, whether it catches the regression, whether a skip looks like success, whether commands and results match the code |
+
+Green CI and an automated verdict are supporting evidence, not a verdict. A confirmed defect with material impact needs a fix even when every test passes.
 
 ### Review verdict
 
-- **Corrections required** when a confirmed finding requires a fix. Explain the scenario, the violated requirement or assumption, and the effect.
-- **Evidence required** when a material risk or acceptance criterion remains unverified. State exactly what would establish it and who can supply that evidence. Keep a review thread open when the gap maps to a changed line or file.
-- **Local review complete** when the acceptance criteria and material risks are accounted for, the relevant local checks passed, and blockers are closed for the reviewed SHA. Report CI, automated review, and post-deploy validation separately.
-
-An automated verdict and green CI are supporting evidence. Inspect the paths the checks cover before recording a verdict. A confirmed defect with material impact requires a fix even when every current test passes. Keep speculative findings and style preferences out of blocking conversations.
+- **Correções necessárias** (corrections required): a confirmed blocker needs a fix.
+- **Evidência pendente** (evidence required): a material risk or criterion is unproven. Say what proves it and who can supply it.
+- **Revisão local concluída** (local review complete): criteria and material risks are covered, the relevant checks passed, and no blocker is open on the reviewed SHA. Report CI, automated review and post-deploy validation separately.
 
 ## Finding severity
 
-| Severity     | Treatment                                                           | Example                                                                  |
-| ------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 🔴 **Critical** (Crítica) | Blocks the merge.                                                   | Broken authorization exposes accounts, or a migration can destroy data.  |
-| 🟠 **High** (Alta) | Blocks the merge.                                                   | A regression breaks an existing API contract or a required workflow.     |
-| 🟡 **Medium** (Média) | Blocks when it affects acceptance criteria or creates material risk. | An omitted restart case can leave a migration only partly applied.       |
-| 🔵 **Low** (Baixa) | Optional. Include it in the summary if it is worth mentioning.        | A clearer name would make an already correct condition easier to read.    |
+| Severity | Treatment | Example |
+| --- | --- | --- |
+| 🔴 **Critical** (Crítica) | Blocks the merge | Broken authorization exposes accounts, or a migration can destroy data |
+| 🟠 **High** (Alta) | Blocks the merge | A regression breaks an API contract or a required workflow |
+| 🟡 **Medium** (Média) | Blocks only with an impact from [What blocks a pull request](#what-blocks-a-pull-request); say which | An omitted restart case can leave a migration partly applied |
+| 🔵 **Low** (Baixa) | Optional suggestion in the summary | A clearer name for an already correct condition |
 
-Every finding that requires a fix is blocking. Explain the impact when a Medium finding blocks. Keep formatting and other mechanical checks in [CI](ci.md).
+Keep formatting and other mechanical checks in [CI](ci.md).
 
 ## Merge risk score
 
-Each review round scores risk twice on the same scale: once for the whole PR and once for each finding. A higher score means a higher risk. The score never replaces the severity: severity decides whether a finding blocks, and the score explains how much damage the scenario can cause.
+Each round scores the whole PR and each finding on the same scale. Severity decides whether a finding blocks; the score says how much damage its scenario can cause.
 
-- **PR risk** covers the whole delivery at the reviewed SHA, including scenarios that come from the interaction between changes. Use the highest score among the identified scenarios and name the scenario that sets it.
-- **Finding risk** scores the scenario the finding describes if it stays unfixed.
+- **PR risk:** the highest score among the scenarios at the reviewed SHA. Name the scenario that sets it.
+- **Finding risk:** the scenario of the finding if it stays unfixed.
 
-Estimate the likelihood that a failure scenario causes harm in the affected environment and its impact if it happens. Cross both levels in the matrix adapted from [NIST SP 800-30 Rev. 1, Appendix I, table I-2](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-30r1.pdf#page=86).
+Cross the likelihood of harm with its impact, using the matrix adapted from [NIST SP 800-30 Rev. 1, table I-2](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-30r1.pdf#page=86):
 
 | Likelihood ↓ / Impact → | Very low | Low | Moderate | High | Very high |
-| ----------------------- | -------- | --- | -------- | ---- | --------- |
-| **Very low**            | 1        | 1   | 1        | 2    | 2         |
-| **Low**                 | 1        | 2   | 2        | 2    | 3         |
-| **Moderate**            | 1        | 2   | 3        | 3    | 4         |
-| **High**                | 1        | 2   | 3        | 4    | 5         |
-| **Very high**           | 1        | 2   | 3        | 4    | 5         |
+| --- | --- | --- | --- | --- | --- |
+| **Very low** | 1 | 1 | 1 | 2 | 2 |
+| **Low** | 1 | 2 | 2 | 2 | 3 |
+| **Moderate** | 1 | 2 | 3 | 3 | 4 |
+| **High** | 1 | 2 | 3 | 4 | 5 |
+| **Very high** | 1 | 2 | 3 | 4 | 5 |
 
-| Score | Label (pt-BR)               | Meaning                                                                       |
-| ----- | --------------------------- | ----------------------------------------------------------------------------- |
-| `0/5` | Sem risco identificado      | The evidence is sufficient and no risk scenario was found in the scope.       |
-| `1/5` | Muito baixo                 | From the matrix.                                                              |
-| `2/5` | Baixo                       | From the matrix.                                                              |
-| `3/5` | Moderado                    | From the matrix.                                                              |
-| `4/5` | Alto                        | From the matrix.                                                              |
-| `5/5` | Muito alto                  | From the matrix.                                                              |
-| `?/5` | Evidência insuficiente      | There is no basis to estimate likelihood or impact. Name the missing evidence. |
-
-Mark a score as provisional when pending evidence could change it, and say what is missing. Update the scores on each new round.
+Labels: `0/5` Sem risco identificado, `1/5` Muito baixo, `2/5` Baixo, `3/5` Moderado, `4/5` Alto, `5/5` Muito alto, and `?/5` Evidência insuficiente (name the missing evidence). Mark a score as provisional when pending evidence could change it.
 
 ## Open the pull request
 
-Label every PR when it is opened. Pick at least one label for the kind of change (`feature`, `enhancement`, `bug`, `documentation`, `dependencies`) and one for each affected area (`frontend`, `backend`, `infra`, `ci`, `process`, `accessibility`). When no existing [label](https://github.com/jlucasgaspar/certlab-monorepo/labels) describes the change, create one with a short description and a color, and use it in the same PR. Update the labels when the scope changes.
+The author prepares the PR in this order:
+
+1. Run the checks of [AGENTS.md](../AGENTS.md#setup-and-commands) and fix what fails.
+2. Run the Claude Code `simplify` skill on the diff of the issue, without changing behavior. If it changes anything, run the checks again and commit.
+3. Open the PR ready for review (not draft), with the [template](../.github/pull_request_template.md), so CodeRabbit starts.
+4. Label it: at least one label for the kind of change (`feature`, `enhancement`, `bug`, `documentation`, `dependencies`) and one for each affected area (`frontend`, `backend`, `infra`, `ci`, `process`, `accessibility`). When no existing [label](https://github.com/jlucasgaspar/certlab-monorepo/labels) fits, create one with a description and a color. Update the labels when the scope changes.
+5. Right after opening it, send the reviewer the PR link, the full head SHA and the checks that ran. The reviewer follows its role guidance in [agents/reviewer.md](../agents/reviewer.md) and this guide.
 
 ## Post the review on GitHub
 
-The author notifies the reviewer that the PR is ready, with the link, the head SHA, and the checks that ran. The reviewer publishes feedback in the PR and sends the maintainer the review link. The maintainer directs the author to make corrections. Keep the review and its follow-up in the GitHub conversations.
+Each review round is one GitHub review: one summary plus one inline conversation per blocker. Rounds are numbered per PR (**Rodada 1**, **Rodada 2**…) and count the first review and each re-review. The author answers inside the conversations of that review.
 
-Each review round is one GitHub review: one summary plus one inline conversation per blocker. The rounds are numbered per PR (**Rodada 1**, **Rodada 2**, and so on) and count the first review and each re-review. The author answers inside the conversations of that review, so the discussion of a round stays in its block. After a new push, the next round opens a new review that follows the same template.
+1. Verify the head SHA again. In **Files changed**, add one comment per blocker, anchored to the line or file. Reuse an existing conversation for the same finding.
+2. Submit the review as **Comment**. Unresolved conversations block merges to `main` ([branch protection](ci.md#branch-protection)).
+3. Write the summary with the [round template](#round-summary-template). Optional suggestions stay there.
 
-1. Verify the head SHA again before posting. In **Files changed**, start a review and add one comment for each blocker. Anchor it to the relevant line or changed file. Reuse an existing conversation if it already covers the same finding, and record its state in the new summary.
-2. Submit the review as **Comment** when reviewing under the PR author's account. Unresolved review conversations block merges to `main` under the [branch protection rules](ci.md#branch-protection). A general comment or review summary provides a record but opens no conversation to resolve.
-3. Write the summary with the [round template](#round-summary-template). Keep optional suggestions there. When there are no blockers, the summary is enough.
-
-Every blocker comment states, in the same comment, how to fix the problem and how to prove it is resolved:
+**Every blocker states, in the same comment, how to fix it and how to prove it:**
 
 - **Suggested fix:** a concrete change that resolves the problem.
-- **Where to apply it:** the file, line, function, or test that the change touches.
-- **Validation:** the test, command, or observable result that confirms the resolution.
+- **Where to apply it:** the file, line, function or test that the change touches.
+- **Validation:** the test, command or observable result that confirms the resolution.
 
 The author may apply a different fix when it meets the same validation. The reviewer verifies the fix against that validation, not against the suggested change.
 
-CertLab agents write GitHub review comments in Brazilian Portuguese. Open every inline comment, review summary, and follow-up reply with the author signature on its own line, such as `made by @reviewer-certlab` or `made by @dev-certlab`. Format the handle as inline code to display the signature without mentioning an account. For sensitive findings, use an authorized private channel and keep the public record free of sensitive details.
+### Write comments that are easy to act on
+
+CertLab agents write review comments in Brazilian Portuguese. The reviewer and the author use the [`i-have-adhd`](../skills/i-have-adhd/SKILL.md) skill for every review comment: findings, summaries and replies.
+
+- Open every comment with the author signature on its own line, as inline code so no account is mentioned: `made by @reviewer-certlab` or `made by @dev-certlab`.
+- Lead with the outcome or the decision: the verdict, the fix, or what is still open.
+- One action per item. Keep the problem, evidence, impact, fix, place and validation visible; collapse logs.
+- End with the next step and who takes it when something remains.
+- Keep sensitive findings in an authorized private channel and the public record free of sensitive details.
 
 ### Formatting
 
-GitHub removes inline CSS and most HTML attributes from comments, so color comes from emoji and Markdown alerts. [GitHub collapsed sections](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/organizing-information-with-collapsed-sections) and [GitHub alerts](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#alerts) describe the supported syntax.
+GitHub removes inline CSS, so color comes from emoji and [alerts](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#alerts).
 
-- Use the same severity marks in the summary and in inline comments: 🔴 Crítica, 🟠 Alta, 🟡 Média, and 🔵 Baixa. Always keep the text label next to the emoji.
-- Group findings by severity in `<details>` sections with the label and count in `<summary>`. Omit empty groups.
-- Open the summary with a red `> [!CAUTION]` alert when a Critical finding blocks, an orange `> [!WARNING]` alert when a High finding blocks, and a green `> [!TIP]` alert when the local review is complete. Alerts do not render inside `<details>`, so keep them at the top level.
-- Collapse long test output and supporting detail. Keep the problem, evidence, impact, suggested fix, where to apply it, and validation visible.
+- Use the same marks everywhere: 🔴 Crítica, 🟠 Alta, 🟡 Média, 🔵 Baixa, always with the text label.
+- Group findings by severity in `<details>` sections with the label and count in `<summary>`; omit empty groups.
+- Open the summary with `> [!CAUTION]` for a Critical blocker, `> [!WARNING]` for a High blocker and `> [!TIP]` when the local review is complete. Alerts do not render inside `<details>`.
 
 ### Round summary template
 
@@ -145,9 +162,11 @@ made by `@reviewer-certlab`
 - CodeRabbit: revisão pulada neste commit.
 
 </details>
+
+**Próximo passo:** o Dev corrige o bloqueio e responde na conversa com o novo SHA.
 ```
 
-From Rodada 2 on, add a section for the findings of earlier rounds, linking each original conversation:
+From Rodada 2 on, add the findings of earlier rounds, linking each original conversation:
 
 ```markdown
 <details>
@@ -159,8 +178,6 @@ From Rodada 2 on, add a section for the findings of earlier rounds, linking each
 
 </details>
 ```
-
-Use these verdict titles: **Correções necessárias**, **Evidência pendente**, and **Revisão local concluída**.
 
 ### Inline finding template
 
@@ -188,7 +205,7 @@ made by `@reviewer-certlab`
 
 ### Author reply template
 
-After the push that addresses a finding, the author replies in the original conversation with the new SHA and the evidence of the checks, and leaves the conversation open. The reviewer resolves it after verifying the fix on the new SHA. When the author does not fix a finding, the reply gives the reason and the conversation stays open for the maintainer. When the maintainer accepts a documented exception, the conversation records the reason as an exception and the maintainer resolves it.
+After the push that addresses a finding, the author replies in the original conversation with the new SHA and the evidence, and leaves it open. The reviewer resolves it after verifying the fix. When the author does not fix a finding, the reply gives the reason and the conversation stays open for the maintainer.
 
 ```markdown
 made by `@dev-certlab`
@@ -209,16 +226,22 @@ made by `@dev-certlab`
 - **Próximo passo:** conversa aberta para o mantenedor decidir.
 ```
 
+## Fix rounds
+
+The author fixes the findings with the [`code-review-fix-scope`](../skills/code-review-fix-scope/SKILL.md) skill:
+
+1. Turn each finding into a checklist from its own text, and change only what makes each item pass the reviewer's validation.
+2. Leave out refactors, `simplify`, and fixes the finding does not ask for. List them apart as "out of scope, not changed", with file and one sentence, for a later decision.
+3. Close the round in one commit, run the checks, and reply in each conversation with the [template](#author-reply-template).
+
+**Round limit.** Each PR has at most three review rounds; the first review and each re-review count, and a new commit, session or channel does not reset the count. When findings remain after the third round, the reviewer reports the result and the open items, and the PM takes them to the maintainer, who decides and approves how to continue before any other round starts.
+
 ## Verify the fix
 
-The author replies in the original conversation with the fix, its SHA, and the evidence of the checks, and leaves the conversation open. After the independent pass on the new head, check each reported fix against the earlier finding. Cover every relevant finding from earlier rounds, including conversations already marked as resolved, so a partial fix cannot drop out of the review. Rerun the relevant validation before resolving a conversation. The reviewer resolves it only after the fix is verified on the new SHA. When the maintainer accepts a documented exception, record the reason as an exception in the conversation and in the next round summary, and leave the conversation for the maintainer to resolve. When a blocker persists, keep the conversation open, reply there with the evidence, and list it in the next round summary. When a resolved conversation hides a blocker that persists, ask the maintainer to reopen it. Record the result in the next round summary against the latest SHA. Official approval and merge remain with the maintainer.
+After an independent pass on the new head, check each reported fix against its finding and validation, including findings of earlier rounds and conversations already resolved, so a partial fix cannot drop out.
 
-## Optional focused pass with Codex
+- **Fixed:** rerun the validation, then resolve the conversation.
+- **Still blocked:** keep it open, reply with the evidence and list it in the next summary. If a resolved conversation hides it, ask the maintainer to reopen it.
+- **Exception accepted by the maintainer:** record the reason in the conversation and the next summary, and leave it for the maintainer to resolve.
 
-Use the local review procedure above for the verdict. An extra Codex pass is useful when it can focus on a specific contract or failure path. From the verified checkout, set `base_sha` and `head_sha` to the recorded PR commits, then run a focused prompt:
-
-```sh
-codex exec --sandbox read-only "Review the Git diff from the merge base of ${base_sha} and ${head_sha} through ${head_sha}. Read the surrounding code and callers. Focus on the changed permission boundaries, compatibility with existing data, and the state left after failure or retry. Report only actionable findings with severity, file and line, triggering condition, and impact. Separately list material questions that the code alone cannot answer."
-```
-
-Adapt the focus to the PR. Use a checkout and inputs free of secrets and private workspace data. Verify any returned finding yourself, then run the relevant checks locally before publishing a verdict. [Codex CLI review guidance](https://developers.openai.com/cookbook/examples/codex/build_code_review_with_codex_sdk)
+Official approval and merge remain with the maintainer.

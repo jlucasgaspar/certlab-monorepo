@@ -18,6 +18,7 @@ certlab/
 │   └── config/       shared TypeScript, ESLint, Prettier and Vitest presets
 ├── infra/            Terraform: state bootstrap, the stage environment and modules
 ├── docs/             design, roadmap, ADRs and contributor guides
+├── rules/ commands/ skills/ hooks/ agents/   agent guidance (see AGENTS.md)
 └── scripts/          repository, CI and deploy scripts
 ```
 
@@ -81,9 +82,16 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 | [docs/ci.md](docs/ci.md)                                       | CI checks and branch protection                      |
 | [docs/issue-writing-standard.md](docs/issue-writing-standard.md) | How to write implementation issues                 |
 | [docs/maintainer-local-setup.md](docs/maintainer-local-setup.md) | Public and local configuration boundaries          |
-| [docs/stage-api-deploy.md](docs/stage-api-deploy.md)           | Stage API deploy contract and runbook                |
+| [docs/stage-api-deploy.md](docs/stage-api-deploy.md)           | Deploy, confirm, diagnose and recover the stage API  |
 | [docs/auth-contract.md](docs/auth-contract.md) | Authentication contract and stage rollout (phase 1.4) |
 | [docs/github-oidc-runbook.md](docs/github-oidc-runbook.md)     | CI access to AWS through OIDC                        |
+| [docs/code-review.md](docs/code-review.md)                     | Pull request preparation, review and fix rounds      |
+| [docs/stage-bootstrap.md](docs/stage-bootstrap.md)             | Stage accounts, access, naming and secrets conventions |
+| [docs/neon-stage-runbook.md](docs/neon-stage-runbook.md)       | Stage database, roles and grants                     |
+| [docs/aws-organization-runbook.md](docs/aws-organization-runbook.md) | AWS governance checks and recovery             |
+| [docs/repository-security.md](docs/repository-security.md)     | Repository access, reviews and secrets               |
+| [docs/linear-pr-linking.md](docs/linear-pr-linking.md)         | How a pull request closes its Linear issue           |
+| [AGENTS.md](AGENTS.md#where-to-find-agent-guidance)            | Agent rules, commands, skills, hooks and roles       |
 | [infra/README.md](infra/README.md)                             | Terraform layout and local commands                  |
 
 ## Project history and archived records
