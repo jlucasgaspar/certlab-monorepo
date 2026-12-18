@@ -11,8 +11,9 @@ Deploy, confirm, diagnose and recover the API in stage. Every merge to `main` de
 | Get past the deletion guard | [Delete and recreate a resource](#delete-and-recreate-a-resource) or [Forget a resource](#forget-a-resource) |
 | Fix a failed migration | [Migration failure and resume](#migration-failure-and-resume) |
 | Change a console-managed IAM piece | [Execution role and bootstrap](#execution-role-and-bootstrap) |
+| Replace the certificate, classify an uncertain migration, or stop managing an alarm | [Appendix](#appendix-rare-recovery-procedures) |
 
-**Code:** `infra/envs/stage`, `apps/api/scripts/package-lambda.mjs`, `.github/workflows/stage-terraform.yml` and `scripts/`. **Decisions:** [ADR-0003](adr/0003-backend-typescript-hono.md) and [ADR-0006](adr/0006-infrastructure-aws-terraform.md). **Related:** the CI identity and its IAM matrix in [github-oidc-runbook.md](github-oidc-runbook.md#phase-13-permission-matrix), the pull request checks in [ci.md](ci.md), naming and tags in [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags). The history of the first deploy, the domain rollout and the detailed procedures removed by LAB-68 is archived in Linear ([where to find it](../README.md#project-history-and-archived-records)).
+**Code:** `infra/envs/stage`, `apps/api/scripts/package-lambda.mjs`, `.github/workflows/stage-terraform.yml` and `scripts/`. **Decisions:** [ADR-0003](adr/0003-backend-typescript-hono.md) and [ADR-0006](adr/0006-infrastructure-aws-terraform.md). **Related:** the CI identity and its IAM matrix in [github-oidc-runbook.md](github-oidc-runbook.md#phase-13-permission-matrix), the pull request checks in [ci.md](ci.md), naming and tags in [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags). The history of the first deploy and of the domain rollout is archived in Linear ([where to find it](../README.md#project-history-and-archived-records)).
 
 ## Access and risks
 
@@ -183,11 +184,7 @@ Expect `AVAILABLE`, one mapping with an empty key and `$default`, `dig` returnin
 
 ### Replace the certificate
 
-Only the maintainer runs this, and it is not expected in the MVP: ACM renews the certificate automatically while it is in use and the piece 2 record resolves.
-
-- A plan that replaces `aws_acm_certificate.api` is blocked by the [deletion guard](#deletion-guard), and ACM rejects deleting a certificate that the domain uses.
-- **Order:** hold the runs as in [Delete and recreate a resource](#delete-and-recreate-a-resource) step 2; move the domain to a temporary console certificate (**swap first**, stage keeps answering) or delete the mapping and the domain (**domain recreated**, stage stops answering until the new CNAME resolves); delete the old certificate by its exact certificate ID once ACM shows no association; then run steps 4 and 5 of that procedure. Never add a `removed` block for the certificate or its waiter.
-- The commands of both sequences, the validation record check and the pre-delete check are archived in Linear (LAB-68). Read them before you start.
+Not expected in the MVP: ACM renews the certificate while it is in use and the piece 2 record resolves. If it must be replaced, follow [Replace the certificate](#replace-the-certificate-1) in the appendix.
 
 ## Automatic deploy runbook
 
@@ -280,7 +277,7 @@ Change only an entry that never ran. `db:generate` does not fix it.
 2. **Classify each named entry:**
    - **Applied** (listed): restore its SQL file, its `when` and, for `out of order`, its position from the `Revision` that applied it.
    - **Pending** (never listed and every run since its merge accounted for): move it.
-   - **Uncertain** (for example an inconclusive run never settled): stop and change no timestamp. The maintainer compares the applied journal, read-only, with each candidate revision; the comparison procedure is archived in Linear (LAB-68).
+   - **Uncertain** (for example an inconclusive run never settled): stop and change no timestamp. The maintainer classifies it with [Classify an uncertain migration](#classify-an-uncertain-migration).
 3. **Move only pending entries.** Move each pending entry, with every pending entry after it, to the end of `entries` in their original order. Give each a `when` newer than the newest applied migration and strictly increasing (for example `date +%s000`, then +1 ms each), and renumber `idx`. `when` stays a JSON integer. Leave applied entries untouched.
 4. **Check** with `pnpm --filter @certlab/api db:check` and `pnpm test` with the database tests.
 5. After the merge, the push run migrates the moved entry.
@@ -349,7 +346,7 @@ For a change that forces a replacement, a `tainted` resource or the revert of su
 
 `forget` drops a resource from the state and leaves it in AWS (a `removed` block with `destroy = false`). Only on manual dispatch, with the plan reviewed:
 
-1. A reviewed pull request adds the `removed` block ([rollback and removal](github-oidc-runbook.md#rollback-and-removal)). A `removed` block cannot name a `for_each` instance key; the archived LAB-50 alarm procedure (LAB-68) shows how to forget one instance.
+1. A reviewed pull request adds the `removed` block ([rollback and removal](github-oidc-runbook.md#rollback-and-removal)). A `removed` block cannot name a `for_each` instance key: for one instance, see [Forget one alarm](#forget-one-alarm).
 2. The push run fails at `Plan guard` with `forget is allowed only on manual dispatch`, as expected. Hold other merges until step 4 ends, and wait until no run is pending (the command of [Delete and recreate a resource](#delete-and-recreate-a-resource), step 2).
 3. Dispatch without apply. Review: only the expected `forget`, `0 to destroy`. Copy the digest.
 4. Dispatch with apply and that digest.
@@ -423,7 +420,7 @@ aws logs describe-log-groups --log-group-name-prefix /aws/lambda/stage-certlab-a
   --query 'logGroups[].{name:logGroupName,retentionDays:retentionInDays}'
 ```
 
-Use `curl -s` and drop curl's errors: `curl -S` prints the URL in its error messages. The procedure that proves an API Gateway 404 without a Lambda invocation is archived in Linear (LAB-68); its result is recorded in LAB-35.
+Use `curl -s` and drop curl's errors: `curl -S` prints the URL in its error messages. The one-off procedure that proved an API Gateway 404 without a Lambda invocation is archived in Linear; its result is recorded in LAB-35.
 
 ## HTTP contract
 
@@ -469,7 +466,7 @@ Expect the four alarms of the table with `actions`, `ok` and `insufficient` equa
 
 - **Change a threshold or period:** a pull request that edits `alarms.tf` and the fixed values that `alarms.tftest.hcl` asserts.
 - **Add an action:** not possible for the CI role; it needs its own decision and a CI policy change.
-- **Remove an alarm:** the CI role has no `cloudwatch:DeleteAlarms`, so first [forget](#forget-a-resource) it, then the maintainer may delete it in the console. Keep the CI policy while any alarm remains. The step-by-step for one `for_each` instance and for dropping all four is archived in Linear (LAB-68).
+- **Remove an alarm:** the CI role has no `cloudwatch:DeleteAlarms`, so first [forget](#forget-a-resource) it, then the maintainer may delete it in the console. Keep the CI policy while any alarm remains. See [Forget one alarm](#forget-one-alarm) and [Stop managing all four alarms](#stop-managing-all-four-alarms).
 
 ## Rules preserved from the existing pipeline
 
@@ -478,3 +475,175 @@ Expect the four alarms of the table with `actions`, `ok` and `insufficient` equa
 - **Plan retention.** The plan file stays on the runner, never uploaded.
 - **Identity.** Only a job with `environment: stage` on `main` assumes the role, and the role cannot change its own trust or permissions.
 - Importing other manual resources and widening the CI role follow their own issue, with the plan reviewed first.
+
+## Appendix: rare recovery procedures
+
+Procedures that the MVP is not expected to need, kept here so a checkout can still run them. Only the maintainer runs the console steps; agents run only the read-only checks. **Stop at any check that fails** and do not continue to the next step.
+
+### Validation record check
+
+Use it while a certificate is being created or replaced. It reports only the certificate created since the attempt started.
+
+1. Right before the action that creates the certificate (the console request, or the dispatch whose apply creates it), run `export ATTEMPT_STARTED="$(date -u +%s)"` in the shell where you will run the block.
+2. Run the block from the repository root, in bash, with the read-only profile.
+3. **Pass:** exactly one certificate created since `ATTEMPT_STARTED`, `ISSUED`, and its record resolves to the ACM value. **Stop:** `FAILED` or `VALIDATION_TIMED_OUT` never become `ISSUED`; start a new attempt. Otherwise run it again in a minute.
+
+The printed `name` and `value` are the piece 2 record (public once in DNS). The ARN stays in a variable and AWS errors are masked; keep the certificate IDs in your terminal.
+
+```sh
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  [[ "${ATTEMPT_STARTED:-}" =~ ^[0-9]+$ ]] ||
+    { echo 'Run export ATTEMPT_STARTED="$(date -u +%s)" right before the attempt starts.' >&2; exit 1; }
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read --region us-east-1 --output json "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  # Every status and key type, so no certificate for the name is left out of the list.
+  certificates="$(aws_read acm list-certificates \
+    --certificate-statuses PENDING_VALIDATION ISSUED INACTIVE EXPIRED VALIDATION_TIMED_OUT REVOKED FAILED \
+    --includes keyTypes=RSA_2048,RSA_3072,RSA_4096,EC_prime256v1,EC_secp384r1,EC_secp521r1 |
+    jq --argjson since "$ATTEMPT_STARTED" '
+      # CreatedAt is ISO 8601 with an offset, or epoch seconds with cli_timestamp_format = wire.
+      # Anything else stops the block instead of hiding the certificate.
+      def epoch: if type == "number" then floor else
+        [capture("^(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$")]
+        | if length == 1 then .[0] else error("unreadable CreatedAt") end
+        | (.t + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else
+            (if .z[0:1] == "-" then -1 else 1 end) * ((.z[1:3] | tonumber) * 3600 + (.z[-2:] | tonumber) * 60) end)
+        end;
+      [.CertificateSummaryList[] | select(.DomainName == "api.stage.certlab.app")
+        | {arn: .CertificateArn, id: (.CertificateArn | split("/") | last), created: .CreatedAt,
+           at: (.CreatedAt | epoch), status: .Status, inUse: .InUse}
+        | .attempt = (.at >= $since)]
+      | sort_by(.at)')"
+  jq -r '.[] | [.id, (.created | tostring), .status, (if .inUse == true then "in use" elif .inUse == false then "not in use" else "unknown" end),
+    (if .attempt then "this attempt" else "earlier" end)] | @tsv' <<<"$certificates"
+  count="$(jq '[.[] | select(.attempt)] | length' <<<"$certificates")"
+  [[ "$count" -gt 0 ]] || { echo 'No certificate created since the attempt started yet; run again in a minute.' >&2; exit 1; }
+  [[ "$count" -eq 1 ]] ||
+    { echo "$count certificates were created since the attempt started; tell them apart by ID in the console first." >&2; exit 1; }
+  cert_arn="$(jq -r '.[] | select(.attempt) | .arn' <<<"$certificates")"
+  certificate="$(aws_read acm describe-certificate --certificate-arn "$cert_arn" | jq -c '.Certificate | {
+    status: .Status, renewal: .RenewalEligibility,
+    inUse: (.InUseBy | if type == "array" then length > 0 else null end),
+    name: .DomainValidationOptions[0].ResourceRecord.Name,
+    value: .DomainValidationOptions[0].ResourceRecord.Value}')"
+  [[ -n "$certificate" ]] || { echo 'Could not read the certificate of this attempt.' >&2; exit 1; }
+  jq . <<<"$certificate"
+  IFS=$'\t' read -r status name value < <(jq -r '[.status, .name // "", .value // ""] | @tsv' <<<"$certificate")
+  case "$status" in
+    ISSUED | PENDING_VALIDATION) ;;
+    *) echo "The certificate of this attempt is $status and will not become ISSUED; start a new attempt." >&2; exit 1 ;;
+  esac
+  [[ -n "$name" ]] || { echo 'ACM has not published the validation record yet; run again in a minute.' >&2; exit 1; }
+  if [[ "$(dig CNAME "$name" +short)" != "$value" ]]; then
+    echo "The certificate of this attempt is $status, and its validation record does not resolve to the ACM value yet." >&2
+    exit 1
+  fi
+  if [[ "$status" != ISSUED ]]; then
+    echo 'The validation record resolves; the certificate of this attempt is still PENDING_VALIDATION. Run again in a minute.' >&2
+    exit 1
+  fi
+  echo 'The certificate of this attempt is ISSUED, and its validation record resolves to the ACM value.'
+)
+```
+
+### Check a certificate before deleting it
+
+Run it with the exact certificate ID in `CERT_ID`, from the repository root, in bash. It passes only when the certificate is for `api.stage.certlab.app` and ACM returns an explicit, empty association list. Delete only an ID that this check has just passed, and match that ID in **ACM → List certificates** before you choose **Delete**.
+
+```sh
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  [[ "${CERT_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    { echo 'Set CERT_ID to the full certificate ID you noted.' >&2; exit 1; }
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read --region us-east-1 --output json "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  account="$(aws_read sts get-caller-identity | jq -r '.Account')"
+  certificate="$(aws_read acm describe-certificate --certificate-arn "arn:aws:acm:us-east-1:${account}:certificate/${CERT_ID}" |
+    jq -c --arg id "$CERT_ID" '.Certificate | {id: $id, domain: .DomainName, status: .Status,
+      uses: (.InUseBy | if type == "array" then length else null end)}
+      | .verdict = (if .domain != "api.stage.certlab.app" then "other-domain"
+          elif .uses == null then "unknown" elif .uses == 0 then "free" else "in-use" end)')"
+  jq . <<<"$certificate"
+  case "$(jq -r '.verdict // empty' <<<"$certificate")" in
+    free) echo "ACM reports no association for $CERT_ID. Delete exactly this ID." ;;
+    other-domain) echo "Certificate $CERT_ID is not for api.stage.certlab.app; do not delete it." >&2; exit 1 ;;
+    unknown) echo "ACM did not return the associations of $CERT_ID; do not delete it." >&2; exit 1 ;;
+    in-use) echo "Certificate $CERT_ID is still in use; do not delete it." >&2; exit 1 ;;
+    *) echo "Could not read certificate $CERT_ID; do not delete it." >&2; exit 1 ;;
+  esac
+)
+```
+
+### Replace the certificate
+
+ACM rejects deleting a certificate that the custom domain uses, and the [deletion guard](#deletion-guard) blocks a plan that replaces `aws_acm_certificate.api`. Never add a `removed` block for the certificate or its waiter: both stay declared in `infra/envs/stage/domain.tf`. Console steps run as `admin` with `certlab-stage-read-write`, in `us-east-1`.
+
+With the pinned AWS provider (6.74; recheck after an upgrade), once the original certificate is deleted, the next plan creates the certificate and its waiter again with `0 to destroy`, and the guard lets it through.
+
+1. **Hold the runs:** step 2 of [Delete and recreate a resource](#delete-and-recreate-a-resource).
+2. **Note the original ID:** run the [Custom domain target](#custom-domain-target) block and note `certificateId`.
+3. **Free the original certificate**, with one of the two sequences:
+   - **Swap first (preferred, stage keeps answering).** `export ATTEMPT_STARTED="$(date -u +%s)"`, then **ACM → Request** a public certificate for `api.stage.certlab.app` with DNS validation (temporary, outside Terraform). Run the [validation record check](#validation-record-check) until it passes, adding its record in Cloudflare if it differs and keeping the existing one. Note its ID. In **API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → Edit**, choose that temporary certificate and save; the Custom domain target block must now show its ID.
+   - **Domain recreated (stage stops answering until step 6).** Delete the API mapping, then the custom domain `api.stage.certlab.app`.
+4. **Delete the original certificate:** run the [pre-delete check](#check-a-certificate-before-deleting-it) with the original ID until it passes (ACM can take minutes to drop the association), then delete exactly that ID.
+5. **Plan and apply:** steps 4 and 5 of [Delete and recreate a resource](#delete-and-recreate-a-resource). The reviewed plan creates the certificate and the waiter (and, after a recreated domain, the domain and the mapping), with `0 to destroy`. Run `export ATTEMPT_STARTED="$(date -u +%s)"` right before the dispatch with apply, and run the validation record check while it waits for `ISSUED`; fix the Cloudflare record if it changed. **Stop** if the guard blocks the plan: if the log says `aws_acm_certificate.api is tainted, so must be replaced`, the certificate of this attempt failed; check and delete exactly its ID, then plan again. Otherwise the original still exists; finish step 4.
+6. **Finish:**
+   - Swap first: the Custom domain target block must show the Terraform certificate. Run the pre-delete check on the temporary ID until it passes, delete it, and remove from Cloudflare any validation record no certificate uses.
+   - Domain recreated: the first smoke test fails, as expected, while the piece 4 CNAME points to the deleted domain; confirm that `Terraform apply` succeeded. Update the CNAME to the new target, wait until `dig CNAME api.stage.certlab.app +short @1.1.1.1` and `@8.8.8.8` return it, then dispatch without and with apply again: the plan shows no change and the smoke test passes.
+7. **Check:** pieces 2 to 4 of the [table](#domain-pieces) pass, and the next plan shows no change.
+
+If an apply times out waiting for `ISSUED`, keep the same `ATTEMPT_STARTED`, fix the record, rerun the validation record check until it passes, then repeat step 5 with a new plan and digest.
+
+### Classify an uncertain migration
+
+Use it in step 2 of [Fix a rejected timestamp](#fix-a-rejected-timestamp) when an entry is uncertain. Change no timestamp until it ends.
+
+1. The maintainer reads the applied journal, read-only, with the owner credential from the password manager in `psql` as in the [Neon runbook](neon-stage-runbook.md#maintainer-procedure): `SELECT created_at, hash FROM drizzle.__drizzle_migrations ORDER BY created_at;`.
+2. List the candidate revisions: the checkout and the `Revision` of every authorized run that reached the migration step since the entry first reached `main`. For each entry that the error names, take its pair at each candidate revision, both from that same revision: the `when` of its tag in `git show <revision>:apps/api/migrations/meta/_journal.json`, and the hash `git show <revision>:apps/api/migrations/<tag>.sql | shasum -a 256`.
+3. **Applied:** a row equals a pair of the entry, timestamp and hash together, and no other tag has that same pair at any candidate revision. That version ran: restore the SQL file and the `when` of that revision, so the original pair is back, and do not move the entry.
+4. **Pending:** no row equals any pair of the entry at any candidate revision, no row has the hash of any of its versions under any timestamp, and every timestamp that the entry has at a candidate revision is either free of rows or held by a row that is proven to belong to another migration: its pair equals the pair of exactly one other tag at a candidate revision. Only then has it never run.
+5. **Undetermined:** anything else, for example a row whose pair belongs to more than one tag, a row with the hash of one of its versions under another timestamp, or a row at one of its candidate timestamps whose origin is not proven (an applied migration whose tag was replaced and whose SQL changed, even only by a comment, leaves such a row). Keep the entry undetermined, leave every timestamp intact and do not open the fix. Record only the tags and the result of each comparison.
+
+Only an entry classified **Pending** moves (step 3 of [Fix a rejected timestamp](#fix-a-rejected-timestamp)); an **Applied** one is restored; an **Undetermined** one stops the fix.
+
+### Forget one alarm
+
+The four alarms are instances of one `for_each` resource, and a `removed` block cannot name an instance key (Terraform fails with `Resource instance keys not allowed`). So one reviewed pull request moves that instance to a resource of its own and forgets that resource. Example for `lambda-duration`:
+
+1. Delete the `lambda-duration` key from `local.api_alarms` in `infra/envs/stage/alarms.tf`, and add:
+
+```hcl
+moved {
+  from = aws_cloudwatch_metric_alarm.api["lambda-duration"]
+  to   = aws_cloudwatch_metric_alarm.forgotten_lambda_duration
+}
+
+removed {
+  from = aws_cloudwatch_metric_alarm.forgotten_lambda_duration
+
+  lifecycle {
+    destroy = false
+  }
+}
+```
+
+2. In the same change, drop each assert in `infra/envs/stage/tests/alarms.tftest.hcl` that names the forgotten key (for `lambda-duration`, `threshold == 8000`), and keep the asserts over `values(aws_cloudwatch_metric_alarm.api)`. Otherwise `terraform test` fails with `Invalid index`.
+3. Follow steps 2 to 4 of [Forget a resource](#forget-a-resource). **Stop** unless the reviewed plan shows `aws_cloudwatch_metric_alarm.forgotten_lambda_duration` as `forget`, moved from `aws_cloudwatch_metric_alarm.api["lambda-duration"]`, the other three alarms with no change, and `0 to destroy`.
+4. To delete it from AWS too, the maintainer deletes the unmanaged alarm in the console after that apply. A later pull request may drop the two blocks once every state that held the alarm has applied them.
+
+### Stop managing all four alarms
+
+1. Forget or delete all four first (as above, one pull request).
+2. In a reviewed pull request based on the current `main`, remove only the `ReadApiAlarms`, `WriteApiAlarms` and `TagApiAlarms` statements. In the same change, set the expected statements in `scripts/test-stage-ci-policy.sh` to `{}` and keep its other checks.
+3. Apply it in the order console, then merge ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). Never restore an older policy document: it would drop permissions added since.
