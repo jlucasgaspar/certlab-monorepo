@@ -25,13 +25,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * destination must be on one of the trusted origins; a relative path is left to the library.
  * Returns the values with each absolute destination that holds characters a header cannot carry
  * (such as a Unicode path) in its percent-encoded form, so the library can write it to `Location`
- * after the session exists.
+ * after the session exists; a relative path is encoded the same way.
  */
 function checkedDestinations(values: Record<string, unknown>, trustedOrigins: readonly string[]) {
   let checked = values;
   for (const [field, code] of destinations) {
     const value = values[field];
-    if (typeof value !== 'string' || !URL.canParse(value)) continue;
+    if (typeof value !== 'string') continue;
+    if (!URL.canParse(value)) {
+      // A relative path, which the library validates. One that the header cannot carry is passed
+      // on percent-encoded and still relative.
+      if (value.startsWith('/') && /[^\x20-\x7e]/.test(value)) {
+        const url = new URL(value, 'https://relative.invalid');
+        checked = { ...checked, [field]: `${url.pathname}${url.search}${url.hash}` };
+      }
+      continue;
+    }
     const url = new URL(value);
     if (!trustedOrigins.includes(url.origin)) throw APIError.from('FORBIDDEN', code);
     if (/[^\x20-\x7e]/.test(value)) checked = { ...checked, [field]: url.href };

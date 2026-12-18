@@ -511,6 +511,14 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       );
       expect(sessionCookie(unicode)).toBeDefined();
       expect(await sessionRows(email)).toHaveLength(before + 1);
+      // The same for a relative path, which stays relative.
+      const relative = await signIn('/início/日本?nome=José');
+      expect(relative.status).toBe(200);
+      expect(relative.headers.get('Location')).toBe(
+        '/in%C3%ADcio/%E6%97%A5%E6%9C%AC?nome=Jos%C3%A9',
+      );
+      expect(sessionCookie(relative)).toBeDefined();
+      expect(await sessionRows(email)).toHaveLength(before + 2);
       const protocolRelative = await signIn('//elsewhere.test/home');
       expect(protocolRelative.status).toBe(403);
       expect(await protocolRelative.json()).toEqual(refused);
