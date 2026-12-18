@@ -31,9 +31,17 @@ export function databaseConnection(value: string, setting: string): pg.PoolConfi
   } catch {
     throw invalid();
   }
+  // A malformed percent-encoding is refused like any other invalid URL, without its value.
+  const decode = (part: string) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      throw invalid();
+    }
+  };
   const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
   const host = hostname === '[::1]' ? '::1' : hostname;
-  const database = decodeURIComponent(url.pathname.slice(1));
+  const database = decode(url.pathname.slice(1));
   const names = [...url.searchParams.keys()];
   const sslmode = url.searchParams.get('sslmode');
   const channelBinding = url.searchParams.get('channel_binding');
@@ -52,15 +60,16 @@ export function databaseConnection(value: string, setting: string): pg.PoolConfi
   ) {
     throw invalid();
   }
-  const password = decodeURIComponent(url.password);
+  const password = decode(url.password);
 
   return {
     host,
     port: url.port === '' ? 5432 : Number(url.port),
-    user: decodeURIComponent(url.username),
+    user: decode(url.username),
     password: password === '' ? undefined : password,
     database,
-    ssl: sslmode === null ? false : { rejectUnauthorized: true },
+    // Without sslmode or with `disable`, only a loopback host gets here: no TLS.
+    ssl: sslmode === null || sslmode === 'disable' ? false : { rejectUnauthorized: true },
     enableChannelBinding: channelBinding === 'require',
   };
 }

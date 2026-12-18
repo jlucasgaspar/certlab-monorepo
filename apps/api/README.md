@@ -144,11 +144,15 @@ The Lambda reads both secrets with `ssm:GetParameter` at cold start, before the 
 
 ### Run locally with auth
 
-1. Start the disposable PostgreSQL of [Database tests](#database-tests) (or any local PostgreSQL 18) and apply the migrations. `db:migrate:local` accepts only a loopback host:
+1. Start a local PostgreSQL 18 that stays up (or use any local PostgreSQL 18), wait until it accepts connections, and apply the migrations. `db:migrate:local` accepts only a loopback host:
 
    ```sh
+   docker run -d --name certlab-pg18 -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54318:5432 postgres:18.7 >/dev/null
+   until docker exec certlab-pg18 pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
    DATABASE_URL=postgres://postgres@127.0.0.1:54318/postgres pnpm --filter @certlab/api db:migrate:local
    ```
+
+   The command of [Database tests](#database-tests) removes its container when the tests end, so it does not serve here. Remove this one only after the work with the API: `docker rm -f certlab-pg18`.
 
 2. Copy `apps/api/.env.example` to `apps/api/.env.local` (Git-ignored) and set `AUTH_SECRET` to a new random value, for example the output of `openssl rand -base64 32`. `pnpm --filter @certlab/api dev` reads that file.
 3. Issue an invite for your test address with the command of [Stage invites](#stage-invites), using the local `DATABASE_URL` as `CERTLAB_INVITE_DATABASE_URL`, and send its token in the `X-Certlab-Invite` header of the sign-up.
@@ -158,8 +162,12 @@ The Lambda reads both secrets with `ssm:GetParameter` at cold start, before the 
 Account creation needs a single-use invite for the same email (docs/auth-contract.md, [Admission in stage](../../docs/auth-contract.md#admission-in-stage)). The maintainer issues one per tester:
 
 ```sh
-CERTLAB_INVITE_DATABASE_URL=... pnpm --filter @certlab/api auth:invite tester@example.com
+printf 'Invite database URL: '; stty -echo; IFS= read -r invite_url; stty echo; echo
+CERTLAB_INVITE_DATABASE_URL="$invite_url" pnpm --filter @certlab/api auth:invite tester@example.com
+unset invite_url
 ```
+
+Paste the URL from the password manager at the prompt, where it is not echoed. It never goes on the typed command line, so the shell history does not keep it; `unset` clears it from the shell afterwards.
 
 - The command (`src/auth/issue-invite.ts`) generates a random 32-byte token, stores the lower-cased email, the SHA-256 hash of the token and a 7-day expiry in `stage_invite`, and prints the token once. Hand it to the tester privately; it is never stored, logged or written to a ticket. It prints neither the URL, the email nor a text of the server.
 - `CERTLAB_INVITE_DATABASE_URL` is a credential that may insert into `stage_invite`. The runtime role `certlab_app` cannot (LAB-52). In stage it is the **Neon owner**: a member of `neon_superuser`, which holds `pg_write_all_data` ([Hand-offs](../../docs/neon-stage-runbook.md#hand-offs)). Use its direct URL with TLS required, taken from the password manager for one command only: never store it in `.env`, a shell profile or a ticket.

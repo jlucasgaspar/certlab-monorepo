@@ -95,6 +95,18 @@ describe('the runtime database URL', () => {
     });
   });
 
+  it('honours sslmode=disable on a loopback host only', () => {
+    expect(
+      databaseConnection('postgres://app@127.0.0.1:54318/certlab?sslmode=disable', 'DATABASE_URL'),
+    ).toMatchObject({ host: '127.0.0.1', ssl: false });
+    expect(() =>
+      databaseConnection(
+        'postgres://app:pw@db.example.test/certlab?sslmode=disable',
+        'DATABASE_URL',
+      ),
+    ).toThrow('DATABASE_URL is invalid.');
+  });
+
   it.each([
     'not a url',
     'mysql://app:pw@127.0.0.1/certlab',
@@ -102,8 +114,12 @@ describe('the runtime database URL', () => {
     'postgres://app:pw@db.example.test/certlab?sslmode=disable',
     'postgres://app:pw@db.example.test/certlab?sslmode=require&host=elsewhere',
     'postgres://127.0.0.1/certlab',
+    'postgres://app:sentinel%E0%A4%A@127.0.0.1/certlab',
+    'postgres://sentinel%E0%A4%A:pw@127.0.0.1/certlab',
+    'postgres://app:pw@127.0.0.1/sentinel%E0%A4%A',
   ])('refuses %s with the setting name only', (value) => {
-    expect(() => databaseConnection(value, 'DATABASE_URL')).toThrow('DATABASE_URL is invalid.');
+    expect(() => databaseConnection(value, 'DATABASE_URL')).toThrow(SettingError);
+    expect(() => databaseConnection(value, 'DATABASE_URL')).toThrow(/^DATABASE_URL is invalid\.$/);
   });
 });
 
@@ -147,6 +163,12 @@ describe('loadAuth', () => {
       'an invalid database URL',
       enabledEnv,
       { ...secrets, DATABASE_URL: 'postgres://app:sentinel-db-password@db.example.test/x' },
+      'DATABASE_URL',
+    ],
+    [
+      'a database URL with a malformed encoding',
+      enabledEnv,
+      { ...secrets, DATABASE_URL: 'postgres://app:sentinel-db-password%E0%A4%A@127.0.0.1/x' },
       'DATABASE_URL',
     ],
   ])(
