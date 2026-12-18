@@ -39,7 +39,7 @@ type HttpApiEvent = Extract<LambdaEvent, { requestContext: ApiGatewayRequestCont
  * address API Gateway saw. Any incoming header of that name, in any case, is dropped first, so a
  * client never chooses its rate-limit key (docs/auth-contract.md, "Key source").
  */
-export function withClientIp(event: HttpApiEvent): HttpApiEvent {
+function withClientIp(event: HttpApiEvent): HttpApiEvent {
   const headers = Object.fromEntries(
     Object.entries(event.headers).filter(([name]) => name.toLowerCase() !== clientIpHeader),
   );

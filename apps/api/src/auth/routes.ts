@@ -148,9 +148,10 @@ export const clientIpHeader = 'x-certlab-client-ip';
  * Why a request has no trusted client IP, or `undefined` when it has one. The value must be a
  * single IPv4 or IPv6 address, the only form Better Auth reads from the header.
  */
-export function untrustedClientIp(value: string | null): 'missing' | 'invalid' | undefined {
-  if (value === null || value.trim() === '') return 'missing';
-  return isValidIP(value.trim()) ? undefined : 'invalid';
+export function untrustedClientIp(value: string | undefined): 'missing' | 'invalid' | undefined {
+  const ip = value?.trim() ?? '';
+  if (ip === '') return 'missing';
+  return isValidIP(ip) ? undefined : 'invalid';
 }
 
 export interface AuthMount {
@@ -175,7 +176,7 @@ export function createAuthRoutes(mount: AuthMount) {
   routes.use(pattern, authCors(mount.trustedOrigins));
   routes.on(['GET', 'POST'], pattern, async (c) => {
     if (!isAllowedAuthRoute(c.req.method, c.req.path)) return errorResponse(c, 404, 'not_found');
-    const ipProblem = untrustedClientIp(c.req.header(clientIpHeader) ?? null);
+    const ipProblem = untrustedClientIp(c.req.header(clientIpHeader));
     if (ipProblem !== undefined) {
       // The reason only, never the value of the header.
       c.get('logger').error({ reason: ipProblem }, 'auth request without a trusted client IP');

@@ -13,7 +13,7 @@ export interface NodeServer {
  * The request with the client IP header set from the socket address, the local counterpart of the
  * Lambda `sourceIp`. An incoming header of that name is replaced (docs/auth-contract.md, "Key source").
  */
-export function withSocketIp(request: Request, env: HttpBindings | Http2Bindings): Request {
+function withSocketIp(request: Request, env: HttpBindings | Http2Bindings): Request {
   const headers = new Headers(request.headers);
   headers.delete(clientIpHeader);
   const address = env.incoming.socket.remoteAddress;

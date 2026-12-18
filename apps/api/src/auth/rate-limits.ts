@@ -61,7 +61,7 @@ export function pathFreeKey(key: string): string {
  * then, and the next one restarts the count at 1. A refusal changes nothing. A database error
  * propagates, so the request answers 500 (fail closed).
  */
-export function createRateLimitStorage(database: Pick<RuntimeDatabase, 'pool'>) {
+function createRateLimitStorage(database: Pick<RuntimeDatabase, 'pool'>) {
   return {
     async consume(key: string, rule: RateLimitRule) {
       const now = Date.now();
