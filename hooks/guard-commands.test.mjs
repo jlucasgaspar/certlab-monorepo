@@ -168,3 +168,105 @@ test('works from the command line', () => {
     0,
   );
 });
+
+// Regression cases from the review of round 4. Every case runs through the PreToolUse JSON
+// and the command line; nothing is executed.
+const viaHook = (command, cwd = onIssueBranch) =>
+  spawnSync('node', [hook], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }),
+    encoding: 'utf8',
+  }).status;
+const viaCheck = (command, cwd = onIssueBranch) =>
+  spawnSync('node', [hook, '--check', command], { cwd, encoding: 'utf8' }).status;
+const expectStatus = (cases, status, cwd) => {
+  for (const command of cases) {
+    assert.equal(viaHook(command, cwd), status, `hook ${status}: ${command}`);
+    assert.equal(viaCheck(command, cwd), status, `--check ${status}: ${command}`);
+  }
+};
+
+test('finds the AWS operation after global options in any position', () => {
+  expectStatus(
+    [
+      'aws lambda --region us-east-1 update-function-code --function-name f --zip-file fileb://x.zip',
+      'aws lambda --no-cli-pager update-function-code --function-name f --zip-file fileb://x.zip',
+      'aws --no-cli-pager lambda --region us-east-1 --profile p update-function-code --function-name f',
+      'aws s3 --region us-east-1 rm s3://bucket/key',
+    ],
+    2,
+  );
+  expectStatus(
+    [
+      'aws lambda --region us-east-1 get-function-configuration --function-name f',
+      'aws lambda --no-cli-pager get-function-configuration --function-name f',
+      'aws --no-cli-pager lambda --region us-east-1 --profile p list-functions',
+    ],
+    0,
+  );
+});
+
+test('finds the gh command after the repository option and approvals in literal JSON', () => {
+  expectStatus(
+    [
+      'gh -R octo/repo pr merge 71',
+      'gh --repo octo/repo pr merge 71 --squash',
+      'gh pr -R octo/repo merge 71',
+      'gh -R octo/repo pr review 71 --approve',
+      'gh --repo octo/repo pr review 71 -a',
+      'echo \'{"event":"APPROVE"}\' | gh api repos/octo/repo/pulls/71/reviews --input -',
+      'gh api repos/octo/repo/pulls/71/reviews --input - <<< \'{"event": "APPROVE"}\'',
+      'gh api repos/octo/repo/pulls/71/reviews --input - <<\'EOF\'\n{"body": "ok", "event": "APPROVE"}\nEOF',
+    ],
+    2,
+  );
+  expectStatus(
+    [
+      'gh -R octo/repo pr view 71',
+      'gh --repo octo/repo pr review 71 --comment -b "made by reviewer"',
+      'echo \'{"event":"COMMENT","body":"ok"}\' | gh api repos/octo/repo/pulls/71/reviews --input -',
+    ],
+    0,
+  );
+});
+
+test('checks commands inside conditionals and across continued lines', () => {
+  expectStatus(
+    [
+      'if true; then git push --force origin lab-1; fi',
+      'if false; then echo ok; else terraform apply; fi',
+      'if git push -f origin lab-1; then echo done; fi',
+      'while true; do terraform destroy; done',
+      'git \\\n  push --force origin lab-1',
+      'terraform \\\n  -chdir=infra/envs/stage \\\n  apply -auto-approve',
+      'if true; then\n  terraform \\\n    apply\nfi',
+    ],
+    2,
+  );
+  expectStatus(
+    [
+      'if true; then git push origin lab-1; fi',
+      'if false; then echo ok; else terraform plan; fi',
+      'terraform \\\n  -chdir=infra/envs/stage \\\n  plan -out tfplan',
+      'git \\\n  status',
+    ],
+    0,
+  );
+});
+
+test('uses the branch of the repository that git -C selects', () => {
+  // The agent sits on the issue branch; -C points at the copy on main, and the other way round.
+  expectStatus(
+    [
+      `git -C ${onMain} push`,
+      `git -C ${onMain} push origin HEAD`,
+      `git -C ${onMain} push origin @`,
+    ],
+    2,
+    onIssueBranch,
+  );
+  expectStatus(
+    [`git -C ${onIssueBranch} push`, `git -C ${onIssueBranch} push origin HEAD`],
+    0,
+    onMain,
+  );
+});

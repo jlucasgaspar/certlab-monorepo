@@ -25,7 +25,7 @@ The smoke test prints the `X-Request-ID`; the app logs it as `requestId`:
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
 REQUEST_ID='<request id printed by the smoke test>'
-aws logs filter-log-events --log-group-name /aws/lambda/stage-certlab-api \
+aws --profile certlab-stage-read logs filter-log-events --log-group-name /aws/lambda/stage-certlab-api \
   --start-time "$(( ($(date +%s) - 3600) * 1000 ))" \
   --filter-pattern "\"${REQUEST_ID}\"" \
   --query 'events[].message' --output text |
@@ -64,8 +64,8 @@ The next two checks use these variables:
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-API_ID="$(aws apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiId | [0]" --output text)"
-EXEC_URL="$(aws apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --output text)"
+API_ID="$(aws --profile certlab-stage-read apigatewayv2 get-apis --query "Items[?Name=='stage-certlab-api'].ApiId | [0]" --output text)"
+EXEC_URL="$(aws --profile certlab-stage-read apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --output text)"
 ```
 
 ## Check the default endpoint is disabled
@@ -74,7 +74,7 @@ Passes only when `DisableExecuteApiEndpoint` is `True` and the default endpoint 
 
 ```sh
 (
-  disabled="$(aws apigatewayv2 get-api --api-id "$API_ID" --query DisableExecuteApiEndpoint --output text)"
+  disabled="$(aws --profile certlab-stage-read apigatewayv2 get-api --api-id "$API_ID" --query DisableExecuteApiEndpoint --output text)"
   [ "$disabled" = True ] || { echo "DisableExecuteApiEndpoint is ${disabled:-empty}, expected True"; exit 1; }
   case "$EXEC_URL" in
     https://*.execute-api.us-east-1.amazonaws.com) ;;
@@ -92,20 +92,20 @@ Passes only when `DisableExecuteApiEndpoint` is `True` and the default endpoint 
 Expect only `GET /health`, one `AWS_PROXY` integration with payload `2.0`, `AutoDeploy` true, rate 5, burst 10; `nodejs26.x`, `arm64`, 256, 10, `Text`, no reserved concurrency (`{}`); an invoke policy with one statement for `apigateway.amazonaws.com` whose `SourceArn` ends in `/*/GET/health`; the trust to `lambda.amazonaws.com`, the four tags and retention 7. The `sed` filters replace the account ID and the API ID:
 
 ```sh
-aws apigatewayv2 get-routes --api-id "$API_ID" --query 'Items[].RouteKey'
-aws apigatewayv2 get-integrations --api-id "$API_ID" --query 'Items[].{type:IntegrationType,payload:PayloadFormatVersion}'
-aws apigatewayv2 get-stage --api-id "$API_ID" --stage-name '$default' \
+aws --profile certlab-stage-read apigatewayv2 get-routes --api-id "$API_ID" --query 'Items[].RouteKey'
+aws --profile certlab-stage-read apigatewayv2 get-integrations --api-id "$API_ID" --query 'Items[].{type:IntegrationType,payload:PayloadFormatVersion}'
+aws --profile certlab-stage-read apigatewayv2 get-stage --api-id "$API_ID" --stage-name '$default' \
   --query '{autoDeploy:AutoDeploy,rate:DefaultRouteSettings.ThrottlingRateLimit,burst:DefaultRouteSettings.ThrottlingBurstLimit}'
-aws lambda get-function-configuration --function-name stage-certlab-api \
+aws --profile certlab-stage-read lambda get-function-configuration --function-name stage-certlab-api \
   --query '{runtime:Runtime,arch:Architectures,memory:MemorySize,timeout:Timeout,logFormat:LoggingConfig.LogFormat,logGroup:LoggingConfig.LogGroup}'
-aws lambda get-function-concurrency --function-name stage-certlab-api
-aws lambda get-policy --function-name stage-certlab-api --query Policy --output text \
+aws --profile certlab-stage-read lambda get-function-concurrency --function-name stage-certlab-api
+aws --profile certlab-stage-read lambda get-policy --function-name stage-certlab-api --query Policy --output text \
   | sed -E 's/[0-9]{12}/<account-id>/g; s/execute-api:([a-z0-9-]+):<account-id>:[a-z0-9]+/execute-api:\1:<account-id>:<api-id>/g'
-aws iam get-role --role-name stage-certlab-api \
+aws --profile certlab-stage-read iam get-role --role-name stage-certlab-api \
   --query 'Role.{path:Path,description:Description,session:MaxSessionDuration,trust:AssumeRolePolicyDocument,tags:Tags}'
-aws iam get-role-policy --role-name stage-certlab-api --policy-name stage-certlab-api --query PolicyDocument \
+aws --profile certlab-stage-read iam get-role-policy --role-name stage-certlab-api --policy-name stage-certlab-api --query PolicyDocument \
   | sed -E 's/[0-9]{12}/<account-id>/g'
-aws logs describe-log-groups --log-group-name-prefix /aws/lambda/stage-certlab-api \
+aws --profile certlab-stage-read logs describe-log-groups --log-group-name-prefix /aws/lambda/stage-certlab-api \
   --query 'logGroups[].{name:logGroupName,retentionDays:retentionInDays}'
 ```
 
@@ -115,7 +115,7 @@ Record only these values and the date:
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-aws cloudwatch describe-alarms --alarm-name-prefix stage-certlab-api- \
+aws --profile certlab-stage-read cloudwatch describe-alarms --alarm-name-prefix stage-certlab-api- \
   --query 'MetricAlarms[].{name: AlarmName, state: StateValue, namespace: Namespace, metric: MetricName,
     statistic: Statistic, threshold: Threshold, period: Period, missing: TreatMissingData,
     actions: length(AlarmActions), ok: length(OKActions), insufficient: length(InsufficientDataActions)}' \

@@ -8,7 +8,7 @@
 // Any client or script can use it directly: node hooks/guard-commands.mjs --check '<command>'.
 
 import { execFileSync } from 'node:child_process';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
@@ -39,6 +39,7 @@ export function splitCommands(line) {
     }
     if (quote === '"') {
       if (c === '"') quote = null;
+      else if (c === '\\' && line[i + 1] === '\n') i++;
       else if (c === '\\' && i + 1 < line.length) word += line[++i];
       else word += c;
       continue;
@@ -46,6 +47,8 @@ export function splitCommands(line) {
     if (c === "'" || c === '"') {
       quote = c;
       word ??= '';
+    } else if (c === '\\' && line[i + 1] === '\n') {
+      i++;
     } else if (c === '\\' && i + 1 < line.length) {
       word = (word ?? '') + line[++i];
     } else if (/\s/.test(c) && c !== '\n') {
@@ -78,6 +81,21 @@ const WRAPPERS = new Set([
   'nice',
 ]);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
+// Shell keywords that can come before a command, as in `if ...; then git push -f; fi`.
+const KEYWORDS = new Set([
+  'if',
+  'then',
+  'else',
+  'elif',
+  'fi',
+  'do',
+  'done',
+  'while',
+  'until',
+  '!',
+  '{',
+  '}',
+]);
 
 // Remove variable assignments and wrappers such as `sudo` or `env`; open `bash -c '...'`
 // and `eval '...'` so their inner commands are checked too.
@@ -86,7 +104,7 @@ function unwrap(words) {
   for (;;) {
     if (rest.length === 0) return [];
     const program = basename(rest[0]);
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[0])) rest = rest.slice(1);
+    if (KEYWORDS.has(rest[0]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[0])) rest = rest.slice(1);
     else if (WRAPPERS.has(program)) {
       rest = rest.slice(1);
       while (
@@ -118,9 +136,12 @@ function shortFlags(args) {
   return args.filter((a) => /^-[A-Za-z]+$/.test(a)).flatMap((a) => [...a.slice(1)]);
 }
 
-function checkGit(args, cwd) {
+function checkGit(args, startDir) {
+  // Each `-C <path>` changes the directory Git works in, relative to the previous one.
+  let cwd = startDir;
   let i = 0;
   while (i < args.length && args[i].startsWith('-')) {
+    if (args[i] === '-C' && args[i + 1] !== undefined) cwd = resolve(cwd, args[i + 1]);
     i += ['-C', '-c', '--git-dir', '--work-tree', '--namespace'].includes(args[i]) ? 2 : 1;
   }
   const sub = args[i];
@@ -163,8 +184,20 @@ function checkGit(args, cwd) {
   return null;
 }
 
-function checkGh(args) {
-  const [group, action] = args;
+// `gh` accepts the repository option before or after the command group.
+const GH_OPTIONS_WITH_VALUE = new Set(['-R', '--repo', '--hostname']);
+
+function ghPositionals(args) {
+  const positional = [];
+  for (let i = 0; i < args.length; i++) {
+    if (GH_OPTIONS_WITH_VALUE.has(args[i])) i++;
+    else if (!args[i].startsWith('-')) positional.push(args[i]);
+  }
+  return positional;
+}
+
+function checkGh(args, line) {
+  const [group, action] = ghPositionals(args);
   if (group === 'pr' && action === 'merge')
     return 'agents never merge pull requests. The maintainer merges.';
   if (
@@ -175,7 +208,8 @@ function checkGh(args) {
     return 'agents never approve pull requests. Post a Comment review instead.';
   }
   if (group === 'api') {
-    const text = args.join(' ');
+    // The request body can come from another part of the line: a pipe, a here-string or a heredoc.
+    const text = `${args.join(' ')}\n${line}`;
     if (/pulls\/[^\s/]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge/.test(text)) {
       return 'agents never merge pull requests, also through the API.';
     }
@@ -200,10 +234,15 @@ const AWS_OPTIONS_WITH_VALUE = new Set([
 const AWS_READ_OPERATION = /^(describe|list|get|filter|simulate|lookup|search|batch-get|head)-/;
 
 function checkAws(args) {
-  let i = 0;
-  while (i < args.length && args[i].startsWith('-'))
-    i += AWS_OPTIONS_WITH_VALUE.has(args[i].split('=')[0]) && !args[i].includes('=') ? 2 : 1;
-  const [service, operation] = [args[i], args[i + 1]];
+  // Global options (such as --region or --no-cli-pager) can come before or after the service,
+  // so the service and the operation are the first two words that are not options or their values.
+  const positional = [];
+  for (let i = 0; i < args.length && positional.length < 2; i++) {
+    if (args[i].startsWith('-')) {
+      if (AWS_OPTIONS_WITH_VALUE.has(args[i]) && args[i + 1] !== undefined) i++;
+    } else positional.push(args[i]);
+  }
+  const [service, operation] = positional;
   if (
     !service ||
     service === 'help' ||
@@ -261,7 +300,7 @@ export function checkCommand(line, cwd = process.cwd()) {
       name === 'git'
         ? checkGit(args, cwd)
         : name === 'gh'
-          ? checkGh(args)
+          ? checkGh(args, line)
           : name === 'aws'
             ? checkAws(args)
             : name === 'terraform' || name === 'tofu'
