@@ -3,7 +3,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 
-import { createAuthRoutes, type AuthMount } from './auth/routes';
+import { authCors, createAuthRoutes, type AuthMount } from './auth/routes';
 import { clientErrorResponse, errorResponse, isClientErrorStatus } from './http/errors';
 import { createHealthRoutes } from './health/routes';
 import { createMeRoutes } from './me/routes';
@@ -54,6 +54,7 @@ export function createApp(options: AppOptions = {}) {
 
   app.route('/', createHealthRoutes());
   if (options.auth !== undefined) {
+    app.use('/v1/*', authCors(options.auth.trustedOrigins));
     app.route('/', createAuthRoutes(options.auth));
     app.route('/', createMeRoutes(options.auth));
   }

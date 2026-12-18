@@ -3,7 +3,6 @@ import type { MiddlewareHandler } from 'hono';
 import { errorResponse } from '../http/errors';
 import type { RequestLoggingVariables } from '../http/request-logging';
 import type { Auth } from './auth';
-import type { AuthSettings } from './settings';
 
 // The session check of the application routes (docs/auth-contract.md, "Session check"). It reads
 // the Better Auth session of the cookie before the handler and hands the handler only the user id.
@@ -31,18 +30,13 @@ export function sessionReader(auth: Auth): SessionReader {
   };
 }
 
-/** The name of the session cookie that Better Auth sets with these settings. */
-export function sessionCookieName(settings: AuthSettings): string {
-  return `${settings.secureCookies ? '__Secure-' : ''}${settings.cookiePrefix}.session_token`;
-}
-
 /**
  * Lets a request through only with a valid session. Without one, it answers 401 `unauthorized` and
  * the handler never runs. With one, it sets `userId` for the handler and the request log line.
  */
 export function requireSession(
   read: SessionReader,
-): MiddlewareHandler<{ Variables: RequestLoggingVariables }> {
+): MiddlewareHandler<{ Variables: RequestLoggingVariables & { userId: string } }> {
   return async (c, next) => {
     const { userId, headers } = await read(c.req.raw.headers);
     for (const cookie of headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true });

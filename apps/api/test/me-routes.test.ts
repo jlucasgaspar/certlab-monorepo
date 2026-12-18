@@ -19,13 +19,10 @@ import { captureLogs } from './helpers/log-capture';
 
 function appWithSession(userId?: string, setCookie?: string) {
   const logs = captureLogs();
-  const session = stubSession(userId);
-  if (setCookie !== undefined) {
-    session.readSession.mockResolvedValue({
-      userId,
-      headers: new Headers({ 'Set-Cookie': setCookie }),
-    });
-  }
+  const session = stubSession(
+    userId,
+    new Headers(setCookie === undefined ? {} : { 'Set-Cookie': setCookie }),
+  );
   const app = createApp({
     logger: logs.logger,
     docs: true,
@@ -83,6 +80,17 @@ describe('GET /v1/me', () => {
     const line = logs.lines().at(-1);
     expect(line).toMatchObject({ requestId: 'me-check-1', route: '/v1/me', status: 401 });
     expect(line).not.toHaveProperty('userId');
+  });
+});
+
+describe('GET /v1/me with another method', () => {
+  it('answers the application 404 without reading the session', async () => {
+    const { app, readSession } = appWithSession('user-42');
+
+    const response = await app.request('/v1/me', { method: 'POST' });
+
+    expect(response.status).toBe(404);
+    expect(readSession).not.toHaveBeenCalled();
   });
 });
 
@@ -172,35 +180,28 @@ describe('GET /v1/me with AUTH_ENABLED=false', () => {
 });
 
 describe('the OpenAPI document of GET /v1/me', () => {
-  interface Document {
-    paths: Record<
-      string,
-      {
-        get?: {
-          security?: unknown;
-          responses: Record<string, { content?: Record<string, { schema: { $ref?: string } }> }>;
-        };
-      }
-    >;
-    components: { schemas: Record<string, unknown>; securitySchemes?: Record<string, unknown> };
-  }
-
   it('records the session requirement and the 200 and 401 responses', async () => {
     const { app } = appWithSession();
-    const document = (await (await app.request('/openapi.json')).json()) as Document;
-    const operation = document.paths['/v1/me']?.get;
-
-    expect(operation?.security).toEqual([{ sessionCookie: [] }]);
-    expect(document.components.securitySchemes?.sessionCookie).toMatchObject({
-      type: 'apiKey',
-      in: 'cookie',
-      name: sessionCookieName,
+    const response = await app.request('/openapi.json');
+    const json = (content: string) => ({
+      content: { 'application/json': { schema: { $ref: `#/components/schemas/${content}` } } },
     });
-    expect(operation?.responses['200']?.content?.['application/json']?.schema.$ref).toBe(
-      '#/components/schemas/MeResponse',
-    );
-    expect(operation?.responses['401']?.content?.['application/json']?.schema.$ref).toBe(
-      '#/components/schemas/ErrorEnvelope',
-    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      paths: {
+        '/v1/me': {
+          get: {
+            security: [{ sessionCookie: [] }],
+            responses: { 200: json('MeResponse'), 401: json('ErrorEnvelope') },
+          },
+        },
+      },
+      components: {
+        securitySchemes: {
+          sessionCookie: { type: 'apiKey', in: 'cookie', name: sessionCookieName },
+        },
+      },
+    });
   });
 });

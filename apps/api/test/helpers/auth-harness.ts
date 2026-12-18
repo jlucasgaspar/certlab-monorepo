@@ -35,10 +35,13 @@ export const rotatedSecret = randomBytes(32).toString('base64url');
 
 export const sessionCookieName = '__Secure-certlab-test.session_token';
 
-/** A session reader that a stand-in mount uses: `userId` is the session, `undefined` none. */
-export function stubSession(userId?: string) {
+/**
+ * A session reader that a stand-in mount uses: `userId` is the session, `undefined` none, and
+ * `headers` the `Set-Cookie` headers of the read.
+ */
+export function stubSession(userId?: string, headers = new Headers()) {
   return {
-    readSession: vi.fn<SessionReader>(() => Promise.resolve({ userId, headers: new Headers() })),
+    readSession: vi.fn<SessionReader>(() => Promise.resolve({ userId, headers })),
     sessionCookieName,
   };
 }

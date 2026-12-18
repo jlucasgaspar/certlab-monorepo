@@ -3,11 +3,8 @@ import { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueInvite } from '../src/auth/invites';
-import {
-  requireSession,
-  sessionCookieName as cookieNameOf,
-  sessionReader,
-} from '../src/auth/session';
+import { createAuthMount } from '../src/auth/runtime';
+import { requireSession, sessionReader } from '../src/auth/session';
 import {
   call,
   createAuthApp,
@@ -29,6 +26,14 @@ const password = 'sentinel-password-5d1e8b';
 const day = 24 * 60 * 60 * 1000;
 
 let database: TestDatabase;
+
+/** The session token of a `name=value` session cookie: the value is `<token>.<signature>`. */
+function tokenOf(cookie: string) {
+  return defined(
+    decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)).split('.')[0],
+    'the session token',
+  );
+}
 
 describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
   let logs: ReturnType<typeof captureLogs>;
@@ -67,22 +72,11 @@ describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
   }
 
   /**
-   * Checks that the cookie gets the 401 envelope on `GET /v1/me` of the app, with no user id in the
-   * log, and that a handler behind the same session check never runs.
+   * Checks that a handler behind the session check never runs for the cookie, then that
+   * `GET /v1/me` answers the 401 envelope with no user id in the log. The handler check runs first:
+   * Better Auth deletes an expired session row on the first read.
    */
-  async function expectRejected(
-    cookie: string | undefined,
-    app = harness.app,
-    auth = harness.auth,
-  ) {
-    const response = await call(app, 'GET', '/v1/me', {
-      origin: '',
-      ...(cookie === undefined ? {} : { cookie }),
-    });
-    expect(response.status).toBe(401);
-    expect(errorEnvelopeSchema.parse(await response.json()).error.code).toBe('unauthorized');
-    expect(logs.lines().at(-1)).not.toHaveProperty('userId');
-
+  async function expectRejected(cookie: string | undefined, { app, auth } = harness) {
     const handler = vi.fn(() => new Response('ran'));
     const guarded = new Hono().get('/v1/guarded', requireSession(sessionReader(auth)), handler);
     const guardedResponse = await guarded.request(`${testSettings.baseURL}/v1/guarded`, {
@@ -90,6 +84,14 @@ describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
     });
     expect(guardedResponse.status).toBe(401);
     expect(handler).not.toHaveBeenCalled();
+
+    const response = await call(app, 'GET', '/v1/me', {
+      origin: '',
+      ...(cookie === undefined ? {} : { cookie }),
+    });
+    expect(response.status).toBe(401);
+    expect(errorEnvelopeSchema.parse(await response.json()).error.code).toBe('unauthorized');
+    expect(logs.lines().at(-1)).not.toHaveProperty('userId');
   }
 
   it('returns the user id and logs it, never the email or the session token', async () => {
@@ -101,19 +103,12 @@ describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ userId });
     expect(logs.lines().at(-1)).toMatchObject({ route: '/v1/me', status: 200, userId });
-    const token = defined(
-      decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)).split('.')[0],
-      'the token',
-    );
     expect(logs.raw()).not.toContain(email);
-    expect(logs.raw()).not.toContain(token);
+    expect(logs.raw()).not.toContain(tokenOf(cookie));
   });
 
-  it('names the session cookie as Better Auth sets it', async () => {
-    const context = await harness.auth.$context;
-
-    expect(cookieNameOf(testSettings)).toBe(sessionCookieName);
-    expect(context.authCookies.sessionToken.name).toBe(sessionCookieName);
+  it('names the session cookie of the OpenAPI scheme as Better Auth sets it', () => {
+    expect(createAuthMount(harness.auth, testSettings).sessionCookieName).toBe(sessionCookieName);
   });
 
   it('refreshes the cookie of a session in use for more than a day (D4)', async () => {
@@ -142,9 +137,7 @@ describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
 
   it('rejects a cookie with an invalid signature', async () => {
     const { cookie } = await signUp('me-invalid@example.test');
-    const [token] = decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)).split('.');
-
-    await expectRejected(`${sessionCookieName}=${encodeURIComponent(`${token ?? ''}.forged`)}`);
+    await expectRejected(`${sessionCookieName}=${encodeURIComponent(`${tokenOf(cookie)}.forged`)}`);
   });
 
   it('rejects an expired session', async () => {
@@ -171,6 +164,6 @@ describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
     // A new execution environment reads the new secret; the session row is still there.
     const rotated = createAuthApp(database, { logger: logs.logger, secret: rotatedSecret });
 
-    await expectRejected(cookie, rotated.app, rotated.auth);
+    await expectRejected(cookie, rotated);
   });
 });

@@ -3,7 +3,9 @@ import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
 import { createAuth, type Auth } from './auth';
 import type { AuthMount } from './routes';
-import { sessionCookieName, sessionReader } from './session';
+import { getCookies } from 'better-auth/cookies';
+
+import { sessionReader } from './session';
 import {
   readAuthEnabled,
   readAuthSettings,
@@ -44,7 +46,7 @@ export function createAuthMount(auth: Auth, settings: AuthSettings): AuthMount {
     trustedOrigins: settings.trustedOrigins,
     handler: auth.handler,
     readSession: sessionReader(auth),
-    sessionCookieName: sessionCookieName(settings),
+    sessionCookieName: getCookies(auth.options).sessionToken.name,
   };
 }
 
