@@ -1,7 +1,9 @@
+import { isValidIP } from '@better-auth/core/utils/ip';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 
+import type { AppEnv } from '../app';
 import { errorResponse } from '../http/errors';
 import { withValidationHooks } from '../http/validation';
 import { inviteHeader } from './admission';
@@ -56,7 +58,7 @@ export const disabledLibraryPaths = [
 ] as const;
 
 /** Whether a concrete path matches a matrix path, where a `:name` segment matches one segment. */
-function matchesPath(pattern: string, path: string): boolean {
+export function matchesPath(pattern: string, path: string): boolean {
   const expected = pattern.split('/');
   const actual = path.split('/');
   return (
@@ -139,6 +141,18 @@ export function rejectedOrigin(request: Request, trustedOrigins: readonly string
     : { code: 'INVALID_ORIGIN', message: 'Invalid origin' };
 }
 
+/** The only request header Better Auth reads the client IP from (docs/auth-contract.md, "Key source"). */
+export const clientIpHeader = 'x-certlab-client-ip';
+
+/**
+ * Why a request has no trusted client IP, or `undefined` when it has one. The value must be a
+ * single IPv4 or IPv6 address, the only form Better Auth reads from the header.
+ */
+export function untrustedClientIp(value: string | null): 'missing' | 'invalid' | undefined {
+  if (value === null || value.trim() === '') return 'missing';
+  return isValidIP(value.trim()) ? undefined : 'invalid';
+}
+
 export interface AuthMount {
   trustedOrigins: readonly string[];
   /** The Better Auth handler, `auth.handler`. */
@@ -150,16 +164,32 @@ export interface AuthMount {
  * `/auth/*` pattern per method, so the request log records `/auth/*`, never the path, which can hold
  * a token. A path outside the matrix answers the application 404 from here; a method outside it
  * matches no route and gets the not-found handler of the app.
+ *
+ * Rate limits (docs/auth-contract.md, "Rate limits"): a request without a trusted client IP answers
+ * 500 before the handler, so Better Auth never counts it in a shared bucket, and the Better Auth
+ * 429 becomes the `rate_limited` envelope with `Retry-After`.
  */
 export function createAuthRoutes(mount: AuthMount) {
   const pattern = `${authBasePath}/*`;
-  const routes = withValidationHooks(new OpenAPIHono());
+  const routes = withValidationHooks(new OpenAPIHono<AppEnv>());
   routes.use(pattern, authCors(mount.trustedOrigins));
   routes.on(['GET', 'POST'], pattern, async (c) => {
     if (!isAllowedAuthRoute(c.req.method, c.req.path)) return errorResponse(c, 404, 'not_found');
+    const ipProblem = untrustedClientIp(c.req.header(clientIpHeader) ?? null);
+    if (ipProblem !== undefined) {
+      // The reason only, never the value of the header.
+      c.get('logger').error({ reason: ipProblem }, 'auth request without a trusted client IP');
+      return errorResponse(c, 500, 'internal_error');
+    }
     const rejection = rejectedOrigin(c.req.raw, mount.trustedOrigins);
     if (rejection !== undefined) return c.json(rejection, 403);
-    return withoutSessionToken(await mount.handler(c.req.raw));
+    const response = await mount.handler(c.req.raw);
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('X-Retry-After');
+      if (retryAfter !== null) c.header('Retry-After', retryAfter);
+      return errorResponse(c, 429, 'rate_limited');
+    }
+    return withoutSessionToken(response);
   });
   return routes;
 }

@@ -1,12 +1,24 @@
-import { serve, type ServerType } from '@hono/node-server';
+import { serve, type Http2Bindings, type HttpBindings, type ServerType } from '@hono/node-server';
 import type { AddressInfo } from 'node:net';
 
 import { createApp } from './app';
-import type { AuthMount } from './auth/routes';
+import { clientIpHeader, type AuthMount } from './auth/routes';
 
 export interface NodeServer {
   server: ServerType;
   port: number;
+}
+
+/**
+ * The request with the client IP header set from the socket address, the local counterpart of the
+ * Lambda `sourceIp`. An incoming header of that name is replaced (docs/auth-contract.md, "Key source").
+ */
+export function withSocketIp(request: Request, env: HttpBindings | Http2Bindings): Request {
+  const headers = new Headers(request.headers);
+  headers.delete(clientIpHeader);
+  const address = env.incoming.socket.remoteAddress;
+  if (address !== undefined) headers.set(clientIpHeader, address);
+  return new Request(request, { headers });
 }
 
 /** Starts the app on Node with the local docs enabled. Port 0 picks a free port. */
@@ -15,10 +27,12 @@ export function startNodeServer(
   hostname = '127.0.0.1',
   auth?: AuthMount,
 ): Promise<NodeServer> {
+  const app = createApp({ docs: true, auth });
   return new Promise((resolve, reject) => {
     const server = serve(
       {
-        fetch: createApp({ docs: true, auth }).fetch,
+        fetch: (request: Request, env: HttpBindings | Http2Bindings) =>
+          app.fetch(withSocketIp(request, env), env),
         port,
         hostname,
       },

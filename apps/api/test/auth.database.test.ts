@@ -785,7 +785,10 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
     });
 
     it('answers a database failure with a 500 that carries no detail', async () => {
+      // The rate-limit counter works, so the failure comes from the Better Auth query of the user.
       const empty = await createTestDatabase();
+      await migrateTestDatabase(empty);
+      await empty.pool.query('DROP TABLE "user" CASCADE');
       try {
         const { app: broken } = createAuthApp(empty, { logger: logs.logger });
         const response = await call(broken, 'POST', '/auth/sign-in/email', {

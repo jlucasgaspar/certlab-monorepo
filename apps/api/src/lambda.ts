@@ -1,8 +1,13 @@
-import { handle } from '@hono/aws-lambda';
+import {
+  handle,
+  type ApiGatewayRequestContextV2,
+  type LambdaContext,
+  type LambdaEvent,
+} from '@hono/aws-lambda';
 import type { Context } from 'hono';
 
 import { createApp } from './app';
-import type { AuthMount } from './auth/routes';
+import { clientIpHeader, type AuthMount } from './auth/routes';
 import { loadAuth, type SecretReader } from './auth/runtime';
 import type { Environment } from './auth/settings';
 import { ssmSecretReader } from './aws/parameters';
@@ -26,15 +31,33 @@ function readLambdaIds(c: Context): PlatformIds {
   };
 }
 
+/** An HTTP API payload 2.0 event, the only kind the stage API Gateway sends. */
+type HttpApiEvent = Extract<LambdaEvent, { requestContext: ApiGatewayRequestContextV2 }>;
+
+/**
+ * The event with the client IP header set from `requestContext.http.sourceIp` (payload 2.0), the
+ * address API Gateway saw. Any incoming header of that name, in any case, is dropped first, so a
+ * client never chooses its rate-limit key (docs/auth-contract.md, "Key source").
+ */
+export function withClientIp(event: HttpApiEvent): HttpApiEvent {
+  const headers = Object.fromEntries(
+    Object.entries(event.headers).filter(([name]) => name.toLowerCase() !== clientIpHeader),
+  );
+  headers[clientIpHeader] = event.requestContext.http.sourceIp;
+  return { ...event, headers };
+}
+
 /** Builds the Lambda handler. Tests inject a logger; production uses the stdout default. */
 export function createHandler(logger?: Logger, auth?: AuthMount) {
-  return handle(
+  const lambda = handle(
     createApp({
       ...(logger === undefined ? {} : { logger }),
       auth,
       readPlatformIds: readLambdaIds,
     }),
   );
+  return (event: HttpApiEvent, lambdaContext?: LambdaContext) =>
+    lambda(withClientIp(event), lambdaContext);
 }
 
 export interface LambdaStartupOptions {
