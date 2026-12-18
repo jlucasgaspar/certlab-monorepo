@@ -105,7 +105,7 @@ The author may apply a different fix when it meets the same validation. The revi
 
 CertLab agents write review comments in Brazilian Portuguese. The reviewer and the author use the [`i-have-adhd`](../skills/i-have-adhd/SKILL.md) skill for every review comment: findings, summaries and replies.
 
-- Open every comment with the author signature on its own line, as inline code so no account is mentioned: `made by @reviewer-certlab` or `made by @dev-certlab`.
+- Open every comment with the signature line ``made by `@reviewer-certlab` `` or ``made by `@dev-certlab` ``, with the handle in inline code so no account is mentioned.
 - Lead with the outcome or the decision: the verdict, the fix, or what is still open.
 - One action per item. Keep the problem, evidence, impact, fix, place and validation visible; collapse logs.
 - End with the next step and who takes it when something remains.

@@ -13,7 +13,7 @@ Deploy, confirm, diagnose and recover the API in stage. Every merge to `main` de
 | Change a console-managed IAM piece | [Execution role and bootstrap](#execution-role-and-bootstrap) |
 | Replace the certificate, classify an uncertain migration, or stop managing an alarm | [Appendix](#appendix-rare-recovery-procedures) |
 
-**Code:** `infra/envs/stage`, `apps/api/scripts/package-lambda.mjs`, `.github/workflows/stage-terraform.yml` and `scripts/`. **Decisions:** [ADR-0003](adr/0003-backend-typescript-hono.md) and [ADR-0006](adr/0006-infrastructure-aws-terraform.md). **Related:** the CI identity and its IAM matrix in [github-oidc-runbook.md](github-oidc-runbook.md#phase-13-permission-matrix), the pull request checks in [ci.md](ci.md), naming and tags in [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags). The history of the first deploy and of the domain rollout is archived in Linear ([where to find it](../README.md#project-history-and-archived-records)).
+**Code:** `infra/envs/stage`, `apps/api/scripts/package-lambda.mjs`, `.github/workflows/stage-terraform.yml` and `scripts/`. **Decisions:** [ADR-0003](adr/0003-backend-typescript-hono.md) and [ADR-0006](adr/0006-infrastructure-aws-terraform.md). **Related:** the CI identity and its IAM matrix in [github-oidc-runbook.md](github-oidc-runbook.md#phase-13-permission-matrix), the pull request checks in [ci.md](ci.md), naming and tags in [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags). The history of the first deploy and of the domain rollout is archived in Linear (LAB-33 and LAB-37; [where to find it](../README.md#project-history-and-archived-records)).
 
 ## Access and risks
 
@@ -43,8 +43,6 @@ Deploy, confirm, diagnose and recover the API in stage. Every merge to `main` de
 2. **Plan.** `lambda_package_path` (`infra/envs/stage/variables.tf`) points to the zip. `terraform validate` treats it as unknown, so `scripts/validate-terraform.sh` passes on a clean checkout with no `apps/api/dist`; a plan without the zip fails with a clear error.
 3. **Detect.** A code change changes the hash, and the plan shows an in-place update of the function. No code change, no diff.
 4. **One writer.** Terraform is the only writer of the function code, so the console and CI cannot drift on it.
-
-Recovering the previous version is a new pull request, not an instant switch: see [Roll back](#roll-back).
 
 ## Execution role and bootstrap
 
@@ -158,6 +156,8 @@ To recreate a piece, follow this order from that piece on. Each AWS piece is its
 
 The first custom domain of an account needs the service-linked role `AWSServiceRoleForAPIGateway`, which CI cannot create. It exists in `certlab-stage`.
 
+ACM renews the certificate while it is in use and the piece 2 record resolves. To replace it, see [Replace the certificate](#replace-the-certificate).
+
 ### Custom domain target
 
 The `api.stage` CNAME points to `d-<id>.execute-api.us-east-1.amazonaws.com`. The output is sensitive, so read it in the console (**API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations**) or with the read-only profile, in bash:
@@ -181,10 +181,6 @@ curl -s -i https://api.stage.certlab.app/health 2>/dev/null
 ```
 
 Expect `AVAILABLE`, one mapping with an empty key and `$default`, `dig` returning the target, and `HTTP/2 200` with `X-Request-ID` and `{"status":"ok"}`. Keep the target and the certificate ID in your terminal; issues and pull requests do not need them.
-
-### Replace the certificate
-
-Not expected in the MVP: ACM renews the certificate while it is in use and the piece 2 record resolves. If it must be replaced, follow [Replace the certificate](#replace-the-certificate-1) in the appendix.
 
 ## Automatic deploy runbook
 
@@ -371,7 +367,6 @@ Expect one line with the same `requestId`, `GET`, `/health` and `200`. Record on
 
 - **Failure midway through an apply.** A created but unfinished resource is `tainted`; the next plan replaces it, the guard blocks it, and the maintainer deletes it (and its dependents) in the console. See [Delete and recreate a resource](#delete-and-recreate-a-resource).
 - **No emergency shutdown.** A code rollback leaves the public endpoint, the invoke permission and the CI policy in place. To stop the API, the maintainer disables the workflow, waits for every running and pending run, then deletes the resources in the console, forgets them with a reviewed `removed` block and restores the previous CI policy.
-- **Replacements.** [Roll back](#roll-back) covers in-place changes only (code, memory, timeout, throttling, tags).
 - **Removing a tag from an API Gateway resource, or the log group retention,** is an in-place update that fails with `AccessDenied`: the CI role has no `apigateway:DELETE` or `logs:DeleteRetentionPolicy`, and the guard does not catch it. The maintainer removes it in the console right before the merge that removes it from the code, and no other merge enters in between.
 - **Drift.** A plan that updates the federation or the execution role means the console and the code differ. Do not apply it; fix one side and plan again. The guard fails it.
 - **Redaction filter or lock.** A Terraform step whose log ends abruptly, or a run that died, can leave the native lock file: follow [infra/README.md](../infra/README.md#recovery), then read the log.
@@ -420,7 +415,7 @@ aws logs describe-log-groups --log-group-name-prefix /aws/lambda/stage-certlab-a
   --query 'logGroups[].{name:logGroupName,retentionDays:retentionInDays}'
 ```
 
-Use `curl -s` and drop curl's errors: `curl -S` prints the URL in its error messages. The one-off procedure that proved an API Gateway 404 without a Lambda invocation is archived in Linear; its result is recorded in LAB-35.
+Use `curl -s` and drop curl's errors: `curl -S` prints the URL in its error messages.
 
 ## HTTP contract
 
@@ -453,7 +448,7 @@ Read-only. Record only these values and the date:
 
 ```sh
 export AWS_PROFILE=certlab-stage-read AWS_REGION=us-east-1
-aws cloudwatch describe-alarms --profile certlab-stage-read --alarm-name-prefix stage-certlab-api- \
+aws cloudwatch describe-alarms --alarm-name-prefix stage-certlab-api- \
   --query 'MetricAlarms[].{name: AlarmName, state: StateValue, namespace: Namespace, metric: MetricName,
     statistic: Statistic, threshold: Threshold, period: Period, missing: TreatMissingData,
     actions: length(AlarmActions), ok: length(OKActions), insufficient: length(InsufficientDataActions)}' \
@@ -471,7 +466,7 @@ Expect the four alarms of the table with `actions`, `ok` and `insufficient` equa
 ## Rules preserved from the existing pipeline
 
 - **Pull requests** run only the checks in [ci.md](ci.md), with no AWS credentials and no `environment: stage`.
-- **Mutual exclusion.** Every workflow that writes the stage state uses the concurrency group `stage-terraform` with `cancel-in-progress: false`; the native S3 lock is the second barrier.
+- **Mutual exclusion.** Every workflow that writes the stage state uses the concurrency group `stage-terraform` ([Triggers](#triggers)); the native S3 lock is the second barrier.
 - **Plan retention.** The plan file stays on the runner, never uploaded.
 - **Identity.** Only a job with `environment: stage` on `main` assumes the role, and the role cannot change its own trust or permissions.
 - Importing other manual resources and widening the CI role follow their own issue, with the plan reviewed first.
@@ -639,7 +634,7 @@ removed {
 ```
 
 2. In the same change, drop each assert in `infra/envs/stage/tests/alarms.tftest.hcl` that names the forgotten key (for `lambda-duration`, `threshold == 8000`), and keep the asserts over `values(aws_cloudwatch_metric_alarm.api)`. Otherwise `terraform test` fails with `Invalid index`.
-3. Follow steps 2 to 4 of [Forget a resource](#forget-a-resource). **Stop** unless the reviewed plan shows `aws_cloudwatch_metric_alarm.forgotten_lambda_duration` as `forget`, moved from `aws_cloudwatch_metric_alarm.api["lambda-duration"]`, the other three alarms with no change, and `0 to destroy`.
+3. Follow steps 2 to 4 of [Forget a resource](#forget-a-resource), with the wait of step 2 of [Delete and recreate a resource](#delete-and-recreate-a-resource). **Stop** unless the reviewed plan shows `aws_cloudwatch_metric_alarm.forgotten_lambda_duration` as `forget`, moved from `aws_cloudwatch_metric_alarm.api["lambda-duration"]`, the other three alarms with no change, and `0 to destroy`.
 4. To delete it from AWS too, the maintainer deletes the unmanaged alarm in the console after that apply. A later pull request may drop the two blocks once every state that held the alarm has applied them.
 
 ### Stop managing all four alarms

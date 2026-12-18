@@ -1,6 +1,6 @@
 # Issue Writing Standard
 
-Write each issue as the smallest executable specification that lets an agent deliver one outcome without guessing a product or architecture decision. Write the issue itself in the language the maintainer's local instructions set (Brazilian Portuguese in Linear).
+Write each issue as the smallest executable specification that lets an agent deliver one outcome without guessing a product or architecture decision. Write the issue in Brazilian Portuguese.
 
 **Before you create an issue:** the PM runs [`commands/prepare-ticket.md`](../commands/prepare-ticket.md) and asks the maintainer the scope and acceptance questions first.
 

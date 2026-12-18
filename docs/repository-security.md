@@ -22,7 +22,7 @@ Settings:
 - Merge commits only, no force pushes and no branch deletion.
 - No bypass actor: not the repository admin role, not either maintainer account, no GitHub App and no workflow.
 
-The evidence that removed the bypass actor, and the earlier bypass period, are archived in Linear (LAB-68; see [where to find it](../README.md#project-history-and-archived-records)).
+The evidence that removed the bypass actor, and the earlier bypass period, are archived in Linear under `Processo de engenharia` (see [where to find it](../README.md#project-history-and-archived-records)).
 
 ### Review model: two maintainer accounts
 
