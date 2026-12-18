@@ -10,11 +10,13 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 
 | Folder | What it holds |
 | --- | --- |
-| [`rules/`](rules/CONTEXT.md) | Short always-on rules: Markdown writing and review comments |
-| [`commands/`](commands/CONTEXT.md) | Procedures to run on request, such as `prepare-ticket.md` before any new issue |
-| [`skills/`](skills/CONTEXT.md) | The CertLab skills of every role |
+| [`rules/`](rules/CONTEXT.md) | Short always-on rules: Markdown, code review, review comments, issues and PR linking |
+| [`commands/`](commands/CONTEXT.md) | Procedures to run on request: `prepare-ticket.md` before any new issue, open, review and fix a pull request, and stage operations |
+| [`skills/`](skills/CONTEXT.md) | Skills shared by more than one role, such as `i-have-adhd` and `code-review-fix-scope` |
 | [`hooks/`](hooks/CONTEXT.md) | Portable agent-client hooks (none yet; Git hooks are in `lefthook.yml`) |
-| [`agents/`](agents/CONTEXT.md) | Guidance per role: PM, Designer, Dev, Reviewer and QA |
+| [`agents/`](agents/CONTEXT.md) | One file per role (PM, Designer, Dev, Reviewer, QA) with its steps and limits |
+
+**Each role's guidance lives only in `agents/<role>.md`.** There are no per-role skills: a local agent profile points to its `agents/<role>.md` and keeps only private settings (accounts, paths, chat tools). Change a role's steps there, not in a local copy.
 
 Each folder of `docs/`, `apps/` and `packages/`, and each code folder under `src/`, has a short `CONTEXT.md` that says what it is for.
 
@@ -44,7 +46,7 @@ Each folder of `docs/`, `apps/` and `packages/`, and each code folder under `src
 
 - Write repository documentation in English, including `README.md`, `docs/vision.md`, `CLAUDE.md`, `AGENTS.md`, and `docs/design.md`.
 - Keep code, identifiers, comments, commit messages, pull requests, and public GitHub issues in English.
-- Issue-tracker (Linear) issues and documents are written in Brazilian Portuguese; issues follow `docs/issue-writing-standard.md`. Documentation in this repository stays in English. Linear page titles quoted here, such as the themes in `README.md`, keep their Portuguese names so they can be found.
+- Issue-tracker (Linear) issues and documents are written in Brazilian Portuguese; issues follow `rules/issue-writing.md`. Documentation in this repository stays in English. Linear page titles quoted here, such as the themes in `README.md`, keep their Portuguese names so they can be found.
 
 ## Product localization
 
@@ -62,12 +64,12 @@ Each folder of `docs/`, `apps/` and `packages/`, and each code folder under `src
 
 ## Issue quality
 
-- Follow `docs/issue-writing-standard.md` whenever creating, splitting, or materially refining an issue.
+- Follow `rules/issue-writing.md` whenever creating, splitting, or materially refining an issue.
 - Give each implementation issue one primary deliverable, explicit in-scope and out-of-scope boundaries, verifiable acceptance criteria, expected validation, and direct references.
 - When an issue references a broad roadmap item, design section, or ADR, state the exact subset that applies.
 - Do not invent a missing product or architecture decision. Resolve it first or create a focused discovery issue.
 - Before creating an issue, the PM runs [`commands/prepare-ticket.md`](commands/prepare-ticket.md): a `grill-me` interview with the maintainer about scope and acceptance criteria, with the decisions recorded in Linear.
-- End each roadmap phase or numbered workstream with a wrap-up issue that follows the consolidation rules in `docs/issue-writing-standard.md`.
+- End each roadmap phase or numbered workstream with a wrap-up issue that follows the consolidation rules in `rules/issue-writing.md`.
 
 ## Project history in Linear
 
@@ -81,12 +83,12 @@ Each folder of `docs/`, `apps/` and `packages/`, and each code folder under `src
 - Branch names follow `lab-<number>-<short-description>`: lowercase, hyphen-separated, no user prefix. Example: `lab-8-monorepo-pnpm-turborepo`. Do not use the branch name Linear suggests.
 - Commits follow Conventional Commits, in English. Example: `feat(api): add health endpoint`. Reference the Linear issue in the commit body when useful (`Refs: LAB-8`).
 - Every pull request links its Linear issue and carries the issue key in the title. Example: `build: scaffold pnpm and Turborepo monorepo (LAB-8)`.
-- The PR body states the Linear relation explicitly, separate from commit references: `Fixes LAB-123` in the final PR that delivers every acceptance criterion and external step, and `Contributes to LAB-123` in a partial PR. Never use `Refs:` in a PR body. `Refs:` stays a commit-body reference and does not decide whether the issue closes. See `docs/linear-pr-linking.md`.
+- The PR body states the Linear relation explicitly, separate from commit references: `Fixes LAB-123` in the final PR that delivers every acceptance criterion and external step, and `Contributes to LAB-123` in a partial PR. Never use `Refs:` in a PR body. `Refs:` stays a commit-body reference and does not decide whether the issue closes. See `rules/linear-pr-linking.md`.
 - Merge with a merge commit, which keeps the branch history. Every commit on the branch must be a valid Conventional Commit, because none is rewritten on merge; keep the branch history clean (no `wip` commits).
 
 ## Pull requests and code review
 
-- Follow [`docs/code-review.md`](docs/code-review.md). In short: run the checks and the Claude Code `simplify` skill before opening the pull request, open it ready for review, and send the reviewer the link and the full head SHA right away.
+- Follow [`rules/code-review.md`](rules/code-review.md). In short: run the checks and the Claude Code `simplify` skill before opening the pull request, open it ready for review, and send the reviewer the link and the full head SHA right away.
 - In fix rounds, change only what the findings ask and list other findings apart for a later decision ([`code-review-fix-scope`](skills/code-review-fix-scope/SKILL.md)).
 - A pull request has at most three review rounds. If findings remain after the third, the PM takes them to the maintainer, who decides how to continue before another round.
 - Reviewer and author write every GitHub review comment with `i-have-adhd` ([`rules/review-comments.md`](rules/review-comments.md)).

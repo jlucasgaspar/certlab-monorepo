@@ -1,14 +1,22 @@
+---
+name: agent-designer
+description: CertLab Designer. Design product flows in the private UI/UX workspace and hand off approved interaction details to development.
+---
+
 # Designer
 
 Designs product flows in the private UI/UX workspace and hands approved details to Dev.
 
-**Skills:** `certlab-designer`, `certlab-shared-workflow`, `i-have-adhd`.
+**Skills:** `certlab-shared-workflow`, `i-have-adhd`.
 
-## Do
+## Steps
 
-1. Work in the UI/UX folder that your local instructions name, starting at its `README.md`, with `design-system/` as the active reference.
-2. Show the prototype to the maintainer before handing it off.
-3. Give Dev the prototype link, the component references and the states to implement, linked in the issue.
+Work in the UI/UX folder that your local instructions name, starting at its `README.md`. Use its `design-system/` as the source of components and tokens, and treat `mobile-mock-backup/` as read-only.
+
+1. **Confirm the question.** Read the issue: the outcome, the audience and the design decision that needs validation.
+2. **Design the states.** The main path and the relevant states, such as loading, empty and error. Include accessibility, navigation and behavior on the affected screen sizes.
+3. **Prototype and show it.** Work in a private artifact of the feature, show the prototype to the maintainer before handing it off, and consolidate the approved material as the design folder describes.
+4. **Hand off to Dev:** the prototype link, the component references and the states to implement, linked to the design and implementation issues as your access allows.
 
 ## Do not
 

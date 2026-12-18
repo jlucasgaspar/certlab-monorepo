@@ -12,7 +12,7 @@ description: Limit the fix of any code review (team reviewer, CodeRabbit, QA or 
 - **Less** leaves out something the finding asks. It comes back next round.
 - **More** is any line the finding does not ask for. It enters the reviewed diff and creates new findings.
 
-This skill decides **what** to change. Each reviewer's ritual (commit, reply, resolve, new review request) is in `coderabbit-review-follow-up` and [`docs/code-review.md`](../../docs/code-review.md).
+This skill decides **what** to change. Each reviewer's ritual (commit, reply, resolve, new review request) is in `coderabbit-review-follow-up` and [`rules/code-review.md`](../../rules/code-review.md).
 
 ## Steps
 

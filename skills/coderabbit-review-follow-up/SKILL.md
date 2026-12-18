@@ -7,14 +7,14 @@ description: Answer CodeRabbit or team reviewer findings on a CertLab pull reque
 
 > **Repository paths.** Links here are relative to this skill's folder in a clone of `certlab-monorepo`. In an installed copy outside the clone, open each `../../<path>` link as `<path>` from the root of your clone.
 
-Decide what to change with `code-review-fix-scope` first. Write every reply with `i-have-adhd`, in Brazilian Portuguese, opening with the author signature line of [`docs/code-review.md`](../../docs/code-review.md#write-comments-that-are-easy-to-act-on). The `@coderabbitai review` comment stands alone, without the signature.
+Decide what to change with `code-review-fix-scope` first. Write every reply with `i-have-adhd`, in Brazilian Portuguese, opening with the author signature line of [`rules/code-review.md`](../../rules/review-comments.md). The `@coderabbitai review` comment stands alone, without the signature.
 
 ## Steps
 
 1. **List the open conversations** with `gh api graphql`, reading `reviewThreads` (`id`, `isResolved`, `isOutdated`, `path`, `line`, author and first comment).
 2. **Fix and check.** Run the local checks before the commit (formatting, commit lint, hygiene, `git diff --check`). In checks you write: fail on an empty or missing value instead of passing, test the exact success condition and fail on anything else, try the main cases with simulated input before the push, and confirm in the official documentation any number or status the text states.
 3. **Push** to the issue branch with the authorized account. Never approve on GitHub.
-4. **Reply in each fixed conversation** with the [author reply template](../../docs/code-review.md#author-reply-template): the SHA, what changed and why, what stayed the same, and how it was tested.
+4. **Reply in each fixed conversation** with the [author reply template](../../commands/fix-review.md#author-reply-template): the SHA, what changed and why, what stayed the same, and how it was tested.
 5. **Resolve by origin:**
    - **CodeRabbit:** resolve it with `resolveReviewThread` right after the reply. Replying does not resolve it, and the merge needs every conversation resolved.
    - **Team reviewer:** leave it open. The reviewer revalidates on the new SHA and resolves it.

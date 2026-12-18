@@ -1,66 +1,60 @@
 # Continuous integration and branch protection
 
-CI is the definitive quality gate (see [ADR-0008](adr/0008-ai-first-guardrails.md)). Local Git hooks ([git-hooks.md](git-hooks.md)) give faster feedback, but nothing merges without a green CI.
-
-See [Code review](code-review.md) for finding severity, review conversations, and verification after a fix.
+CI is the quality gate ([ADR-0008](adr/0008-ai-first-guardrails.md)). Local [Git hooks](git-hooks.md) give faster feedback, but nothing merges without a green CI. Review rules: [rules/code-review.md](../rules/code-review.md).
 
 ## Workflow
 
-`.github/workflows/ci.yml` runs on pull requests targeting `main` and on pushes to `main`. Dependencies are installed with `pnpm install --frozen-lockfile` using the Node.js version from `.nvmrc` and the pnpm version from the `packageManager` field. Third-party actions are pinned to commit SHAs.
+`.github/workflows/ci.yml` runs on pull requests to `main` and on pushes to `main`, with `pnpm install --frozen-lockfile`, the Node.js of `.nvmrc` and the pnpm of `packageManager`. Third-party actions are pinned to commit SHAs.
 
-| Check (job name)      | What it runs                                                              |
-| --------------------- | ------------------------------------------------------------------------- |
-| `Lint`                | `pnpm format:check` and `pnpm lint`                                       |
-| `Typecheck`           | `pnpm typecheck`                                                          |
-| `Test`                | `pnpm --filter @certlab/api db:check` (migration drift) and `pnpm test`, with a `postgres:18.7` service for the database tests of `apps/api` |
-| `Build`               | `pnpm build`                                                              |
-| `Repository hygiene`  | `scripts/check-public-repo-hygiene.sh`                                    |
-| `Commit messages`     | commitlint over every commit of the pull request (pull requests only)     |
-| `Secret scan`         | gitleaks over the full history, from a pinned and checksum-verified build |
-| `Dependency audit`    | `pnpm audit --audit-level=high`                                           |
-| `Terraform`           | `scripts/validate-terraform.sh` (format, validate and the offline mocked-provider tests) with a pinned, checksum-verified Terraform, and the tests of the mask, redaction, plan guard, smoke and tip check scripts |
+| Check (job name)     | What it runs |
+| -------------------- | --- |
+| `Lint`               | `pnpm format:check` and `pnpm lint` |
+| `Typecheck`          | `pnpm typecheck` |
+| `Test`               | `pnpm --filter @certlab/api db:check` (migration drift) and `pnpm test`, with a `postgres:18.7` service for the database tests of `apps/api` |
+| `Build`              | `pnpm build` |
+| `Repository hygiene` | `scripts/check-public-repo-hygiene.sh` |
+| `Commit messages`    | commitlint over every commit of the pull request (pull requests only) |
+| `Secret scan`        | gitleaks over the full history, from a pinned and checksum-verified build |
+| `Dependency audit`   | `pnpm audit --audit-level=high` |
+| `Terraform`          | `scripts/validate-terraform.sh` (format, validate, offline mocked-provider tests) with a pinned, checksum-verified Terraform (`.github/actions/setup-terraform`), and the tests of the mask, redaction, plan guard, smoke and tip check scripts |
 
-All nine jobs are required status checks of `main`. The `Terraform` job validates and tests the Terraform code with a mocked provider, without AWS credentials, and never runs `plan` or `apply` on `infra`. The plan guard test plans and applies only a throwaway configuration of `terraform_data` resources with a local state in a temporary directory, and the smoke test calls only a local server. It installs Terraform with the `.github/actions/setup-terraform` composite action, which pins the version and checksum.
-
-The job names are the required status checks of `main`. Renaming a job requires updating the branch protection at the same time.
-
-Pull requests are merged with a merge commit, so no commit is rewritten and every commit message must be a valid Conventional Commit.
+- **All nine job names are required status checks of `main`.** Renaming a job means updating the branch protection at the same time.
+- The `Terraform` job uses no AWS credentials and never plans or applies `infra`.
+- Merges use a merge commit, so every commit message must be a valid Conventional Commit.
 
 ## Branch protection
 
-The `main` branch is protected with these rules. They are applied in the GitHub repository settings, as the `protect-main` ruleset and as a classic branch protection rule (they are not versioned in code), so update this section whenever the settings change:
+Configured in GitHub settings as the `protect-main` ruleset and a classic branch protection rule. Update this section whenever they change:
 
-- Pull request required; no direct pushes, no force pushes and no branch deletion.
-- All nine checks above must pass, and the branch must be up to date with `main`.
-- All conversations must be resolved.
-- At least one approval from a Code Owner (`.github/CODEOWNERS`: `@jlucasgaspar` or `@certlab-adm`), and a new push after the approval dismisses it. The latest push must be approved.
-- Merge commits are the only enabled merge method, so linear history is not required.
-- The classic branch protection rule keeps zero required approvals and enforces administrators. The approval requirement lives only in the ruleset.
-- **No bypass.** The ruleset has no bypass actor. A pull request opened by one Code Owner account needs the approval of the other. Both accounts belong to the same maintainer, so this is a separation of duties, not an independent review by a second person. See [repository-security.md](repository-security.md) for the reasoning, the access model, Actions settings and the secrets inventory.
+- Pull request required; no direct pushes, force pushes or branch deletion.
+- All nine checks pass, and the branch is up to date with `main`.
+- All conversations resolved.
+- At least one Code Owner approval (`@jlucasgaspar` or `@certlab-adm`); a new push dismisses it.
+- Merge commits only.
+- The classic rule keeps zero required approvals and enforces administrators. The approval lives only in the ruleset.
+- **No bypass actor.** Access model and the two-account review: [repository-security.md](repository-security.md).
 
 ## AWS workflows
 
-Two workflows reach AWS through GitHub OIDC. They run only from `main`, in the GitHub Environment `stage`, and are not required status checks: `aws-oidc-smoke.yml` by manual dispatch, `stage-terraform.yml` on every push to `main` and by manual dispatch. Pull requests never run them. The CI role and its permissions are in [github-oidc-runbook.md](github-oidc-runbook.md).
+`aws-oidc-smoke.yml` (manual) and `stage-terraform.yml` (every push to `main` and manual) reach AWS through OIDC, only from `main`, in the Environment `stage`. They are not required checks and never run on pull requests.
 
-- `aws-oidc-smoke.yml` assumes the CI role and checks the caller identity without printing it. It has no checkout.
-- `stage-terraform.yml` builds the Lambda zip before it assumes the role, then plans, guards, migrates and applies the same saved plan, and runs a smoke test. Its steps, triggers, diagnosis and recovery are in [stage-api-deploy.md](stage-api-deploy.md#automatic-deploy-runbook).
+- `aws-oidc-smoke.yml` assumes the CI role and checks the caller identity without printing it.
+- `stage-terraform.yml` plans, guards, migrates, applies the saved plan and smoke-tests: [stage-api-deploy.md](stage-api-deploy.md#automatic-deploy-runbook). The CI role: [github-oidc-runbook.md](github-oidc-runbook.md).
 
 ## CodeRabbit
 
-CodeRabbit is an advisory review layer for pull requests that are not drafts and target `main`. It posts a summary and review comments, and it does not replace CI or human review.
+Advisory review of non-draft pull requests to `main` (`.coderabbit.yaml`). It does not replace CI or human review.
 
-- Configuration: `.coderabbit.yaml`.
-- It never requests changes and its check is **not** a required status check, so an outage or a rate limit does not block merging.
-- Only `pnpm-lock.yaml` is excluded from review, because pnpm generates it. Application code, migrations, CI workflows, agent instructions and security configuration are never excluded.
-- Pull requests opened by Renovate are reviewed like any other. Filtering by author or label would skip whole pull requests, including changes to manifests and CI workflows, so the only exclusion is `pnpm-lock.yaml`.
-- Out of scope for now: the CodeRabbit coding agent, automatic fixes or commits, auto-merge and Verify/Security.
+- It never requests changes, and its check is **not** required: an outage or rate limit never blocks a merge.
+- Only `pnpm-lock.yaml` is excluded. Renovate pull requests are reviewed like any other.
+- Out of scope: the coding agent, automatic fixes or commits, auto-merge, Verify/Security.
 
 ## Dependency updates
 
-Renovate keeps dependencies current. The configuration and its schedule are documented in `renovate.json5`:
+Renovate (`renovate.json5`):
 
-- Weekly, before 09:00 UTC on Mondays, including lock file maintenance for `pnpm-lock.yaml`.
-- Non-major updates are grouped in one pull request; each major update gets its own.
-- Automerge is disabled. Renovate pull requests go through the same required checks and are merged by a maintainer.
+- Weekly, before 09:00 UTC on Mondays, with lock file maintenance.
+- Non-major updates grouped in one pull request; each major on its own.
+- No automerge: same required checks, merged by a maintainer.
 - TypeScript stays below 6.1 until typescript-eslint supports it.
-- The gitleaks version in `.github/workflows/ci.yml` is paired with a checksum, so it is updated by hand together with the checksum.
+- The gitleaks version in `.github/workflows/ci.yml` is paired with a checksum and updated by hand.

@@ -72,27 +72,26 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 
 ## Documentation
 
-| Document                                                       | Purpose                                              |
-| -------------------------------------------------------------- | ---------------------------------------------------- |
-| [docs/vision.md](docs/vision.md)                               | Product vision                                       |
-| [docs/design.md](docs/design.md)                               | System design and architecture                       |
-| [docs/roadmap.md](docs/roadmap.md)                             | Delivery plan by phase                               |
-| [docs/adr/](docs/adr/README.md)                                | Architecture decision records                        |
-| [docs/git-hooks.md](docs/git-hooks.md)                         | Local hooks and commit conventions                   |
-| [docs/ci.md](docs/ci.md)                                       | CI checks and branch protection                      |
-| [docs/issue-writing-standard.md](docs/issue-writing-standard.md) | How to write implementation issues                 |
-| [docs/maintainer-local-setup.md](docs/maintainer-local-setup.md) | Public and local configuration boundaries          |
-| [docs/stage-api-deploy.md](docs/stage-api-deploy.md)           | Deploy, confirm, diagnose and recover the stage API  |
-| [docs/auth-contract.md](docs/auth-contract.md) | Authentication contract and stage rollout (phase 1.4) |
-| [docs/github-oidc-runbook.md](docs/github-oidc-runbook.md)     | CI access to AWS through OIDC                        |
-| [docs/code-review.md](docs/code-review.md)                     | Pull request preparation, review and fix rounds      |
-| [docs/stage-bootstrap.md](docs/stage-bootstrap.md)             | Stage accounts, access, naming and secrets conventions |
-| [docs/neon-stage-runbook.md](docs/neon-stage-runbook.md)       | Stage database, roles and grants                     |
-| [docs/aws-organization-runbook.md](docs/aws-organization-runbook.md) | AWS governance checks and recovery             |
-| [docs/repository-security.md](docs/repository-security.md)     | Repository access, reviews and secrets               |
-| [docs/linear-pr-linking.md](docs/linear-pr-linking.md)         | How a pull request closes its Linear issue           |
-| [AGENTS.md](AGENTS.md#where-to-find-agent-guidance)            | Agent rules, commands, skills, hooks and roles       |
-| [infra/README.md](infra/README.md)                             | Terraform layout and local commands                  |
+| Document | Purpose |
+| --- | --- |
+| [docs/vision.md](docs/vision.md) | Product vision |
+| [docs/design.md](docs/design.md) | System design and architecture |
+| [docs/roadmap.md](docs/roadmap.md) | Delivery plan by phase |
+| [docs/adr/](docs/adr/README.md) | Architecture decision records |
+| [docs/auth-contract.md](docs/auth-contract.md) | Authentication contract and stage rollout |
+| [docs/stage-api-deploy.md](docs/stage-api-deploy.md) | Stage deploy contract; procedures in `commands/stage-*.md` |
+| [docs/stage-bootstrap.md](docs/stage-bootstrap.md) | Stage accounts, access, naming and secrets conventions |
+| [docs/github-oidc-runbook.md](docs/github-oidc-runbook.md) | CI access to AWS through OIDC |
+| [docs/neon-stage-runbook.md](docs/neon-stage-runbook.md) | Stage database, roles and grants |
+| [docs/aws-organization-runbook.md](docs/aws-organization-runbook.md) | AWS governance checks and recovery |
+| [docs/git-hooks.md](docs/git-hooks.md) | Local hooks and commit conventions |
+| [docs/ci.md](docs/ci.md) | CI checks and branch protection |
+| [docs/repository-security.md](docs/repository-security.md) | Repository access, reviews and secrets |
+| [docs/maintainer-local-setup.md](docs/maintainer-local-setup.md) | Public and local configuration boundaries |
+| [rules/](rules/CONTEXT.md) | Always-on rules: Markdown, code review, review comments, issues, PR linking |
+| [commands/](commands/CONTEXT.md) | Procedures on request: prepare a ticket, open, review and fix a PR, stage operations |
+| [AGENTS.md](AGENTS.md#where-to-find-agent-guidance) | Agent rules, commands, skills, hooks and roles |
+| [infra/README.md](infra/README.md) | Terraform layout and local commands |
 
 ## Project history and archived records
 
