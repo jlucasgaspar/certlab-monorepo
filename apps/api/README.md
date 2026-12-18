@@ -147,12 +147,18 @@ The Lambda reads both secrets with `ssm:GetParameter` at cold start, before the 
 1. Start a local PostgreSQL 18 that stays up (or use any local PostgreSQL 18), wait until it accepts connections, and apply the migrations. `db:migrate:local` accepts only a loopback host:
 
    ```sh
-   docker run -d --name certlab-pg18 -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54318:5432 postgres:18.7 >/dev/null
-   until docker exec certlab-pg18 pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
-   DATABASE_URL=postgres://postgres@127.0.0.1:54318/postgres pnpm --filter @certlab/api db:migrate:local
+   sh -c '
+   docker run -d --name certlab-pg18-dev -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54319:5432 postgres:18.7 >/dev/null || exit 1
+   for i in $(seq 30); do
+     docker exec certlab-pg18-dev pg_isready -q -h 127.0.0.1 -U postgres && exit 0
+     sleep 1
+   done
+   echo "PostgreSQL did not accept connections within 30 s." >&2
+   exit 1
+   ' && DATABASE_URL=postgres://postgres@127.0.0.1:54319/postgres pnpm --filter @certlab/api db:migrate:local
    ```
 
-   The command of [Database tests](#database-tests) removes its container when the tests end, so it does not serve here. Remove this one only after the work with the API: `docker rm -f certlab-pg18`.
+   It has its own name and port, so the disposable database of [Database tests](#database-tests) (`certlab-pg18` on `54318`, removed when the tests end) can run next to it. Remove this one only after the work with the API: `docker rm -f certlab-pg18-dev`.
 
 2. Copy `apps/api/.env.example` to `apps/api/.env.local` (Git-ignored) and set `AUTH_SECRET` to a new random value, for example the output of `openssl rand -base64 32`. `pnpm --filter @certlab/api dev` reads that file.
 3. Issue an invite for your test address with the command of [Stage invites](#stage-invites), using the local `DATABASE_URL` as `CERTLAB_INVITE_DATABASE_URL`, and send its token in the `X-Certlab-Invite` header of the sign-up.

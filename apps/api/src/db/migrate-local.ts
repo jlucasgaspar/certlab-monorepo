@@ -1,7 +1,7 @@
 // Applies the versioned migrations to a local PostgreSQL, for running the API with auth on a
 // developer machine. Only a loopback host is accepted, so it can never reach a shared database:
 //
-//   DATABASE_URL=postgres://postgres@127.0.0.1:54318/postgres pnpm --filter @certlab/api db:migrate:local
+//   DATABASE_URL=postgres://postgres@127.0.0.1:54319/postgres pnpm --filter @certlab/api db:migrate:local
 //
 // Stage is migrated only by the `Stage Terraform` workflow (db:migrate:stage).
 
