@@ -120,7 +120,7 @@ In this order. Steps 1 to 3 touch only Neon and SSM and can run during review. S
 2. **Set the passwords and allow the login.** In the Neon console, on `stage`, reset the passwords of `certlab_app` and `certlab_migrator` and keep each in the password manager. Never `\password` or `ALTER ROLE ... PASSWORD`. Run `apps/api/db/roles/enable-login.sql` as in step 1, then `bootstrap.sql` again: it must succeed.
 3. **Create the two parameters.** The inline deny of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile) must already be on `certlab-stage-read` (its step 1). Then:
    1. **Create them with a non-secret value.** AWS console, `admin` with `certlab-stage-read-write` on `certlab-stage`: **Systems Manager → Parameter Store → Create parameter**, tier Standard, `SecureString`, KMS key `alias/aws/ssm`, the [standard tags](stage-bootstrap.md#naming-and-tags) with `managed-by = manual`, no description with a host or user, value `not-a-secret`, for `/certlab/stage/database/runtime-url` and `/certlab/stage/database/migration-url`.
-   2. **Prove the deny on them.** Step 2 of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile): the `metadata:` line and five `denied:` lines. Stop on any `FAIL`.
+   2. **Prove the deny on them.** [Step 2 of the read profile deny](../commands/stage-read-profile-deny.md#step-2-prove-the-deny): the `metadata:` line and five `denied:` lines. Stop on any `FAIL`.
    3. **Store the credentials.** Edit each parameter, in the console field only, never on a command line:
       - `/certlab/stage/database/runtime-url`: the **pooled** URL of `certlab_app`, TLS required.
       - `/certlab/stage/database/migration-url`: the **direct** URL of `certlab_migrator`, TLS required.
@@ -153,7 +153,7 @@ Only booleans, counts and dates. No host, user name beyond the two role names, U
 | The Lambda role reads only its parameter | IAM policy simulator, role `stage-certlab-api`, `ssm:GetParameter`, both parameter ARNs | `allowed` for `runtime-url`, `implicitDeny` for `migration-url` |
 | The CI role reads only its parameter | IAM policy simulator, role `stage-certlab-ci-deploy`, same action and ARNs | `allowed` for `migration-url`, `implicitDeny` for `runtime-url` |
 | The parameters are SecureString with `aws/ssm` | Parameter Store list | Both `SecureString`, key `alias/aws/ssm` |
-| The agent profile cannot read a value | Step 2 of [No secret values for the read profile](stage-bootstrap.md#no-secret-values-for-the-read-profile), while both hold `not-a-secret` | The `metadata:` line and five `denied:` lines |
+| The agent profile cannot read a value | [Step 2 of the read profile deny](../commands/stage-read-profile-deny.md#step-2-prove-the-deny), while both hold `not-a-secret` | The `metadata:` line and five `denied:` lines |
 | The deny applies after the credentials are stored | Step 3 of the same section | Two `metadata:` lines, the `policy:` line and two `simulated explicitDeny:` lines |
 | Runtime table privileges, after the first migration | Log of `Migrate the stage database` in the first authorized run that migrates; for a run that did not pass `verify-grants.sql`, see [Migration evidence](stage-api-deploy.md#migration-evidence). Nobody reads the migrator credential | `verify-grants.sql: 54 checks, 0 failed` |
 | Owner password reset | Neon console | Date only |
