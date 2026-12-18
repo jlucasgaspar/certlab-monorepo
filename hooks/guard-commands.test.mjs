@@ -1,9 +1,9 @@
 // Tests for hooks/guard-commands.mjs. Run with: pnpm test:agent-hooks
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -269,4 +269,65 @@ test('uses the branch of the repository that git -C selects', () => {
     0,
     onMain,
   );
+});
+
+// Regression cases from the review of round 5.
+test('treats # as a comment only where the shell does', () => {
+  expectStatus(
+    [
+      '# check state\nif true; then terraform apply; fi',
+      "# don't change state\nif true; then terraform apply; fi",
+      'terraform plan # "quoted" and it\'s fine\nterraform apply',
+      'echo "it\'s" # don\'t\nterraform apply',
+      "echo '#not a comment' && terraform apply",
+      'echo a#b; git push --force origin lab-1',
+    ],
+    2,
+  );
+  expectStatus(
+    [
+      "terraform plan # don't apply",
+      '# terraform apply',
+      "# don't\n# git push --force origin main",
+      'echo a#b; terraform plan',
+    ],
+    0,
+  );
+});
+
+test('reads the approval event from the JSON body, whatever the quoting', () => {
+  const reviews = 'gh api repos/octo/repo/pulls/71/reviews --input -';
+  expectStatus(
+    [
+      `printf '{"event":"APPROVE"}' | ${reviews}`,
+      `printf "{\\"event\\":\\"APPROVE\\"}" | ${reviews}`,
+      `echo "{\\"body\\": \\"ok\\", \\"event\\": \\"APPROVE\\"}" | ${reviews}`,
+      `${reviews} <<<"{\\"event\\":\\"APPROVE\\"}"`,
+      'gh api repos/octo/repo/pulls/71/reviews -f event=APPROVE',
+    ],
+    2,
+  );
+  expectStatus(
+    [
+      `printf '{"event":"COMMENT","body":"ok"}' | ${reviews}`,
+      `printf "{\\"event\\":\\"COMMENT\\"}" | ${reviews}`,
+      `printf '{"event":"COMMENT","body":"the old hook missed event=APPROVE"}' | ${reviews}`,
+      `printf "{\\"event\\":\\"COMMENT\\",\\"body\\":\\"quotes \\\\\\"event\\\\\\": \\\\\\"APPROVE\\\\\\"\\"}" | ${reviews}`,
+      'gh api repos/octo/repo/pulls/71/reviews -f event=COMMENT -f body="mentions event=APPROVE"',
+    ],
+    0,
+  );
+});
+
+test('runs through a symbolic link to the hook folder', () => {
+  const linked = join(mkdtempSync(join(tmpdir(), 'guard-link-')), 'hooks');
+  symlinkSync(dirname(hook), linked);
+  const viaLink = join(linked, 'guard-commands.mjs');
+  const status = (args, input) =>
+    spawnSync('node', [viaLink, ...args], { input, encoding: 'utf8' }).status;
+  const event = (command) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
+  assert.equal(status([], event('terraform apply')), 2);
+  assert.equal(status(['--check', 'terraform apply']), 2);
+  assert.equal(status([], event('terraform plan')), 0);
+  assert.equal(status(['--check', 'terraform plan']), 0);
 });

@@ -9,13 +9,13 @@
 
 import { execFileSync } from 'node:child_process';
 import { basename, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
 
 // Split a command line into simple commands (arrays of words). Quotes are removed, and
-// operators outside quotes (&& || ; | & newline parentheses) end a command. The contents
-// of $(...) and backticks are checked as commands too.
+// operators outside quotes (&& || ; | & newline parentheses) end a command. A `#` that starts
+// a word outside quotes begins a comment up to the end of the line. The contents of $(...)
+// and backticks are checked as commands too.
 export function splitCommands(line) {
   const commands = [];
   let words = [];
@@ -44,7 +44,9 @@ export function splitCommands(line) {
       else word += c;
       continue;
     }
-    if (c === "'" || c === '"') {
+    if (c === '#' && word === null) {
+      while (i + 1 < line.length && line[i + 1] !== '\n') i++;
+    } else if (c === "'" || c === '"') {
       quote = c;
       word ??= '';
     } else if (c === '\\' && line[i + 1] === '\n') {
@@ -196,7 +198,55 @@ function ghPositionals(args) {
   return positional;
 }
 
-function checkGh(args, line) {
+function approvesInJson(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (typeof value.event === 'string' && value.event.toUpperCase() === 'APPROVE') return true;
+  if (typeof value.query === 'string' && /\bevent\s*:\s*APPROVE\b/i.test(value.query)) return true;
+  return Object.values(value).some(approvesInJson);
+}
+
+// The bodies that `gh api --input -` can read on this line: a heredoc, a here-string, or
+// what `echo`, `printf` or `cat` writes to the pipe. Quotes are already interpreted.
+function ghApiBodies(args, line, commands) {
+  if (!args.includes('--input')) return [];
+  const bodies = [];
+  for (const m of line.matchAll(/<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2(?:\n|$)/g)) {
+    bodies.push(m[3]);
+  }
+  for (const words of commands) {
+    words.forEach((w, i) => {
+      if (w === '<<<' && words[i + 1] !== undefined) bodies.push(words[i + 1]);
+      else if (w.startsWith('<<<') && w.length > 3) bodies.push(w.slice(3));
+    });
+    const [program, ...rest] = words;
+    if (['echo', 'printf', 'cat'].includes(basename(program ?? ''))) {
+      bodies.push(rest.filter((w) => !w.startsWith('-')).join(' '));
+    }
+  }
+  return bodies;
+}
+
+// True when a body approves: by its parsed JSON event, or by the text when it is not JSON.
+function bodyApproves(body) {
+  try {
+    return approvesInJson(JSON.parse(body));
+  } catch {
+    return /["']?event["']?\s*[:=]\s*["']?APPROVE\b/i.test(body);
+  }
+}
+
+function ghApiApproves(args, bodies) {
+  for (let i = 0; i < args.length - 1; i++) {
+    if (!['-f', '-F', '--field', '--raw-field'].includes(args[i])) continue;
+    const [key, ...rest] = args[i + 1].split('=');
+    const value = rest.join('=');
+    if (key === 'event' && value.toUpperCase() === 'APPROVE') return true;
+    if (key === 'query' && /\bevent\s*:\s*APPROVE\b/i.test(value)) return true;
+  }
+  return bodies.some(bodyApproves);
+}
+
+function checkGh(args, line, commands) {
   const [group, action] = ghPositionals(args);
   if (group === 'pr' && action === 'merge')
     return 'agents never merge pull requests. The maintainer merges.';
@@ -208,12 +258,14 @@ function checkGh(args, line) {
     return 'agents never approve pull requests. Post a Comment review instead.';
   }
   if (group === 'api') {
-    // The request body can come from another part of the line: a pipe, a here-string or a heredoc.
-    const text = `${args.join(' ')}\n${line}`;
-    if (/pulls\/[^\s/]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge/.test(text)) {
+    // Only the endpoint, the fields and the body the call reads decide; other text on the
+    // line (such as a comment that quotes an event) does not.
+    const bodies = ghApiBodies(args, line, commands);
+    const request = [...args, ...bodies].join('\n');
+    if (/pulls\/[^\s/]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge/.test(request)) {
       return 'agents never merge pull requests, also through the API.';
     }
-    if (/event["']?\s*[:=]\s*["']?APPROVE\b/i.test(text))
+    if (ghApiApproves(args, bodies))
       return 'agents never approve pull requests, also through the API.';
   }
   return null;
@@ -286,7 +338,8 @@ function checkTerraform(args) {
 
 // Returns the reason a command line is blocked, or null when it is allowed.
 export function checkCommand(line, cwd = process.cwd()) {
-  for (const words of splitCommands(line)) {
+  const commands = splitCommands(line);
+  for (const words of commands) {
     const unwrapped = unwrap(words);
     if (!Array.isArray(unwrapped)) {
       const reason = checkCommand(unwrapped.nested, cwd);
@@ -300,7 +353,7 @@ export function checkCommand(line, cwd = process.cwd()) {
       name === 'git'
         ? checkGit(args, cwd)
         : name === 'gh'
-          ? checkGh(args, line)
+          ? checkGh(args, line, commands)
           : name === 'aws'
             ? checkAws(args)
             : name === 'terraform' || name === 'tofu'
@@ -335,4 +388,5 @@ async function main() {
   if (reason) block(reason);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
+// import.meta.main is true only when Node runs this file, also through a symbolic link.
+if (import.meta.main) await main();
