@@ -1,0 +1,165 @@
+import { OpenAPIHono } from '@hono/zod-openapi';
+import type { MiddlewareHandler } from 'hono';
+import { cors } from 'hono/cors';
+
+import { errorResponse } from '../http/errors';
+import { withValidationHooks } from '../http/validation';
+import { inviteHeader } from './admission';
+
+// The mount of Better Auth under `/auth/*` (docs/auth-contract.md, "Route matrix"). It is an
+// explicit allowlist: only the methods and paths below reach the Better Auth handler. Any other
+// method or path under `/auth/*` answers the application 404 without invoking it, so a library
+// upgrade that adds endpoints opens none.
+
+export const authBasePath = '/auth';
+
+/** The Better Auth rows of the route matrix that are enabled, as method and path under `/auth`. */
+export const authRouteMatrix = [
+  { method: 'POST', path: '/sign-up/email' },
+  { method: 'POST', path: '/sign-in/email' },
+  { method: 'GET', path: '/get-session' },
+  { method: 'POST', path: '/sign-out' },
+] as const;
+
+/**
+ * The library paths of Better Auth 1.7.30 that no row enables, as a second layer behind the
+ * allowlist: the handler answers 404 for them even if a request reached it. Better Auth compares
+ * this list with the concrete request path, so the paths with a parameter (`/callback/:id`,
+ * `/reset-password/:token`) rely on the allowlist alone. A ticket that enables a path removes it
+ * here and adds its row above, with its rate-limit rule and tests.
+ */
+export const disabledLibraryPaths = [
+  '/sign-in/social',
+  '/reset-password',
+  '/request-password-reset',
+  '/verify-password',
+  '/verify-email',
+  '/send-verification-email',
+  '/change-email',
+  '/change-password',
+  '/update-session',
+  '/update-user',
+  '/delete-user',
+  '/delete-user/callback',
+  '/list-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/link-social',
+  '/list-accounts',
+  '/unlink-account',
+  '/refresh-token',
+  '/get-access-token',
+  '/account-info',
+  '/ok',
+  '/error',
+] as const;
+
+/** Whether a concrete path matches a matrix path, where a `:name` segment matches one segment. */
+function matchesPath(pattern: string, path: string): boolean {
+  const expected = pattern.split('/');
+  const actual = path.split('/');
+  return (
+    expected.length === actual.length &&
+    expected.every((segment, index) => segment.startsWith(':') || segment === actual[index])
+  );
+}
+
+export function isAllowedAuthRoute(method: string, path: string): boolean {
+  if (!path.startsWith(`${authBasePath}/`)) return false;
+  const libraryPath = path.slice(authBasePath.length);
+  return authRouteMatrix.some((row) => row.method === method && matchesPath(row.path, libraryPath));
+}
+
+/** The CORS of `/auth/*` (docs/auth-contract.md, "CORS"): the trusted origins only, with credentials. */
+export function authCors(trustedOrigins: readonly string[]): MiddlewareHandler {
+  return cors({
+    origin: (origin) => (trustedOrigins.includes(origin) ? origin : null),
+    credentials: true,
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Accept-Language', inviteHeader],
+    exposeHeaders: ['X-Request-ID', 'Retry-After', 'Content-Language'],
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Removes the session token from a successful JSON body (docs/auth-contract.md, "Session token
+ * only in the cookie"):
+ * `token` of sign-up and sign-in, and `session.token` of get-session. The session lives only in
+ * the signed HttpOnly cookie. The status and every header but `Content-Length`, the cookies
+ * included, stay as Better Auth set them; other bodies and errors pass through unchanged.
+ */
+export async function withoutSessionToken(response: Response): Promise<Response> {
+  if (!response.ok || !(response.headers.get('Content-Type') ?? '').includes('application/json')) {
+    return response;
+  }
+  let body: unknown;
+  try {
+    body = await response.clone().json();
+  } catch {
+    return response;
+  }
+  if (!isRecord(body)) return response;
+  const rest = { ...body };
+  delete rest.token;
+  if (isRecord(rest.session)) {
+    const session = { ...rest.session };
+    delete session.token;
+    rest.session = session;
+  }
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  return new Response(JSON.stringify(rest), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+/**
+ * The origin rule of docs/auth-contract.md ("Origins"), applied before the handler on every
+ * mutation: an `Origin` must be one of the trusted origins, and a request with a cookie must carry
+ * one. Better Auth 1.7.30 also trusts its own `baseURL` and falls back to `Referer` when `Origin` is
+ * missing; this check does not. It answers with the codes of the library, whose own checks stay on.
+ */
+export function rejectedOrigin(request: Request, trustedOrigins: readonly string[]) {
+  if (request.method !== 'POST') return undefined;
+  const origin = request.headers.get('Origin');
+  if (origin === null || origin === '' || origin === 'null') {
+    return request.headers.has('Cookie')
+      ? { code: 'MISSING_OR_NULL_ORIGIN', message: 'Missing or null Origin' }
+      : undefined;
+  }
+  return trustedOrigins.includes(origin)
+    ? undefined
+    : { code: 'INVALID_ORIGIN', message: 'Invalid origin' };
+}
+
+export interface AuthMount {
+  trustedOrigins: readonly string[];
+  /** The Better Auth handler, `auth.handler`. */
+  handler: (request: Request) => Promise<Response>;
+}
+
+/**
+ * The CORS middleware and the allowlisted Better Auth routes, to mount at `/`. The routes are one
+ * `/auth/*` pattern per method, so the request log records `/auth/*`, never the path, which can hold
+ * a token. A path outside the matrix answers the application 404 from here; a method outside it
+ * matches no route and gets the not-found handler of the app.
+ */
+export function createAuthRoutes(mount: AuthMount) {
+  const pattern = `${authBasePath}/*`;
+  const routes = withValidationHooks(new OpenAPIHono());
+  routes.use(pattern, authCors(mount.trustedOrigins));
+  routes.on(['GET', 'POST'], pattern, async (c) => {
+    if (!isAllowedAuthRoute(c.req.method, c.req.path)) return errorResponse(c, 404, 'not_found');
+    const rejection = rejectedOrigin(c.req.raw, mount.trustedOrigins);
+    if (rejection !== undefined) return c.json(rejection, 403);
+    return withoutSessionToken(await mount.handler(c.req.raw));
+  });
+  return routes;
+}

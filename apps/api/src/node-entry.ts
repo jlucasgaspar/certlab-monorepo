@@ -1,7 +1,18 @@
+import { loadAuth } from './auth/runtime';
 import { startNodeServer } from './node-server';
+import { createLogger } from './observability/logger';
+
+// Local development. Auth is off unless AUTH_ENABLED=true; then AUTH_SECRET and DATABASE_URL come
+// from the environment (a Git-ignored apps/api/.env.local, see apps/api/README.md).
+const auth = await loadAuth({
+  env: process.env,
+  logger: createLogger(),
+  readSecret: (setting) => Promise.resolve(process.env[setting]),
+});
 
 const port = Number(process.env.PORT ?? 3000);
-const { port: listening } = await startNodeServer(port);
+const { port: listening } = await startNodeServer(port, '127.0.0.1', auth?.mount);
 
 console.log(`API listening on http://localhost:${String(listening)}`);
 console.log(`Swagger UI on http://localhost:${String(listening)}/docs`);
+if (auth !== undefined) console.log(`Auth mounted on http://localhost:${String(listening)}/auth`);

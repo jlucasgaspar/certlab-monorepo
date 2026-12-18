@@ -1,6 +1,6 @@
-# Regression guard for the database URL parameters (LAB-52). The execution role of the API reads
-# only the runtime URL and the CI role reads only the migration URL, each with ssm:GetParameter and
-# nothing else from SSM or KMS (the AWS managed key aws/ssm needs no kms:Decrypt in the policy).
+# Regression guard for the SSM parameters (LAB-52, LAB-54). The execution role of the API reads only
+# the runtime URL and the auth secret, and the CI role reads only the migration URL, each with
+# ssm:GetParameter and nothing else from SSM or KMS (the AWS managed key aws/ssm needs no kms:Decrypt in the policy).
 # The policy documents are mocked, so the checks read the statements of their configuration. The
 # aws provider is mocked, so no credentials or network are used.
 
@@ -85,7 +85,7 @@ variables {
   lambda_package_path = "tests/fixtures/package-placeholder.txt"
 }
 
-run "execution_role_reads_only_the_runtime_url" {
+run "execution_role_reads_only_the_runtime_url_and_the_auth_secret" {
   command = plan
 
   assert {
@@ -103,9 +103,23 @@ run "execution_role_reads_only_the_runtime_url" {
   }
 
   assert {
+    condition = [
+      for s in data.aws_iam_policy_document.api_execution.statement : s
+      if s.sid == "ReadAuthSecret"
+      && s.effect == "Allow"
+      && s.actions == toset(["ssm:GetParameter"])
+      && s.resources == toset(["arn:aws:ssm:us-east-1:111111111111:parameter/certlab/stage/auth/secret"])
+      && length(coalesce(s.not_actions, [])) == 0
+      && length(coalesce(s.not_resources, [])) == 0
+      && length(coalesce(s.condition, [])) == 0
+    ] != []
+    error_message = "The execution role must read the auth secret with ssm:GetParameter only."
+  }
+
+  assert {
     condition = alltrue([
       for s in data.aws_iam_policy_document.api_execution.statement :
-      s.sid == "ReadRuntimeDatabaseUrl" || alltrue([
+      contains(["ReadRuntimeDatabaseUrl", "ReadAuthSecret"], s.sid) || alltrue([
         for a in coalesce(s.actions, []) : !can(regex("^(ssm|kms|\\*)", lower(a)))
       ])
     ])

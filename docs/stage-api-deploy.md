@@ -57,6 +57,7 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
 - The maintainer creates `stage-certlab-api` in the console, as `admin` on `certlab-stage`, with the exact values of the Terraform code: name `stage-certlab-api`, path `/`, trusted service `lambda.amazonaws.com`, a description stated by the code, the four standard tags (`project`, `environment`, `managed-by`, `owner`) from [stage-bootstrap.md](stage-bootstrap.md#naming-and-tags) with `managed-by = terraform`, exactly as for the federation, because Terraform adopts the role and its `default_tags` apply that value (a different value would show as a tag update that the CI role cannot apply), and one inline policy named `stage-certlab-api`, no managed policy. The description and the four tags belong to the role only: an inline policy has neither.
 - The inline policy allows only `logs:CreateLogStream` and `logs:PutLogEvents` on the log group of the function (see the [matrix](github-oidc-runbook.md#phase-13-permission-matrix)). It has no `logs:CreateLogGroup`, so Lambda cannot create a log group without retention.
 - Phase 1.4 (LAB-52) adds `ssm:GetParameter` on `/certlab/stage/database/runtime-url` only, the runtime URL of the stage database. The parameter uses the AWS managed key `aws/ssm`, which every principal of the account can use through SSM, so the policy has no KMS action. The function never reads `/certlab/stage/database/migration-url`. The maintainer applies this statement in the console right before the merge that adds it, as [Database roles](neon-stage-runbook.md#maintainer-procedure) describes.
+- LAB-54 adds `ssm:GetParameter` on `/certlab/stage/auth/secret` only (`ReadAuthSecret`), the Better Auth secret, with the same key and no KMS action. The maintainer applies the document below in the console right before the merge that adds it; otherwise the plan shows an update of the inline policy and the [deletion guard](#deletion-guard) stops the run before the apply.
 - Exact values (also in the code, `infra/envs/stage/api.tf`). The maintainer pastes these documents as they are, replacing only `<account-id>`:
   - Description: `Execution role of the stage Certlab API Lambda function.`
   - Maximum session duration: 1 hour (the default). No managed policy, no permissions boundary.
@@ -92,6 +93,12 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
           "Effect": "Allow",
           "Action": "ssm:GetParameter",
           "Resource": "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/database/runtime-url"
+        },
+        {
+          "Sid": "ReadAuthSecret",
+          "Effect": "Allow",
+          "Action": "ssm:GetParameter",
+          "Resource": "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/secret"
         }
       ]
     }
@@ -101,6 +108,19 @@ The Lambda execution role is a console-created resource that Terraform adopts, f
 - CI receives read access to that role and `iam:PassRole` on its exact ARN, with `iam:PassedToService = lambda.amazonaws.com`. CI does not create IAM roles, and every change to the execution policy goes first through the console, exactly like the CI role itself.
 - The CI policy is the document rendered by `infra/modules/github-oidc` ([generate it](github-oidc-runbook.md#generate-the-policy-documents)).
 - The maintainer applies every widened CI inline policy in the console, because the CI role cannot change its own policy. The order, as for every widening, is: pull request reviewed, console, then CI apply ([Apply a policy change in the console](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)).
+
+## Auth settings and secret (phase 1.4)
+
+The function gets the auth settings of [docs/auth-contract.md](auth-contract.md#configuration-per-environment) as environment variables from `infra/envs/stage/api.tf`: `AUTH_ENABLED`, `AUTH_SECRET_VERSION`, `AUTH_BASE_URL`, `AUTH_TRUSTED_ORIGINS`, `AUTH_COOKIE_PREFIX`, `AUTH_SECURE_COOKIES`, and the names (never the values) of its two SSM parameters, `AUTH_SECRET_PARAMETER` and `DATABASE_URL_PARAMETER`. The variables of the app are described in [apps/api/README.md](../apps/api/README.md#settings).
+
+- **`AUTH_ENABLED`** (`var.auth_enabled`, default `false`). With `false`, the function reads no secret and opens no database connection, `/auth/*` has no route and no CORS, and `GET /health` behaves as before. LAB-64 sets it to `true` in the pull request that exposes the routes. Setting it back to `false` is the fast rollback of [Roll back](auth-contract.md#roll-back).
+- **With `true`**, the function reads `/certlab/stage/auth/secret` and `/certlab/stage/database/runtime-url` at cold start, before it serves any request. A missing parameter, an empty value, a secret shorter than 32 characters or a denied read stops the cold start with one log line that names the setting (`setting` and, for a failed read, `errorType`), never a value. The execution environment then serves nothing, `GET /health` included, so a pull request that sets `true` merges only after the secret exists and the `ReadAuthSecret` statement is in the console.
+- **`AUTH_SECRET_VERSION`** (`var.auth_secret_version`, default `1`) is not read by the code. Raising it in a pull request changes the function configuration, so Lambda replaces every execution environment and the new ones read the current secret: step 2 of the rotation in [Roll back](auth-contract.md#roll-back).
+- `infra/envs/stage/tests/auth-settings.tftest.hcl` checks the exact variables, both values of `AUTH_ENABLED` and a new secret version, offline.
+
+### Create the auth secret
+
+The maintainer creates the parameter once, before the pull request that sets `AUTH_ENABLED` to `true`, as `admin` with `certlab-stage-read-write` on `certlab-stage`: **Systems Manager → Parameter Store → Create parameter**, name `/certlab/stage/auth/secret`, tier Standard, type `SecureString`, KMS key `alias/aws/ssm`, the [standard tags](stage-bootstrap.md#naming-and-tags) with `managed-by = manual`, and a value of at least 32 random characters generated by the password manager. The value is never typed in a shell, written to a file or sent to a ticket. A rotation stores a new value in the same parameter and then raises `AUTH_SECRET_VERSION`; record the date only.
 
 ## Deletion guard
 

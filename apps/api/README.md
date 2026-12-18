@@ -2,7 +2,7 @@
 
 Hono API of Certlab. One portable application (`src/app.ts`) is exposed through thin entry points: a Node server for local development (`src/node-server.ts`) and an AWS Lambda handler for an API Gateway HTTP API (`src/lambda.ts`). The application and its routes never import an adapter. See [ADR-0003](../../docs/adr/0003-backend-typescript-hono.md).
 
-The endpoint needs no AWS credentials, Neon or database variables.
+With auth off (`AUTH_ENABLED` unset or `false`, the default), the API needs no AWS credentials, Neon or database variables. Auth, which needs a database and a secret, is described in [Authentication](#authentication).
 
 ## Run locally
 
@@ -101,9 +101,91 @@ The OpenAPI 3.1 document is generated from the route definitions and the Zod sch
 
 The Lambda entry point does not serve them. The 404 documented on `GET /health` describes the Hono not-found behavior for any unknown route; `/health` itself never returns it.
 
+## Authentication
+
+[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `admission.ts` (stage invites), `settings.ts` and `runtime.ts` (startup).
+
+### Routes and responses
+
+The mount is an explicit allowlist. Only these rows reach Better Auth; any other method or path under `/auth/*` answers the application `404` (`not_found`, localized) without invoking it. `disabledPaths` lists the unused library paths as a second layer, and `test/auth-routes.test.ts` fails when a library upgrade adds a path that is neither enabled nor listed.
+
+| Route | Success | Better Auth errors (`{ code, message }`, English) |
+| --- | --- | --- |
+| `POST /auth/sign-up/email` | `200`, session cookie, `{ user }` | `403 SIGN_UP_NOT_ALLOWED` (no valid invite), `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, `422 FAILED_TO_CREATE_USER`, `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`, `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
+| `POST /auth/sign-in/email` | `200`, session cookie, `{ redirect, user }` | `401 INVALID_EMAIL_OR_PASSWORD` (also for an unknown email), `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
+| `GET /auth/get-session` | `200`, `{ session, user }` (no `session.token`), or `null` without a valid session | none: an invalid, expired, revoked or wrongly signed cookie answers `null` |
+| `POST /auth/sign-out` | `200`, `{ success: true }`, clears the cookie | `403 INVALID_ORIGIN`, `403 MISSING_OR_NULL_ORIGIN`, `500` with an empty body when the session row cannot be deleted (the cookie is kept) |
+
+- These responses are Better Auth's and are not in the Certlab OpenAPI document. Their `message` is always English and ignores `Accept-Language`; clients map the stable upper-case `code` to their own translation keys. The application responses of `/auth/*` (its `404` and a `500` from an exception that escapes the handler) use the shared envelope and localization ([Errors](#errors)).
+- A failure that Better Auth handles itself, such as a database error, answers `500` with an empty body.
+- The session token stays in the signed `HttpOnly` cookie only. Better Auth 1.7.30 also puts it in these bodies (`token`, and `session.token` of get-session); the mount removes that field from a successful JSON body and keeps the rest, the status and the headers ([docs/auth-contract.md](../../docs/auth-contract.md), "Session token only in the cookie"). Without the bearer plugin, which is off, the unsigned token opens no session: `test/auth.database.test.ts` checks the three bodies and that the token, as a cookie or as an `Authorization: Bearer` header, gets no session.
+- Cookie-bearing mutations need a trusted `Origin`, and sign-up and sign-in reject an untrusted one. The mount checks this before the handler against `AUTH_TRUSTED_ORIGINS` only, without the library's own `baseURL` and its `Referer` fallback. An absolute `callbackURL` (and the other return destinations) must be on those origins too: `403 INVALID_CALLBACK_URL` before any session changes. An allowed destination with a Unicode path is passed on percent-encoded, so it can be written to `Location`. Better Auth 1.7.30 turns its origin and CSRF checks off when `NODE_ENV` is `test`; the configuration turns them on explicitly, so the tests exercise the stage behavior.
+
+### Session and cookies
+
+Database sessions of 7 days, refreshed once a day of use, with no cookie cache, so a revoked session fails on the next request. `rememberMe: false` on sign-up or sign-in is set back to `true` (`src/auth/session-policy.ts`), so every session follows these rules. Sign-out deletes the session row before it answers, once its body passes the schema (an invalid body gets `400` and keeps the session); if the delete fails, only its error type is logged, it answers `500` and keeps the cookie, so the client can repeat it. The session cookie is host-only (no `Domain`), `HttpOnly`, `SameSite=Lax` and `Path=/`, named `<AUTH_COOKIE_PREFIX>.session_token`; with `AUTH_SECURE_COOKIES=true` it is also `Secure` and gets the `__Secure-` prefix. Better Auth reads the client IP only from the internal `x-certlab-client-ip` header, which LAB-56 sets from the API Gateway `sourceIp`; it never trusts `X-Forwarded-For`. The limiter is off until LAB-56.
+
+### Settings
+
+`AUTH_ENABLED` is read once at startup. `false` (or unset) mounts nothing: `/auth/*` and its CORS do not exist, every request there, a preflight included, answers the application `404`, and no secret or database is read. `true` mounts the routes and the CORS of the contract, and every setting below is required: a missing, empty or invalid one stops the startup with one log line that names the setting, never its value.
+
+| Setting | Local | Stage (Terraform) |
+| --- | --- | --- |
+| `AUTH_ENABLED` | `true` to work on auth | `var.auth_enabled`, `false` until LAB-64 |
+| `AUTH_BASE_URL` | `http://localhost:3000` | `https://api.stage.certlab.app` |
+| `AUTH_TRUSTED_ORIGINS` (comma-separated origins, also the CORS list) | `http://localhost:<web-port>` | `https://stage.certlab.app` |
+| `AUTH_COOKIE_PREFIX` | `certlab-local` | `certlab-stage` |
+| `AUTH_SECURE_COOKIES` | `false` | `true` |
+| Auth secret, 32 characters or more | `AUTH_SECRET` | SSM `/certlab/stage/auth/secret`, named by `AUTH_SECRET_PARAMETER` |
+| Database URL | `DATABASE_URL` | SSM `/certlab/stage/database/runtime-url`, named by `DATABASE_URL_PARAMETER` |
+| `AUTH_SECRET_VERSION` | — | `var.auth_secret_version`, not read by the code: changing it replaces the execution environments after a secret rotation |
+
+The Lambda reads both secrets with `ssm:GetParameter` at cold start, before the first request. Its database driver is `drizzle-orm/node-postgres` with a `pg` pool, the driver the tests use; the URL must require TLS (`sslmode=require`) unless its host is loopback.
+
+### Run locally with auth
+
+1. Start a local PostgreSQL 18 that stays up (or use any local PostgreSQL 18), wait until it accepts connections, and apply the migrations. `db:migrate:local` accepts only a loopback host:
+
+   ```sh
+   sh -c '
+   docker run -d --name certlab-pg18-dev -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54319:5432 postgres:18.7 >/dev/null || exit 1
+   for i in $(seq 30); do
+     docker exec certlab-pg18-dev pg_isready -q -h 127.0.0.1 -U postgres && exit 0
+     sleep 1
+   done
+   echo "PostgreSQL did not accept connections within 30 s." >&2
+   exit 1
+   ' && DATABASE_URL=postgres://postgres@127.0.0.1:54319/postgres pnpm --filter @certlab/api db:migrate:local
+   ```
+
+   It has its own name and port, so the disposable database of [Database tests](#database-tests) (`certlab-pg18` on `54318`, removed when the tests end) can run next to it. Remove this one only after the work with the API: `docker rm -f certlab-pg18-dev`.
+
+2. Copy `apps/api/.env.example` to `apps/api/.env.local` (Git-ignored) and set `AUTH_SECRET` to a new random value, for example the output of `openssl rand -base64 32`. `pnpm --filter @certlab/api dev` reads that file.
+3. Issue an invite for your test address with the command of [Stage invites](#stage-invites), using the local `DATABASE_URL` as `CERTLAB_INVITE_DATABASE_URL`, and send its token in the `X-Certlab-Invite` header of the sign-up.
+
+### Stage invites
+
+Account creation needs a single-use invite for the same email (docs/auth-contract.md, [Admission in stage](../../docs/auth-contract.md#admission-in-stage)). The maintainer issues one per tester:
+
+```sh
+printf 'Invite database URL: '; stty -echo; IFS= read -r invite_url; stty echo; echo
+CERTLAB_INVITE_DATABASE_URL="$invite_url" pnpm --filter @certlab/api auth:invite tester@example.com
+unset invite_url
+```
+
+Paste the URL from the password manager at the prompt, where it is not echoed. It never goes on the typed command line, so the shell history does not keep it; `unset` clears it from the shell afterwards.
+
+- The command (`src/auth/issue-invite.ts`) generates a random 32-byte token, stores the lower-cased email, the SHA-256 hash of the token and a 7-day expiry in `stage_invite`, and prints the token once. Hand it to the tester privately; it is never stored, logged or written to a ticket. It prints neither the URL, the email nor a text of the server.
+- `CERTLAB_INVITE_DATABASE_URL` is a credential that may insert into `stage_invite`. The runtime role `certlab_app` cannot (LAB-52). In stage it is the **Neon owner**: a member of `neon_superuser`, which holds `pg_write_all_data` ([Hand-offs](../../docs/neon-stage-runbook.md#hand-offs)). Use its direct URL with TLS required, taken from the password manager for one command only: never store it in `.env`, a shell profile or a ticket.
+- The sign-up sends the token in `X-Certlab-Invite`. A `databaseHooks.user.create.before` hook runs inside the transaction that creates the user and consumes the invite with one conditional update through the transaction-bound adapter (`getCurrentAdapter`), so two parallel sign-ups cannot share one invite and a later failure rolls the consumption back. The Drizzle adapter runs with `transaction: true`; `test/auth.database.test.ts` proves the rollback and also runs it once with `transaction: false` to show that the check fails without it.
+
+### Logs
+
+The request line logs the route pattern `/auth/*`, never the path. Better Auth's own messages go to the application logger at `warn` and above as a fixed `auth library message` line with only `source` and, for an error, `errorType`: library messages can hold an email address or a database error with values. `test/auth.database.test.ts` checks with sentinel values that no password, invite token or hash, session cookie or email reaches the logs.
+
 ## Database
 
-The auth tables live in `src/auth/schema.ts` (Drizzle ORM, PostgreSQL) and their versioned SQL in `migrations/`, which `drizzle-kit generate` writes. They follow [docs/auth-contract.md](../../docs/auth-contract.md). The app does not connect to a database yet.
+The auth tables live in `src/auth/schema.ts` (Drizzle ORM, PostgreSQL) and their versioned SQL in `migrations/`, which `drizzle-kit generate` writes. They follow [docs/auth-contract.md](../../docs/auth-contract.md). The app connects to the database only with auth on ([Authentication](#authentication)).
 
 | Table | Holds |
 | --- | --- |

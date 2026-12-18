@@ -1,0 +1,279 @@
+import { GetParameterCommand, type SSMClient } from '@aws-sdk/client-ssm';
+import type { Context } from 'aws-lambda';
+import { describe, expect, it, vi } from 'vitest';
+
+import { loadAuth, type SecretReader } from '../src/auth/runtime';
+import { readAuthEnabled, readAuthSettings, SettingError } from '../src/auth/settings';
+import { ssmSecretReader } from '../src/aws/parameters';
+import { databaseConnection } from '../src/db/runtime-database';
+import { startLambda } from '../src/lambda';
+import { httpApiEvent } from './fixtures/http-api-v2-event';
+import { testSecret } from './helpers/auth-harness';
+import { captureLogs } from './helpers/log-capture';
+
+// Startup of auth (docs/auth-contract.md, "Configuration per environment" and "Roll back"). Test
+// values only; nothing here reaches AWS or a database.
+
+const enabledEnv = {
+  AUTH_ENABLED: 'true',
+  AUTH_BASE_URL: 'https://api.certlab.test',
+  AUTH_TRUSTED_ORIGINS: 'https://web.certlab.test',
+  AUTH_COOKIE_PREFIX: 'certlab-test',
+  AUTH_SECURE_COOKIES: 'true',
+  AUTH_SECRET_PARAMETER: '/test/auth/secret',
+  DATABASE_URL_PARAMETER: '/test/database/runtime-url',
+};
+
+const databaseUrl = 'postgres://app:sentinel-db-password@127.0.0.1:5432/certlab';
+
+const secrets: Record<string, string> = { AUTH_SECRET: testSecret, DATABASE_URL: databaseUrl };
+const reader = (values: Record<string, string | undefined> = secrets): SecretReader =>
+  vi.fn((setting: string) => Promise.resolve(values[setting]));
+
+const lambdaContext = { awsRequestId: 'lambda-invocation-id' } as Context;
+
+describe('AUTH_ENABLED', () => {
+  it.each([
+    [undefined, false],
+    ['', false],
+    ['false', false],
+    ['true', true],
+  ])('reads %j as %s', (value, expected) => {
+    expect(readAuthEnabled({ AUTH_ENABLED: value })).toBe(expected);
+  });
+
+  it.each(['TRUE', 'yes', '1'])('refuses %j', (value) => {
+    expect(() => readAuthEnabled({ AUTH_ENABLED: value })).toThrow(
+      new SettingError('AUTH_ENABLED', 'invalid'),
+    );
+  });
+});
+
+describe('auth settings', () => {
+  it('reads the non-secret settings', () => {
+    expect(readAuthSettings(enabledEnv)).toEqual({
+      baseURL: 'https://api.certlab.test',
+      trustedOrigins: ['https://web.certlab.test'],
+      cookiePrefix: 'certlab-test',
+      secureCookies: true,
+    });
+  });
+
+  it.each([
+    ['AUTH_BASE_URL', undefined, 'missing'],
+    ['AUTH_BASE_URL', 'https://api.certlab.test/auth', 'invalid'],
+    ['AUTH_TRUSTED_ORIGINS', '', 'missing'],
+    ['AUTH_TRUSTED_ORIGINS', 'https://web.certlab.test/', 'invalid'],
+    ['AUTH_TRUSTED_ORIGINS', '*', 'invalid'],
+    ['AUTH_COOKIE_PREFIX', 'Certlab Test', 'invalid'],
+    ['AUTH_SECURE_COOKIES', undefined, 'missing'],
+    ['AUTH_SECURE_COOKIES', 'on', 'invalid'],
+  ] as const)('refuses %s=%j', (setting, value, reason) => {
+    expect(() => readAuthSettings({ ...enabledEnv, [setting]: value })).toThrow(
+      new SettingError(setting, reason),
+    );
+  });
+});
+
+describe('the runtime database URL', () => {
+  it('accepts a loopback URL without TLS and a remote one with TLS', () => {
+    expect(databaseConnection(databaseUrl, 'DATABASE_URL')).toMatchObject({
+      host: '127.0.0.1',
+      user: 'app',
+      database: 'certlab',
+      ssl: false,
+    });
+    expect(
+      databaseConnection(
+        'postgres://app:pw@db.example.test/certlab?sslmode=require&channel_binding=require',
+        'DATABASE_URL',
+      ),
+    ).toMatchObject({
+      host: 'db.example.test',
+      ssl: { rejectUnauthorized: true },
+      enableChannelBinding: true,
+    });
+  });
+
+  it('honours sslmode=disable on a loopback host only', () => {
+    expect(
+      databaseConnection('postgres://app@127.0.0.1:54318/certlab?sslmode=disable', 'DATABASE_URL'),
+    ).toMatchObject({ host: '127.0.0.1', ssl: false });
+    expect(() =>
+      databaseConnection(
+        'postgres://app:pw@db.example.test/certlab?sslmode=disable',
+        'DATABASE_URL',
+      ),
+    ).toThrow('DATABASE_URL is invalid.');
+  });
+
+  it.each([
+    'not a url',
+    'mysql://app:pw@127.0.0.1/certlab',
+    'postgres://app:pw@db.example.test/certlab',
+    'postgres://app:pw@db.example.test/certlab?sslmode=disable',
+    'postgres://app:pw@db.example.test/certlab?sslmode=require&host=elsewhere',
+    'postgres://127.0.0.1/certlab',
+    'postgres://app:sentinel%E0%A4%A@127.0.0.1/certlab',
+    'postgres://sentinel%E0%A4%A:pw@127.0.0.1/certlab',
+    'postgres://app:pw@127.0.0.1/sentinel%E0%A4%A',
+  ])('refuses %s with the setting name only', (value) => {
+    expect(() => databaseConnection(value, 'DATABASE_URL')).toThrow(SettingError);
+    expect(() => databaseConnection(value, 'DATABASE_URL')).toThrow(/^DATABASE_URL is invalid\.$/);
+  });
+});
+
+describe('loadAuth', () => {
+  it('reads nothing and mounts nothing with AUTH_ENABLED=false', async () => {
+    const read = reader();
+
+    const loaded = await loadAuth({
+      env: { ...enabledEnv, AUTH_ENABLED: 'false' },
+      logger: captureLogs().logger,
+      readSecret: read,
+    });
+
+    expect(loaded).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('builds Better Auth with AUTH_ENABLED=true', async () => {
+    const loaded = await loadAuth({
+      env: enabledEnv,
+      logger: captureLogs().logger,
+      readSecret: reader(),
+    });
+
+    expect(loaded?.mount.trustedOrigins).toEqual(['https://web.certlab.test']);
+    await loaded?.close();
+  });
+
+  it.each([
+    [
+      'a missing setting',
+      { ...enabledEnv, AUTH_TRUSTED_ORIGINS: undefined },
+      secrets,
+      'AUTH_TRUSTED_ORIGINS',
+    ],
+    ['a missing secret', enabledEnv, { DATABASE_URL: databaseUrl }, 'AUTH_SECRET'],
+    ['an empty secret', enabledEnv, { ...secrets, AUTH_SECRET: '' }, 'AUTH_SECRET'],
+    ['a short secret', enabledEnv, { ...secrets, AUTH_SECRET: 'short-sentinel' }, 'AUTH_SECRET'],
+    ['a missing database URL', enabledEnv, { AUTH_SECRET: testSecret }, 'DATABASE_URL'],
+    [
+      'an invalid database URL',
+      enabledEnv,
+      { ...secrets, DATABASE_URL: 'postgres://app:sentinel-db-password@db.example.test/x' },
+      'DATABASE_URL',
+    ],
+    [
+      'a database URL with a malformed encoding',
+      enabledEnv,
+      { ...secrets, DATABASE_URL: 'postgres://app:sentinel-db-password%E0%A4%A@127.0.0.1/x' },
+      'DATABASE_URL',
+    ],
+  ])(
+    'fails the startup on %s, logging the setting and no value',
+    async (_case, env, values, setting) => {
+      const logs = captureLogs();
+
+      await expect(
+        loadAuth({ env, logger: logs.logger, readSecret: reader(values) }),
+      ).rejects.toThrow(SettingError);
+
+      expect(logs.lines()).toEqual([
+        expect.objectContaining({
+          level: 'error',
+          setting,
+          msg: 'auth startup failed: a required setting is missing or invalid',
+        }),
+      ]);
+      expect(logs.raw()).not.toMatch(/sentinel|test-secret|certlab\.test/);
+    },
+  );
+
+  it('keeps only the type of a failed secret read', async () => {
+    const logs = captureLogs();
+    class ParameterNotFound extends Error {}
+    const failing: SecretReader = () =>
+      Promise.reject(new ParameterNotFound('sentinel /test/auth/secret'));
+
+    await expect(
+      loadAuth({ env: enabledEnv, logger: logs.logger, readSecret: failing }),
+    ).rejects.toThrow('AUTH_SECRET is not set.');
+
+    expect(logs.lines()).toEqual([
+      expect.objectContaining({ setting: 'AUTH_SECRET', errorType: 'ParameterNotFound' }),
+    ]);
+    expect(logs.raw()).not.toContain('sentinel');
+  });
+});
+
+describe('ssmSecretReader', () => {
+  it('reads the parameter named by <SETTING>_PARAMETER, decrypted', async () => {
+    const send = vi.fn(() => Promise.resolve({ Parameter: { Value: 'value-from-ssm' } }));
+    const read = ssmSecretReader(enabledEnv, { send } as unknown as SSMClient);
+
+    await expect(read('AUTH_SECRET')).resolves.toBe('value-from-ssm');
+
+    const [command] = send.mock.calls[0] as unknown as [GetParameterCommand];
+    expect(command).toBeInstanceOf(GetParameterCommand);
+    expect(command.input).toEqual({ Name: '/test/auth/secret', WithDecryption: true });
+  });
+
+  it('refuses a missing parameter name before any call', async () => {
+    const send = vi.fn();
+    const read = ssmSecretReader({}, { send } as unknown as SSMClient);
+
+    await expect(read('DATABASE_URL')).rejects.toThrow(
+      new SettingError('DATABASE_URL_PARAMETER', 'missing'),
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Lambda startup', () => {
+  it('serves /health and answers 404 on /auth/* with AUTH_ENABLED=false', async () => {
+    const read = reader();
+    const handler = await startLambda({
+      env: { AUTH_ENABLED: 'false' },
+      logger: captureLogs().logger,
+      readSecret: read,
+    });
+
+    expect((await handler(httpApiEvent('/health'), lambdaContext)).statusCode).toBe(200);
+    expect((await handler(httpApiEvent('/auth/get-session'), lambdaContext)).statusCode).toBe(404);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('mounts /auth/* and its CORS with AUTH_ENABLED=true', async () => {
+    const handler = await startLambda({
+      env: enabledEnv,
+      logger: captureLogs().logger,
+      readSecret: reader(),
+    });
+    const event = httpApiEvent('/auth/sign-in/email', {
+      origin: 'https://web.certlab.test',
+      'access-control-request-method': 'POST',
+    });
+    (event.requestContext as { http: { method: string } }).http.method = 'OPTIONS';
+
+    const result = await handler(event, lambdaContext);
+
+    expect(result.statusCode).toBe(204);
+    expect(result.headers['access-control-allow-origin']).toBe('https://web.certlab.test');
+  });
+
+  it('fails the cold start when a secret parameter name is missing', async () => {
+    const logs = captureLogs();
+    const env = { ...enabledEnv, AUTH_SECRET_PARAMETER: undefined };
+
+    await expect(
+      startLambda({
+        env,
+        logger: logs.logger,
+        readSecret: ssmSecretReader(env, { send: vi.fn() } as unknown as SSMClient),
+      }),
+    ).rejects.toThrow('AUTH_SECRET_PARAMETER is not set.');
+    expect(logs.lines()).toEqual([expect.objectContaining({ setting: 'AUTH_SECRET_PARAMETER' })]);
+  });
+});

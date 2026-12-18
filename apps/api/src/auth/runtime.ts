@@ -1,0 +1,80 @@
+import { createRuntimeDatabase, databaseConnection } from '../db/runtime-database';
+import { errorTypeOf } from '../http/thrown-values';
+import type { Logger } from '../observability/logger';
+import { createAuth } from './auth';
+import type { AuthMount } from './routes';
+import { readAuthEnabled, readAuthSettings, SettingError, type Environment } from './settings';
+
+// Startup of auth in an entry point. With `AUTH_ENABLED=false` nothing is read: no secret, no
+// database, and `/auth/*` stays unmounted. With `true`, every required setting and secret must be
+// present, or the startup fails with one log line that names the setting, never its value.
+
+/**
+ * Reads one secret. `setting` is the name of the setting that the caller resolves (for example the
+ * environment variable that holds the SSM parameter name), used in errors and logs.
+ */
+export type SecretReader = (setting: string) => Promise<string | undefined>;
+
+/** The shortest auth secret accepted: 32 characters, as Better Auth recommends. */
+const minimumSecretLength = 32;
+
+async function readSecret(read: SecretReader, setting: string): Promise<string> {
+  let value: string | undefined;
+  try {
+    value = await read(setting);
+  } catch (error) {
+    if (error instanceof SettingError) throw error;
+    // The cause (for example a missing parameter or a denied read) keeps only its type.
+    throw new SettingError(setting, 'missing', errorTypeOf(error));
+  }
+  if (value === undefined || value === '') throw new SettingError(setting, 'missing');
+  return value;
+}
+
+export interface LoadedAuth {
+  mount: AuthMount;
+  close: () => Promise<void>;
+}
+
+export interface LoadAuthOptions {
+  env: Environment;
+  logger: Logger;
+  /** Reads a secret by the name of its setting: `AUTH_SECRET` or `DATABASE_URL`. */
+  readSecret: SecretReader;
+}
+
+/**
+ * Builds Better Auth when `AUTH_ENABLED` is `true`, or returns `undefined` when it is `false`.
+ * A missing or invalid setting is logged with its name and rethrown, which stops the startup.
+ */
+export async function loadAuth({
+  env,
+  logger,
+  readSecret: read,
+}: LoadAuthOptions): Promise<LoadedAuth | undefined> {
+  try {
+    if (!readAuthEnabled(env)) return undefined;
+    const settings = readAuthSettings(env);
+    const authSecret = await readSecret(read, 'AUTH_SECRET');
+    if (authSecret.length < minimumSecretLength) throw new SettingError('AUTH_SECRET', 'invalid');
+    const databaseUrl = await readSecret(read, 'DATABASE_URL');
+    const database = createRuntimeDatabase(databaseConnection(databaseUrl, 'DATABASE_URL'));
+    const auth = createAuth({ settings, secret: authSecret, database, logger });
+
+    return {
+      mount: { trustedOrigins: settings.trustedOrigins, handler: auth.handler },
+      close: () => database.pool.end(),
+    };
+  } catch (error) {
+    if (error instanceof SettingError) {
+      const { causeType } = error;
+      logger.error(
+        { setting: error.setting, ...(causeType === undefined ? {} : { errorType: causeType }) },
+        'auth startup failed: a required setting is missing or invalid',
+      );
+    } else {
+      logger.error({ errorType: errorTypeOf(error) }, 'auth startup failed');
+    }
+    throw error;
+  }
+}
