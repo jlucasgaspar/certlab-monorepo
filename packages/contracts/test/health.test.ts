@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { errorCodes, errorEnvelopeSchema, validationFailedDetailsSchema } from '../src/errors';
 import { healthResponseSchema } from '../src/health';
+import { meResponseSchema } from '../src/me';
 
 describe('healthResponseSchema', () => {
   it('accepts the liveness body', () => {
@@ -10,6 +11,16 @@ describe('healthResponseSchema', () => {
 
   it.each([{}, { status: 'down' }, { status: 1 }])('rejects %j', (body) => {
     expect(healthResponseSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('meResponseSchema', () => {
+  it('accepts the user id', () => {
+    expect(meResponseSchema.safeParse({ userId: 'user-1' }).success).toBe(true);
+  });
+
+  it.each([{}, { userId: '' }, { userId: 1 }])('rejects %j', (body) => {
+    expect(meResponseSchema.safeParse(body).success).toBe(false);
   });
 });
 

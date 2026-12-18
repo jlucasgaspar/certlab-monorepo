@@ -8,6 +8,7 @@ import { authRouteMatrix, disabledLibraryPaths, withoutSessionToken } from '../s
 import { runtimeDatabaseOn } from '../src/db/runtime-database';
 import {
   setsCacheCookie,
+  stubSession,
   testSecret,
   testSettings,
   trustedOrigin,
@@ -20,7 +21,9 @@ import { captureLogs } from './helpers/log-capture';
 
 function appWithHandler() {
   const handler = vi.fn(() => Promise.resolve(new Response('{"from":"handler"}', { status: 200 })));
-  const app = createApp({ auth: { trustedOrigins: testSettings.trustedOrigins, handler } });
+  const app = createApp({
+    auth: { trustedOrigins: testSettings.trustedOrigins, handler, ...stubSession() },
+  });
   return { app, handler };
 }
 
@@ -80,7 +83,7 @@ describe('the /auth/* allowlist', () => {
     const handler = () => Promise.resolve(new Response(null, { status: 204 }));
     const app = createApp({
       logger: logs.logger,
-      auth: { trustedOrigins: testSettings.trustedOrigins, handler },
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler, ...stubSession() },
     });
 
     await app.request('/auth/reset-password/sentinel-token-path');

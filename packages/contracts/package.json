@@ -6,7 +6,8 @@
   "exports": {
     "./workspace-name": "./src/workspace-name.ts",
     "./errors": "./src/errors.ts",
-    "./health": "./src/health.ts"
+    "./health": "./src/health.ts",
+    "./me": "./src/me.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

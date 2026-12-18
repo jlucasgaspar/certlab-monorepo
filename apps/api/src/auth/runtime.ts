@@ -1,9 +1,18 @@
 import { createRuntimeDatabase, databaseConnection } from '../db/runtime-database';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
-import { createAuth } from './auth';
+import { createAuth, type Auth } from './auth';
 import type { AuthMount } from './routes';
-import { readAuthEnabled, readAuthSettings, SettingError, type Environment } from './settings';
+import { getCookies } from 'better-auth/cookies';
+
+import { sessionReader } from './session';
+import {
+  readAuthEnabled,
+  readAuthSettings,
+  SettingError,
+  type AuthSettings,
+  type Environment,
+} from './settings';
 
 // Startup of auth in an entry point. With `AUTH_ENABLED=false` nothing is read: no secret, no
 // database, and `/auth/*` stays unmounted. With `true`, every required setting and secret must be
@@ -29,6 +38,16 @@ async function readSecret(read: SecretReader, setting: string): Promise<string> 
   }
   if (value === undefined || value === '') throw new SettingError(setting, 'missing');
   return value;
+}
+
+/** What the app mounts for a Better Auth instance: `/auth/*` and the session check. */
+export function createAuthMount(auth: Auth, settings: AuthSettings): AuthMount {
+  return {
+    trustedOrigins: settings.trustedOrigins,
+    handler: auth.handler,
+    readSession: sessionReader(auth),
+    sessionCookieName: getCookies(auth.options).sessionToken.name,
+  };
 }
 
 export interface LoadedAuth {
@@ -62,7 +81,7 @@ export async function loadAuth({
     const auth = createAuth({ settings, secret: authSecret, database, logger });
 
     return {
-      mount: { trustedOrigins: settings.trustedOrigins, handler: auth.handler },
+      mount: createAuthMount(auth, settings),
       close: () => database.pool.end(),
     };
   } catch (error) {
