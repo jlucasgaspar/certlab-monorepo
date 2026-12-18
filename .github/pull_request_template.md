@@ -6,7 +6,7 @@
 Linear link. Required. Keep exactly one line and replace the placeholder with the issue key.
 Final PR (merging delivers every acceptance criterion and external step): `Fixes <KEY>`.
 Partial PR (more work, manual steps or other PRs remain): `Contributes to <KEY>`.
-Never use `Refs:` in the PR body. See docs/linear-pr-linking.md.
+Never use `Refs:` in the PR body. See rules/linear-pr-linking.md.
 -->
 
 Fixes LAB-NUMBER
@@ -25,7 +25,7 @@ Fixes LAB-NUMBER
 ## Checklist
 
 - [ ] The change is scoped to the Linear issue above; unrelated findings are reported separately
-- [ ] Labels name the kind of change and each affected area (see docs/code-review.md#open-the-pull-request)
+- [ ] Labels name the kind of change and each affected area (see commands/open-pr.md)
 - [ ] No lint rule, test, type check or CI gate was weakened to make this pass
 - [ ] No secrets, personal paths or private identifiers were added
 - [ ] User-facing copy uses translation keys (`en` and `pt-BR`)

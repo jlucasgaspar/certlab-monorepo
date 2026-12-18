@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 smoke="$PWD/scripts/smoke-stage-api.sh"
 
 workdir="$(mktemp -d)"

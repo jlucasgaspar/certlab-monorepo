@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 check="$PWD/scripts/check-stage-tip.sh"
 
 workdir="$(mktemp -d)"

@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 policy="$(scripts/render-stage-ci-policy.sh)"
 
