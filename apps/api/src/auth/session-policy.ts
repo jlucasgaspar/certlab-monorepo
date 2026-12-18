@@ -20,6 +20,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const relativeBase = 'https://relative.invalid';
+
+/**
+ * The root-relative rules of Better Auth 1.7.30 (`isSafeRelativeURL`), applied to the encoded value
+ * that the client gets: a path on the same origin, never `//host` or a backslash. The encoded value
+ * holds no raw control character, so that rule of the library has nothing left to check.
+ */
+function isSafeRelativePath(value: string) {
+  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return false;
+  const pathEnd = value.search(/[?#]/);
+  const path = pathEnd === -1 ? value : value.slice(0, pathEnd);
+  if (/%2[fF]|%5[cC]/.test(path)) return false;
+  return new URL(value, relativeBase).origin === relativeBase;
+}
+
 /**
  * Better Auth 1.7.30 also accepts its own `baseURL` as an absolute destination. An absolute
  * destination must be on one of the trusted origins; a relative path is left to the library.
@@ -34,10 +49,13 @@ function checkedDestinations(values: Record<string, unknown>, trustedOrigins: re
     if (typeof value !== 'string') continue;
     if (!URL.canParse(value)) {
       // A relative path, which the library validates. One that the header cannot carry is passed
-      // on percent-encoded and still relative.
+      // on percent-encoded and still relative. Encoding resolves `..` segments, which can turn an
+      // accepted path into `//host`, so the encoded value must pass the same rules again.
       if (value.startsWith('/') && /[^\x20-\x7e]/.test(value)) {
-        const url = new URL(value, 'https://relative.invalid');
-        checked = { ...checked, [field]: `${url.pathname}${url.search}${url.hash}` };
+        const url = new URL(value, relativeBase);
+        const encoded = `${url.pathname}${url.search}${url.hash}`;
+        if (!isSafeRelativePath(encoded)) throw APIError.from('FORBIDDEN', code);
+        checked = { ...checked, [field]: encoded };
       }
       continue;
     }

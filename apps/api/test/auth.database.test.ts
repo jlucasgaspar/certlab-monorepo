@@ -500,6 +500,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       const web = await signIn(`${trustedOrigin}/home`);
       expect(web.status).toBe(200);
       expect(web.headers.get('Location')).toBe(`${trustedOrigin}/home`);
+      expect(await web.json()).toMatchObject({ url: `${trustedOrigin}/home` });
       expect((await signIn('/home')).status).toBe(200);
       // A trusted destination with a Unicode path is written to Location percent-encoded, and the
       // client gets the new session.
@@ -509,6 +510,9 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       expect(unicode.headers.get('Location')).toBe(
         `${trustedOrigin}/in%C3%ADcio/%E6%97%A5%E6%9C%AC?nome=Jos%C3%A9`,
       );
+      expect(await unicode.json()).toMatchObject({
+        url: `${trustedOrigin}/in%C3%ADcio/%E6%97%A5%E6%9C%AC?nome=Jos%C3%A9`,
+      });
       expect(sessionCookie(unicode)).toBeDefined();
       expect(await sessionRows(email)).toHaveLength(before + 1);
       // The same for a relative path, which stays relative.
@@ -517,7 +521,18 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       expect(relative.headers.get('Location')).toBe(
         '/in%C3%ADcio/%E6%97%A5%E6%9C%AC?nome=Jos%C3%A9',
       );
+      expect(await relative.json()).toMatchObject({
+        url: '/in%C3%ADcio/%E6%97%A5%E6%9C%AC?nome=Jos%C3%A9',
+      });
       expect(sessionCookie(relative)).toBeDefined();
+      expect(await sessionRows(email)).toHaveLength(before + 2);
+      // A relative path that the library accepts but that encodes to `//host`: refused before any
+      // session or cookie.
+      const escaping = await signIn('/início/..//elsewhere.test/home');
+      expect(escaping.status).toBe(403);
+      expect(await escaping.json()).toEqual(refused);
+      expect(escaping.headers.getSetCookie()).toEqual([]);
+      expect(escaping.headers.get('Location')).toBeNull();
       expect(await sessionRows(email)).toHaveLength(before + 2);
       const protocolRelative = await signIn('//elsewhere.test/home');
       expect(protocolRelative.status).toBe(403);
