@@ -8,6 +8,7 @@
 // Any client or script can use it directly: node hooks/guard-commands.mjs --check '<command>'.
 
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
@@ -198,17 +199,55 @@ function ghPositionals(args) {
   return positional;
 }
 
-function approvesInJson(value) {
-  if (!value || typeof value !== 'object') return false;
-  if (typeof value.event === 'string' && value.event.toUpperCase() === 'APPROVE') return true;
-  if (typeof value.query === 'string' && /\bevent\s*:\s*APPROVE\b/i.test(value.query)) return true;
-  return Object.values(value).some(approvesInJson);
+// The review events a parsed JSON body sets: `event` keys, and `event: X` in a GraphQL query.
+function eventsInJson(value, found = []) {
+  if (!value || typeof value !== 'object') return found;
+  if (typeof value.event === 'string') found.push(value.event.toUpperCase());
+  if (typeof value.query === 'string') {
+    for (const m of value.query.matchAll(/\bevent\s*:\s*([A-Za-z_]+)/g))
+      found.push(m[1].toUpperCase());
+  }
+  for (const child of Object.values(value)) eventsInJson(child, found);
+  return found;
 }
 
-// The bodies that `gh api --input -` can read on this line: a heredoc, a here-string, or
-// what `echo`, `printf` or `cat` writes to the pipe. Quotes are already interpreted.
-function ghApiBodies(args, line, commands) {
-  if (!args.includes('--input')) return [];
+// The values of a gh option in every spelling: `--field v`, `--field=v`, `-f v`, `-f=v`, `-fv`.
+function ghOptionValues(args, long, short) {
+  const values = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (long.includes(a) || short.includes(a)) {
+      if (args[i + 1] !== undefined) values.push(args[++i]);
+    } else {
+      const longForm = long.find((o) => a.startsWith(`${o}=`));
+      const shortForm = short.find(
+        (o) => a.startsWith(o) && a.length > o.length && !a.startsWith('--'),
+      );
+      if (longForm) values.push(a.slice(longForm.length + 1));
+      else if (shortForm) values.push(a.slice(shortForm.length).replace(/^=/, ''));
+    }
+  }
+  return values;
+}
+
+// What a producer command writes to the pipe: the arguments of echo, and of printf after
+// its format (or the format itself when it has no %).
+function producerOutput(words) {
+  const unwrapped = unwrap(words);
+  if (!Array.isArray(unwrapped) || unwrapped.length === 0) return null;
+  const [program, ...rest] = unwrapped;
+  const args = rest.filter((w) => w !== '--');
+  const name = basename(program);
+  if (name === 'echo') return args.filter((w) => !/^-[neE]+$/.test(w)).join(' ');
+  if (name === 'printf' && args.length > 0) {
+    return args[0].includes('%') && args.length > 1 ? args.slice(1).join(' ') : args[0];
+  }
+  return null;
+}
+
+// The bodies that `gh api --input` can read on this line: heredocs, here-strings, and what
+// a producer writes to the pipe. Quotes are already interpreted by splitCommands.
+function ghApiBodies(line, commands) {
   const bodies = [];
   for (const m of line.matchAll(/<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2(?:\n|$)/g)) {
     bodies.push(m[3]);
@@ -218,35 +257,47 @@ function ghApiBodies(args, line, commands) {
       if (w === '<<<' && words[i + 1] !== undefined) bodies.push(words[i + 1]);
       else if (w.startsWith('<<<') && w.length > 3) bodies.push(w.slice(3));
     });
-    const [program, ...rest] = words;
-    if (['echo', 'printf', 'cat'].includes(basename(program ?? ''))) {
-      bodies.push(rest.filter((w) => !w.startsWith('-')).join(' '));
-    }
+    const output = producerOutput(words);
+    if (output !== null) bodies.push(output);
   }
   return bodies;
 }
 
-// True when a body approves: by its parsed JSON event, or by the text when it is not JSON.
-function bodyApproves(body) {
-  try {
-    return approvesInJson(JSON.parse(body));
-  } catch {
-    return /["']?event["']?\s*[:=]\s*["']?APPROVE\b/i.test(body);
-  }
-}
-
-function ghApiApproves(args, bodies) {
-  for (let i = 0; i < args.length - 1; i++) {
-    if (!['-f', '-F', '--field', '--raw-field'].includes(args[i])) continue;
-    const [key, ...rest] = args[i + 1].split('=');
+// Fail closed: block when any field or body approves, when a body that is not JSON mentions
+// APPROVE, or when a review request mentions APPROVE and no field or body states its event.
+// Allow only when the events that can be read are all something else, such as COMMENT.
+function ghApiApproves(args, line, commands, cwd) {
+  const fields = ghOptionValues(args, ['--field', '--raw-field'], ['-f', '-F']);
+  const events = [];
+  for (const field of fields) {
+    const [key, ...rest] = field.split('=');
     const value = rest.join('=');
-    if (key === 'event' && value.toUpperCase() === 'APPROVE') return true;
-    if (key === 'query' && /\bevent\s*:\s*APPROVE\b/i.test(value)) return true;
+    if (key === 'event') events.push(value.toUpperCase());
+    if (key === 'query') events.push(...eventsInJson({ query: value }));
   }
-  return bodies.some(bodyApproves);
+  const inputs = ghOptionValues(args, ['--input'], []);
+  const bodies = inputs.length > 0 ? ghApiBodies(line, commands) : [];
+  // A body file written by an earlier command is read too.
+  for (const file of inputs.filter((f) => f !== '-')) {
+    try {
+      bodies.push(readFileSync(resolve(cwd, file), 'utf8'));
+    } catch {
+      // Not readable yet: the rest of the line still decides.
+    }
+  }
+  for (const body of bodies) {
+    try {
+      events.push(...eventsInJson(JSON.parse(body)));
+    } catch {
+      if (/\bAPPROVE\b/i.test(body)) return true;
+    }
+  }
+  if (events.includes('APPROVE')) return true;
+  const reviewRequest = /\/reviews\b|graphql/.test(args.join(' '));
+  return reviewRequest && events.length === 0 && /\bAPPROVE\b/i.test(line);
 }
 
-function checkGh(args, line, commands) {
+function checkGh(args, line, commands, cwd) {
   const [group, action] = ghPositionals(args);
   if (group === 'pr' && action === 'merge')
     return 'agents never merge pull requests. The maintainer merges.';
@@ -258,14 +309,11 @@ function checkGh(args, line, commands) {
     return 'agents never approve pull requests. Post a Comment review instead.';
   }
   if (group === 'api') {
-    // Only the endpoint, the fields and the body the call reads decide; other text on the
-    // line (such as a comment that quotes an event) does not.
-    const bodies = ghApiBodies(args, line, commands);
-    const request = [...args, ...bodies].join('\n');
+    const request = [...args, ...ghApiBodies(line, commands)].join('\n');
     if (/pulls\/[^\s/]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge/.test(request)) {
       return 'agents never merge pull requests, also through the API.';
     }
-    if (ghApiApproves(args, bodies))
+    if (ghApiApproves(args, line, commands, cwd))
       return 'agents never approve pull requests, also through the API.';
   }
   return null;
@@ -353,7 +401,7 @@ export function checkCommand(line, cwd = process.cwd()) {
       name === 'git'
         ? checkGit(args, cwd)
         : name === 'gh'
-          ? checkGh(args, line, commands)
+          ? checkGh(args, line, commands, cwd)
           : name === 'aws'
             ? checkAws(args)
             : name === 'terraform' || name === 'tofu'

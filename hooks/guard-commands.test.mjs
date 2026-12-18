@@ -1,7 +1,7 @@
 // Tests for hooks/guard-commands.mjs. Run with: pnpm test:agent-hooks
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -330,4 +330,56 @@ test('runs through a symbolic link to the hook folder', () => {
   assert.equal(status(['--check', 'terraform apply']), 2);
   assert.equal(status([], event('terraform plan')), 0);
   assert.equal(status(['--check', 'terraform plan']), 0);
+});
+
+// Regression matrix from the review of round 6: every spelling of the event field and every
+// source of the --input body, for an approval (blocked) and a comment (allowed), also when the
+// comment only quotes the approval.
+test('blocks every spelling of an approval through gh api and allows comments', () => {
+  const reviews = 'gh api repos/octo/repo/pulls/71/reviews';
+  const fieldForms = (event) => [
+    `-f event=${event}`,
+    `-fevent=${event}`,
+    `-f=event=${event}`,
+    `-F event=${event}`,
+    `-Fevent=${event}`,
+    `-F=event=${event}`,
+    `--field event=${event}`,
+    `--field=event=${event}`,
+    `--raw-field event=${event}`,
+    `--raw-field=event=${event}`,
+  ];
+  const bodySources = (json, input) => [
+    `echo '${json}' | ${reviews} ${input}`,
+    `printf '%s' '${json}' | ${reviews} ${input}`,
+    `if true; then echo '${json}' | ${reviews} ${input}; fi`,
+    `${reviews} ${input} <<< '${json}'`,
+    `${reviews} ${input} <<'EOF'\n${json}\nEOF`,
+    `cat <<'EOF' | ${reviews} ${input}\n${json}\nEOF`,
+  ];
+  const inputs = ['--input -', '--input=-'];
+  const approve = '{"event":"APPROVE","body":"ok"}';
+  const comment = '{"event":"COMMENT","body":"ok"}';
+  const quoting = '{"event":"COMMENT","body":"the old hook missed event=APPROVE"}';
+
+  const approvals = [
+    ...fieldForms('APPROVE').map((f) => `${reviews} ${f}`),
+    ...inputs.flatMap((input) => bodySources(approve, input)),
+  ];
+  const comments = [
+    ...fieldForms('COMMENT').map((f) => `${reviews} ${f}`),
+    ...fieldForms('COMMENT').map((f) => `${reviews} ${f} -f body="mentions event=APPROVE"`),
+    ...inputs.flatMap((input) => bodySources(comment, input)),
+    ...inputs.flatMap((input) => bodySources(quoting, input)),
+  ];
+  assert.equal(approvals.length, 22);
+  expectStatus(approvals, 2);
+  expectStatus(comments, 0);
+  // Fail closed: a body that is not JSON and mentions APPROVE is blocked.
+  expectStatus([`printf 'APPROVE' | ${reviews} --input -`], 2);
+  // A body file written earlier is read from the working directory.
+  writeFileSync(join(onIssueBranch, 'approve.json'), approve);
+  writeFileSync(join(onIssueBranch, 'comment.json'), quoting);
+  expectStatus([`${reviews} --input approve.json`, `${reviews} --input=approve.json`], 2);
+  expectStatus([`${reviews} --input comment.json`, `${reviews} --input=comment.json`], 0);
 });
