@@ -19,7 +19,7 @@ certlab/
 ├── infra/            Terraform: state bootstrap, the stage environment and modules
 ├── docs/             design, roadmap, ADRs and contributor guides
 ├── rules/ commands/ skills/ hooks/ agents/   agent guidance (see AGENTS.md)
-└── scripts/          repository, CI and deploy scripts
+└── scripts/          repository, CI and deploy scripts; their tests in scripts/test/
 ```
 
 `apps/mobile`, `packages/{ui-web,i18n}` and `content/` are planned for later roadmap phases. Apps may depend on packages; packages never depend on apps. See [docs/design.md](docs/design.md) and [ADR-0002](docs/adr/0002-monorepo.md).

@@ -9,7 +9,7 @@
 # `current=true` to GITHUB_OUTPUT. When it is not, a push run passes with a warning and a line in the
 # job summary, and the next write is skipped (the run of the newer commit deploys it); any other event
 # fails. A tip that cannot be read fails on every event. The repository is public, so the read needs
-# no token. scripts/test-check-stage-tip.sh tests it against a local repository.
+# no token. scripts/test/test-check-stage-tip.sh tests it against a local repository.
 
 set -euo pipefail
 

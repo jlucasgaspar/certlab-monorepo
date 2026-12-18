@@ -60,7 +60,7 @@ The role `stage-certlab-api` is created and changed by the maintainer in the con
 - **Console-managed IAM.** A change other than `no-op` (or `forget` on dispatch) to `module.github_oidc`, `aws_iam_role.api_execution` or `aws_iam_role_policy.api_execution` fails: the console and the code differ.
 - **Output.** Only addresses and actions, never values. The plan JSON stays in `RUNNER_TEMP` and is removed.
 - **Why.** The CI role has no delete action (except `s3:DeleteObject` on the state lock file). A delete goes through [Delete and recreate a resource](#delete-and-recreate-a-resource); a `removed` block through [Forget a resource](#forget-a-resource).
-- **Tests.** `scripts/test-check-stage-plan.sh`, in the `Terraform` CI job.
+- **Tests.** `scripts/test/test-check-stage-plan.sh`, in the `Terraform` CI job.
 
 ## Logs, throttling and routes
 
@@ -73,7 +73,7 @@ The role `stage-certlab-api` is created and changed by the maintainer in the con
 - **Single source.** CI reads the URL from `terraform output -raw api_url` (`https://api.stage.certlab.app`), masks it with `add-mask`, and never writes it to the job summary.
 - **API id out of the log.** `scripts/mask-stage-api.sh` masks the id and default URL before `terraform init`. `plan` and `apply` run through `scripts/run-redacted.sh`, which pipes both streams through `scripts/redact-terraform-output.sh` and keeps Terraform's exit status.
 - **Safety net.** `Check the log redaction` (`scripts/check-terraform-log-redaction.sh`) runs after the apply, also after a failed one, and fails the job if the id or an `execute-api` host is in the log. Then choose **Delete all logs** on the run and open a follow-up issue for the filter.
-- **Tests.** `scripts/test-redact-terraform-output.sh` and `scripts/test-mask-stage-api.sh`. Known limit: an id printed alone on the very first apply cannot be recognized; the post-run check covers it.
+- **Tests.** `scripts/test/test-redact-terraform-output.sh` and `scripts/test/test-mask-stage-api.sh`. Known limit: an id printed alone on the very first apply cannot be recognized; the post-run check covers it.
 
 ## Domain sequence
 
@@ -180,7 +180,7 @@ If the run that applied a migration did not pass `verify-grants.sql`, record two
 
 ### Smoke test
 
-`scripts/smoke-stage-api.sh` calls `GET /health` on the masked `api_url`. It passes only on status 200, a body equal to `{"status":"ok"}` and an `X-Request-ID` header. It tries 6 times, waiting 5, 10, 20, 30 and 30 seconds, and prints only the reason of each failure (`no response`, `status <code>`, `unexpected body`, `missing or invalid X-Request-ID`) and, on success, the request id. `scripts/test-smoke-stage-api.sh` tests it offline.
+`scripts/smoke-stage-api.sh` calls `GET /health` on the masked `api_url`. It passes only on status 200, a body equal to `{"status":"ok"}` and an `X-Request-ID` header. It tries 6 times, waiting 5, 10, 20, 30 and 30 seconds, and prints only the reason of each failure (`no response`, `status <code>`, `unexpected body`, `missing or invalid X-Request-ID`) and, on success, the request id. `scripts/test/test-smoke-stage-api.sh` tests it offline.
 
 ### Roll back
 
@@ -219,7 +219,7 @@ Four CloudWatch alarms of the stage API, to inspect in the console during tests 
 | `stage-certlab-api-lambda-duration` | `AWS/Lambda` `Duration` | Maximum ≥ 8000 ms | The slowest call reached 80% of the timeout |
 | `stage-certlab-api-lambda-throttles` | `AWS/Lambda` `Throttles` | Sum ≥ 1 | The account concurrency limit. The API Gateway `429` is not counted |
 
-- **Code and tests:** `infra/envs/stage/alarms.tf`, `infra/envs/stage/tests/alarms.tftest.hcl` and `scripts/test-stage-ci-policy.sh`. CI permissions: [github-oidc-runbook.md](github-oidc-runbook.md#phase-14-alarm-permissions). Read-only check: [Check the alarms](../commands/stage-check.md#check-the-alarms).
+- **Code and tests:** `infra/envs/stage/alarms.tf`, `infra/envs/stage/tests/alarms.tftest.hcl` and `scripts/test/test-stage-ci-policy.sh`. CI permissions: [github-oidc-runbook.md](github-oidc-runbook.md#phase-14-alarm-permissions). Read-only check: [Check the alarms](../commands/stage-check.md#check-the-alarms).
 - **Change a threshold or period:** a pull request that edits `alarms.tf` and the values that `alarms.tftest.hcl` asserts.
 - **Add an action:** not possible for the CI role; it needs its own decision and a CI policy change.
 - **Remove an alarm:** the CI role has no `cloudwatch:DeleteAlarms`, so [forget it first](../commands/stage-recover-resource.md#forget-one-alarm). Keep the CI policy while any alarm remains ([Stop managing all four alarms](../commands/stage-recover-resource.md#stop-managing-all-four-alarms)).

@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT

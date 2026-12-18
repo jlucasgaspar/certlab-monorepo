@@ -1,0 +1,299 @@
+#!/usr/bin/env node
+// Blocks the shell commands that AGENTS.md forbids to agents (see hooks/CONTEXT.md):
+// pushing to main, force pushes, skipping Git hooks, merging or approving pull requests,
+// AWS calls that are not read-only, and Terraform commands that change state.
+//
+// Claude Code runs it as a PreToolUse hook on Bash (.claude/settings.json): it reads the
+// hook JSON on stdin and exits 2 with the reason on stderr to block the call.
+// Any client or script can use it directly: node hooks/guard-commands.mjs --check '<command>'.
+
+import { execFileSync } from 'node:child_process';
+import { basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const PROTECTED_BRANCHES = new Set(['main', 'master']);
+
+// Split a command line into simple commands (arrays of words). Quotes are removed, and
+// operators outside quotes (&& || ; | & newline parentheses) end a command. The contents
+// of $(...) and backticks are checked as commands too.
+export function splitCommands(line) {
+  const commands = [];
+  let words = [];
+  let word = null;
+  let quote = null;
+  const endWord = () => {
+    if (word !== null) words.push(word);
+    word = null;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      else word += c;
+      continue;
+    }
+    if (quote === '"') {
+      if (c === '"') quote = null;
+      else if (c === '\\' && i + 1 < line.length) word += line[++i];
+      else word += c;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      word ??= '';
+    } else if (c === '\\' && i + 1 < line.length) {
+      word = (word ?? '') + line[++i];
+    } else if (/\s/.test(c) && c !== '\n') {
+      endWord();
+    } else if ('\n;&|()`'.includes(c)) {
+      endCommand();
+    } else if (c === '$' && line[i + 1] === '(') {
+      endCommand();
+      i++;
+    } else {
+      word = (word ?? '') + c;
+    }
+  }
+  endCommand();
+  for (const inner of line.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) {
+    commands.push(...splitCommands(inner[1] ?? inner[2]));
+  }
+  return commands;
+}
+
+const WRAPPERS = new Set([
+  'sudo',
+  'command',
+  'builtin',
+  'exec',
+  'nohup',
+  'time',
+  'env',
+  'xargs',
+  'nice',
+]);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
+
+// Remove variable assignments and wrappers such as `sudo` or `env`; open `bash -c '...'`
+// and `eval '...'` so their inner commands are checked too.
+function unwrap(words) {
+  let rest = [...words];
+  for (;;) {
+    if (rest.length === 0) return [];
+    const program = basename(rest[0]);
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[0])) rest = rest.slice(1);
+    else if (WRAPPERS.has(program)) {
+      rest = rest.slice(1);
+      while (
+        rest.length > 0 &&
+        (rest[0].startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[0]))
+      )
+        rest = rest.slice(1);
+    } else if (SHELLS.has(program)) {
+      const c = rest.findIndex((w, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(w));
+      return c > 0 && rest[c + 1] !== undefined ? { nested: rest[c + 1] } : rest;
+    } else if (program === 'eval') return { nested: rest.slice(1).join(' ') };
+    else return rest;
+  }
+}
+
+function currentBranch(cwd) {
+  try {
+    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function shortFlags(args) {
+  return args.filter((a) => /^-[A-Za-z]+$/.test(a)).flatMap((a) => [...a.slice(1)]);
+}
+
+function checkGit(args, cwd) {
+  let i = 0;
+  while (i < args.length && args[i].startsWith('-')) {
+    i += ['-C', '-c', '--git-dir', '--work-tree', '--namespace'].includes(args[i]) ? 2 : 1;
+  }
+  const sub = args[i];
+  const rest = args.slice(i + 1);
+  if (rest.includes('--no-verify') || (sub === 'commit' && shortFlags(rest).includes('n'))) {
+    return 'skipping Git hooks (--no-verify) is not allowed. Fix the failing check instead.';
+  }
+  if (sub !== 'push') return null;
+  const flags = shortFlags(rest);
+  if (
+    rest.some(
+      (a) =>
+        /^--force(-with-lease|-if-includes)?(=|$)/.test(a) || a === '--mirror' || a === '--all',
+    ) ||
+    flags.includes('f')
+  ) {
+    return 'force pushes (and --all or --mirror) are not allowed. Push a new commit instead.';
+  }
+  const positional = rest.filter((a) => !a.startsWith('-'));
+  const refspecs = positional.slice(1);
+  if (refspecs.some((r) => r.startsWith('+'))) {
+    return 'a forced refspec (+branch) is not allowed. Push a new commit instead.';
+  }
+  const targets = refspecs.map((r) => {
+    const target = r
+      .split(':')
+      .pop()
+      .replace(/^refs\/heads\//, '');
+    return target === 'HEAD' || target === '@' ? currentBranch(cwd) : target;
+  });
+  const target = targets.find((t) => PROTECTED_BRANCHES.has(t));
+  if (target)
+    return `pushing to ${target} is not allowed. Open a pull request from an issue branch.`;
+  if (refspecs.length === 0) {
+    const branch = currentBranch(cwd);
+    if (branch && PROTECTED_BRANCHES.has(branch)) {
+      return `pushing from ${branch} is not allowed. Create an issue branch and open a pull request.`;
+    }
+  }
+  return null;
+}
+
+function checkGh(args) {
+  const [group, action] = args;
+  if (group === 'pr' && action === 'merge')
+    return 'agents never merge pull requests. The maintainer merges.';
+  if (
+    group === 'pr' &&
+    action === 'review' &&
+    (args.includes('--approve') || shortFlags(args).includes('a'))
+  ) {
+    return 'agents never approve pull requests. Post a Comment review instead.';
+  }
+  if (group === 'api') {
+    const text = args.join(' ');
+    if (/pulls\/[^\s/]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge/.test(text)) {
+      return 'agents never merge pull requests, also through the API.';
+    }
+    if (/event["']?\s*[:=]\s*["']?APPROVE\b/i.test(text))
+      return 'agents never approve pull requests, also through the API.';
+  }
+  return null;
+}
+
+const AWS_OPTIONS_WITH_VALUE = new Set([
+  '--profile',
+  '--region',
+  '--output',
+  '--query',
+  '--endpoint-url',
+  '--color',
+  '--cli-read-timeout',
+  '--cli-connect-timeout',
+  '--ca-bundle',
+  '--cli-binary-format',
+]);
+const AWS_READ_OPERATION = /^(describe|list|get|filter|simulate|lookup|search|batch-get|head)-/;
+
+function checkAws(args) {
+  let i = 0;
+  while (i < args.length && args[i].startsWith('-'))
+    i += AWS_OPTIONS_WITH_VALUE.has(args[i].split('=')[0]) && !args[i].includes('=') ? 2 : 1;
+  const [service, operation] = [args[i], args[i + 1]];
+  if (
+    !service ||
+    service === 'help' ||
+    !operation ||
+    operation === 'help' ||
+    operation.startsWith('-')
+  )
+    return null;
+  // A wrapper such as `aws ... "$@"` forwards its arguments: only literal calls can be checked.
+  if (service.startsWith('$')) return null;
+  if (service === 'configure' || (service === 'sso' && ['login', 'logout'].includes(operation)))
+    return null;
+  if (service === 's3' && operation === 'ls') return null;
+  if (operation === 'wait' || (service === 'logs' && operation === 'tail')) return null;
+  if (AWS_READ_OPERATION.test(operation)) return null;
+  return `aws ${service} ${operation} is not read-only. Agents only read AWS (describe-, list-, get-); the maintainer runs changes.`;
+}
+
+const TERRAFORM_WRITES = new Set([
+  'apply',
+  'destroy',
+  'import',
+  'taint',
+  'untaint',
+  'force-unlock',
+  'refresh',
+]);
+const TERRAFORM_STATE_WRITES = new Set(['rm', 'mv', 'push', 'replace-provider']);
+
+function checkTerraform(args) {
+  const positional = args.filter((a) => !a.startsWith('-'));
+  const [sub, action] = positional;
+  if (TERRAFORM_WRITES.has(sub))
+    return `terraform ${sub} is not allowed outside CI. Changes go through a pull request.`;
+  if (sub === 'state' && TERRAFORM_STATE_WRITES.has(action))
+    return `terraform state ${action} is not allowed outside CI.`;
+  if (sub === 'workspace' && action === 'delete')
+    return 'terraform workspace delete is not allowed outside CI.';
+  return null;
+}
+
+// Returns the reason a command line is blocked, or null when it is allowed.
+export function checkCommand(line, cwd = process.cwd()) {
+  for (const words of splitCommands(line)) {
+    const unwrapped = unwrap(words);
+    if (!Array.isArray(unwrapped)) {
+      const reason = checkCommand(unwrapped.nested, cwd);
+      if (reason) return reason;
+      continue;
+    }
+    const [program, ...args] = unwrapped;
+    if (!program) continue;
+    const name = basename(program);
+    const reason =
+      name === 'git'
+        ? checkGit(args, cwd)
+        : name === 'gh'
+          ? checkGh(args)
+          : name === 'aws'
+            ? checkAws(args)
+            : name === 'terraform' || name === 'tofu'
+              ? checkTerraform(args)
+              : null;
+    if (reason) return reason;
+  }
+  return null;
+}
+
+async function main() {
+  const block = (reason) => {
+    process.stderr.write(`Blocked by hooks/guard-commands.mjs: ${reason}\n`);
+    process.exit(2);
+  };
+  if (process.argv[2] === '--check') {
+    const reason = checkCommand(process.argv.slice(3).join(' '));
+    if (reason) block(reason);
+    return;
+  }
+  let input = '';
+  for await (const chunk of process.stdin) input += chunk;
+  let event;
+  try {
+    event = JSON.parse(input);
+  } catch {
+    return;
+  }
+  const command = event?.tool_input?.command;
+  if (typeof command !== 'string') return;
+  const reason = checkCommand(command, event.cwd || process.cwd());
+  if (reason) block(reason);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();

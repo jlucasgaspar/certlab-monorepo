@@ -25,6 +25,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm format:check
       - run: pnpm lint
+      - run: pnpm test:agent-hooks
 
   typecheck:
     name: Typecheck
@@ -126,12 +127,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-terraform
       - run: scripts/validate-terraform.sh
-      - run: scripts/test-mask-stage-api.sh
-      - run: scripts/test-redact-terraform-output.sh
-      - run: scripts/test-check-stage-plan.sh
-      - run: scripts/test-stage-ci-policy.sh
-      - run: scripts/test-smoke-stage-api.sh
-      - run: scripts/test-check-stage-tip.sh
+      - run: scripts/test/test-mask-stage-api.sh
+      - run: scripts/test/test-redact-terraform-output.sh
+      - run: scripts/test/test-check-stage-plan.sh
+      - run: scripts/test/test-stage-ci-policy.sh
+      - run: scripts/test/test-smoke-stage-api.sh
+      - run: scripts/test/test-check-stage-tip.sh
 
   audit:
     name: Dependency audit

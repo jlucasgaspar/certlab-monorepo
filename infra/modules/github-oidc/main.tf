@@ -423,7 +423,7 @@ data "aws_iam_policy_document" "permissions" {
   # PutMetricAlarm creates and updates an alarm. cloudwatch:AlarmActions holds the actions of every
   # state (ALARM, OK, INSUFFICIENT_DATA) in the CloudWatch guide. The alarms have no actions, so the
   # key must be absent: CI can write an alarm that only changes state, never one that notifies or acts
-  # elsewhere (SNS, EC2, Auto Scaling, Systems Manager). scripts/test-stage-ci-policy.sh checks this
+  # elsewhere (SNS, EC2, Auto Scaling, Systems Manager). scripts/test/test-stage-ci-policy.sh checks this
   # statement on the rendered policy.
   statement {
     sid       = "WriteApiAlarms"

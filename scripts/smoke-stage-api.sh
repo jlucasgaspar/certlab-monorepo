@@ -9,7 +9,7 @@
 #
 # SMOKE_ATTEMPTS (default 6) and SMOKE_DELAY_SECONDS (default 5, doubled after each failed
 # attempt up to 30) tune the retries. SMOKE_ALLOW_HTTP=1 accepts http://127.0.0.1 only, for
-# scripts/test-smoke-stage-api.sh, which runs against a local server. Any other URL needs https.
+# scripts/test/test-smoke-stage-api.sh, which runs against a local server. Any other URL needs https.
 
 set -euo pipefail
 

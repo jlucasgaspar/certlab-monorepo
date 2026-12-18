@@ -20,7 +20,8 @@
     "lint:commits": "commitlint --from origin/main --to HEAD --verbose",
     "typecheck:affected": "turbo run typecheck --affected",
     "test:affected": "turbo run test --affected",
-    "test:hooks": "scripts/test-git-hooks.sh"
+    "test:hooks": "scripts/test/test-git-hooks.sh",
+    "test:agent-hooks": "node --test hooks/"
   },
   "devDependencies": {
     "@certlab/config": "workspace:*",

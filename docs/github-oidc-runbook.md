@@ -168,7 +168,7 @@ The [error alarms](stage-api-deploy.md#error-alarms): four CloudWatch metric ala
 
 - **Name prefix.** A new alarm outside `stage-certlab-api-` fails the apply with `AccessDenied`. `infra/envs/stage/tests/alarms.tftest.hcl` catches it in the pull request.
 - **No alarm actions.** The `Null` condition means the CI role cannot point an alarm at SNS, EC2, Auto Scaling, Systems Manager or Lambda.
-- **Regression checks.** `scripts/test-stage-ci-policy.sh` (run by CI) compares these three statements exactly. It fails if any statement can grant SNS, if another statement can grant CloudWatch, or if an Allow uses `NotAction` or `NotResource`.
+- **Regression checks.** `scripts/test/test-stage-ci-policy.sh` (run by CI) compares these three statements exactly. It fails if any statement can grant SNS, if another statement can grant CloudWatch, or if an Allow uses `NotAction` or `NotResource`.
 
 ## Private values in GitHub
 

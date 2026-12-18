@@ -8,7 +8,7 @@ CI is the quality gate ([ADR-0008](adr/0008-ai-first-guardrails.md)). Local [Git
 
 | Check (job name)     | What it runs |
 | -------------------- | --- |
-| `Lint`               | `pnpm format:check` and `pnpm lint` |
+| `Lint`               | `pnpm format:check`, `pnpm lint` and `pnpm test:agent-hooks` (the agent command guard in `hooks/`) |
 | `Typecheck`          | `pnpm typecheck` |
 | `Test`               | `pnpm --filter @certlab/api db:check` (migration drift) and `pnpm test`, with a `postgres:18.7` service for the database tests of `apps/api` |
 | `Build`              | `pnpm build` |
@@ -16,7 +16,7 @@ CI is the quality gate ([ADR-0008](adr/0008-ai-first-guardrails.md)). Local [Git
 | `Commit messages`    | commitlint over every commit of the pull request (pull requests only) |
 | `Secret scan`        | gitleaks over the full history, from a pinned and checksum-verified build |
 | `Dependency audit`   | `pnpm audit --audit-level=high` |
-| `Terraform`          | `scripts/validate-terraform.sh` (format, validate, offline mocked-provider tests) with a pinned, checksum-verified Terraform (`.github/actions/setup-terraform`), and the tests of the mask, redaction, plan guard, smoke and tip check scripts |
+| `Terraform`          | `scripts/validate-terraform.sh` (format, validate, offline mocked-provider tests) with a pinned, checksum-verified Terraform (`.github/actions/setup-terraform`), and the tests in `scripts/test/` of the mask, redaction, plan guard, CI policy, smoke and tip check scripts |
 
 - **All nine job names are required status checks of `main`.** Renaming a job means updating the branch protection at the same time.
 - The `Terraform` job uses no AWS credentials and never plans or applies `infra`.

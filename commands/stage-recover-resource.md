@@ -79,5 +79,5 @@ removed {
 ## Stop managing all four alarms
 
 1. Forget or delete all four first (as above, one pull request).
-2. In a reviewed pull request based on the current `main`, remove only the `ReadApiAlarms`, `WriteApiAlarms` and `TagApiAlarms` statements. In the same change, set the expected statements in `scripts/test-stage-ci-policy.sh` to `{}` and keep its other checks.
+2. In a reviewed pull request based on the current `main`, remove only the `ReadApiAlarms`, `WriteApiAlarms` and `TagApiAlarms` statements. In the same change, set the expected statements in `scripts/test/test-stage-ci-policy.sh` to `{}` and keep its other checks.
 3. Apply it in the order console, then merge ([Apply a policy change in the console](../docs/github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator)). Never restore an older policy document: it would drop permissions added since.
