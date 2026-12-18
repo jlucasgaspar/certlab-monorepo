@@ -1,6 +1,7 @@
 import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authRateLimit, authRateLimitPolicy, defaultAuthRateLimit } from '../src/auth/rate-limits';
@@ -38,6 +39,19 @@ function signIn(app: ReturnType<typeof createAuthApp>['app'], ip: string, langua
     body: { email: 'nobody@example.test', password: 'wrong-password-123' },
     headers: { 'Accept-Language': language },
   });
+}
+
+/** Waits until a statement on `rate_limit` waits for a row lock. Only `Date` is faked. */
+async function waitForLockWait() {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const { rows: waiting } = await database.pool.query(
+      `SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%rate_limit%'`,
+    );
+    if (waiting.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('Expected a statement waiting for the rate_limit row.');
 }
 
 describe.skipIf(!runDatabaseTests)('the auth rate limits', () => {
@@ -97,6 +111,40 @@ describe.skipIf(!runDatabaseTests)('the auth rate limits', () => {
 
     expect((await signIn(app, '192.0.2.2')).status).toBe(401);
     expect(await rows()).toEqual([{ key: '192.0.2.2|/sign-in/email', count: 1 }]);
+  });
+
+  it('computes Retry-After from an acceptance that a concurrent request committed', async () => {
+    const key = '192.0.2.9|/sign-in/email';
+    for (let n = 0; n < 4; n += 1) await signIn(app, '192.0.2.9');
+    vi.setSystemTime(start + 59_000);
+    // The fifth request, accepted at 59 s: its conditional update holds the row until it commits.
+    // Its own connection: the sixth request and the lock check use both connections of the pool.
+    const server = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
+    server.pathname = `/${database.name}`;
+    const fifth = new pg.Client({ connectionString: server.toString() });
+    await fifth.connect();
+    try {
+      await fifth.query('BEGIN');
+      await fifth.query(
+        'UPDATE rate_limit SET count = count + 1, last_request = $1 WHERE key = $2',
+        [start + 59_000, key],
+      );
+      const sixth = signIn(app, '192.0.2.9');
+      await waitForLockWait();
+      await fifth.query('COMMIT');
+
+      const refused = await sixth;
+      expect(refused.status).toBe(429);
+      // The full window of 60 s from the fifth request, not the 1 s left from the fourth.
+      expect(refused.headers.get('Retry-After')).toBe('60');
+    } finally {
+      await fifth.end();
+    }
+    const { rows: counter } = await database.pool.query<{ count: number; last_request: string }>(
+      'SELECT count, last_request FROM rate_limit WHERE key = $1',
+      [key],
+    );
+    expect(counter).toEqual([{ count: 5, last_request: String(start + 59_000) }]);
   });
 
   it('isolates the counters by trusted IP and by route pattern', async () => {
