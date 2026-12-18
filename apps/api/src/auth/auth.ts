@@ -6,7 +6,8 @@ import type { RuntimeDatabase } from '../db/runtime-database';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
 import { admitUser, stageInviteModel } from './admission';
-import { authBasePath, disabledLibraryPaths } from './routes';
+import { authRateLimit } from './rate-limits';
+import { authBasePath, clientIpHeader, disabledLibraryPaths } from './routes';
 import * as authSchema from './schema';
 import { createSessionPolicy } from './session-policy';
 import type { AuthSettings } from './settings';
@@ -15,9 +16,6 @@ import type { AuthSettings } from './settings';
 // contract it implements; the defaults it relies on were checked against the sources of 1.7.30.
 
 const day = 24 * 60 * 60;
-
-/** The only request header Better Auth reads the client IP from (set by LAB-56). */
-export const clientIpHeader = 'x-certlab-client-ip';
 
 export interface AuthOptions {
   settings: AuthSettings;
@@ -87,9 +85,8 @@ export function createAuth({
       // Never `X-Forwarded-For` or another client header (docs/auth-contract.md, "Rate limits").
       ipAddress: { ipAddressHeaders: [clientIpHeader] },
     },
-    // The limiter, its database storage and its rules arrive with LAB-56. Off explicitly, so it
-    // does not depend on NODE_ENV.
-    rateLimit: { enabled: false },
+    // The D8 limits, counted in the shared `rate_limit` table (docs/auth-contract.md, "Rate limits").
+    rateLimit: authRateLimit(database),
     telemetry: { enabled: false },
     disabledPaths: [...disabledLibraryPaths],
     logger: log,

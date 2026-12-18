@@ -41,4 +41,36 @@ describe('Node server', () => {
       await new Promise((resolve) => occupier.close(resolve));
     }
   });
+
+  it('sets the rate-limit IP header from the socket and drops a client value', async () => {
+    const seen: (string | null)[] = [];
+    const bodies: string[] = [];
+    const handler = async (request: Request) => {
+      seen.push(request.headers.get('x-certlab-client-ip'));
+      bodies.push(await request.text());
+      return new Response(null, { status: 204 });
+    };
+    const withAuth = await startNodeServer(0, '127.0.0.1', {
+      trustedOrigins: ['https://web.certlab.test'],
+      handler,
+    });
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${String(withAuth.port)}/auth/get-session`, {
+        headers: { 'X-Certlab-Client-IP': '203.0.113.9' },
+      });
+
+      const posted = await fetch(`http://127.0.0.1:${String(withAuth.port)}/auth/sign-out`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"kept":true}',
+      });
+
+      expect([response.status, posted.status]).toEqual([204, 204]);
+      expect(seen).toEqual(['127.0.0.1', '127.0.0.1']);
+      expect(bodies).toEqual(['', '{"kept":true}']);
+    } finally {
+      withAuth.server.close();
+    }
+  });
 });
