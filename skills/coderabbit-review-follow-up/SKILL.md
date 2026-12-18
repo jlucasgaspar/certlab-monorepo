@@ -5,6 +5,8 @@ description: Answer CodeRabbit or team reviewer findings on a CertLab pull reque
 
 # Review follow-up
 
+> **Repository paths.** Links here are relative to this skill's folder in a clone of `certlab-monorepo`. In an installed copy outside the clone, open each `../../<path>` link as `<path>` from the root of your clone.
+
 Decide what to change with `code-review-fix-scope` first. Write every reply with `i-have-adhd`, in Brazilian Portuguese, opening with the author signature line of [`docs/code-review.md`](../../docs/code-review.md#write-comments-that-are-easy-to-act-on). The `@coderabbitai review` comment stands alone, without the signature.
 
 ## Steps
@@ -18,7 +20,7 @@ Decide what to change with `code-review-fix-scope` first. Write every reply with
    - **Team reviewer:** leave it open. The reviewer revalidates on the new SHA and resolves it.
 6. **Ask for a new review:** comment `@coderabbitai review` on the pull request for CodeRabbit findings; the team reviewer reassesses in the next round without it.
 7. **Not fixing a finding:** reply with the reason and leave it open for the maintainer. Do not reopen a conversation yourself.
-8. **Before the merge,** when the reviewer posts a round with zero blockers or approves, list `reviewThreads` with `isResolved: false`. Resolve only the reviewer conversations that a later round confirmed as fixed. Leave the others open, say which they are, and confirm zero open conversations before saying the pull request is clear.
+8. **Before the merge,** when the reviewer posts a round with zero blockers or approves, list `reviewThreads` with `isResolved: false`. Do not resolve a reviewer conversation: report each one still open, with its link, to the reviewer (who closes confirmed fixes) and to the maintainer (who closes accepted exceptions). Say the pull request is clear only when zero conversations are open.
 
 Follow the new review and CI only when the user asks. At the end, report what is still pending.
 

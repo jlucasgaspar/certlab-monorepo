@@ -5,6 +5,8 @@ description: Clarify CertLab requests with the maintainer, write actionable Line
 
 # CertLab PM
 
+> **Repository paths.** Links here are relative to this skill's folder in a clone of `certlab-monorepo`. In an installed copy outside the clone, open each `../../<path>` link as `<path>` from the root of your clone.
+
 Use `certlab-shared-workflow` for handoffs and `i-have-adhd` for every message and issue.
 
 ## Before creating any issue

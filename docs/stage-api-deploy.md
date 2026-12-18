@@ -272,8 +272,8 @@ Change only an entry that never ran. `db:generate` does not fix it.
 1. **List applied migrations** from the `applied by this run` tags of every authorized run and the `Migration evidence` in the issues. Agents never read the database or the migrator credential.
 2. **Classify each named entry:**
    - **Applied** (listed): restore its SQL file, its `when` and, for `out of order`, its position from the `Revision` that applied it.
-   - **Pending** (never listed and every run since its merge accounted for): move it.
-   - **Uncertain** (for example an inconclusive run never settled): stop and change no timestamp. The maintainer classifies it with [Classify an uncertain migration](#classify-an-uncertain-migration).
+   - **Pending** (never listed, and every run since its merge accounted for, none of them inconclusive): move it.
+   - **Uncertain** (for example a run since its merge was inconclusive, even when a later retry printed `applied by this run: none`): stop and change no timestamp. A retry that applies nothing settles the current schema but does not prove which tags the earlier batch applied, and no run can settle it while the guard rejects the journal. The maintainer compares the `when` and SQL hash pairs with [Classify an uncertain migration](#classify-an-uncertain-migration) before any entry moves: restore an applied pair, move only a proven pending entry, and stop on an undetermined one.
 3. **Move only pending entries.** Move each pending entry, with every pending entry after it, to the end of `entries` in their original order. Give each a `when` newer than the newest applied migration and strictly increasing (for example `date +%s000`, then +1 ms each), and renumber `idx`. `when` stays a JSON integer. Leave applied entries untouched.
 4. **Check** with `pnpm --filter @certlab/api db:check` and `pnpm test` with the database tests.
 5. After the merge, the push run migrates the moved entry.
@@ -398,15 +398,18 @@ EXEC_URL="$(aws apigatewayv2 get-api --api-id "$API_ID" --query ApiEndpoint --ou
 )
 ```
 
-**Routes, function, role.** Expect only `GET /health`, payload `2.0`, `AutoDeploy` true, rate 5, burst 10; `nodejs26.x`, `arm64`, 256, 10, `Text`, no reserved concurrency (`{}`); the trust to `lambda.amazonaws.com`, the four tags and retention 7:
+**Routes, function, role.** Expect only `GET /health`, one `AWS_PROXY` integration with payload `2.0`, `AutoDeploy` true, rate 5, burst 10; `nodejs26.x`, `arm64`, 256, 10, `Text`, no reserved concurrency (`{}`); an invoke policy with one statement for `apigateway.amazonaws.com` whose `SourceArn` ends in `/*/GET/health`; the trust to `lambda.amazonaws.com`, the four tags and retention 7. The `sed` filters replace the account ID and the API ID:
 
 ```sh
 aws apigatewayv2 get-routes --api-id "$API_ID" --query 'Items[].RouteKey'
+aws apigatewayv2 get-integrations --api-id "$API_ID" --query 'Items[].{type:IntegrationType,payload:PayloadFormatVersion}'
 aws apigatewayv2 get-stage --api-id "$API_ID" --stage-name '$default' \
   --query '{autoDeploy:AutoDeploy,rate:DefaultRouteSettings.ThrottlingRateLimit,burst:DefaultRouteSettings.ThrottlingBurstLimit}'
 aws lambda get-function-configuration --function-name stage-certlab-api \
   --query '{runtime:Runtime,arch:Architectures,memory:MemorySize,timeout:Timeout,logFormat:LoggingConfig.LogFormat,logGroup:LoggingConfig.LogGroup}'
 aws lambda get-function-concurrency --function-name stage-certlab-api
+aws lambda get-policy --function-name stage-certlab-api --query Policy --output text \
+  | sed -E 's/[0-9]{12}/<account-id>/g; s/execute-api:([a-z0-9-]+):<account-id>:[a-z0-9]+/execute-api:\1:<account-id>:<api-id>/g'
 aws iam get-role --role-name stage-certlab-api \
   --query 'Role.{path:Path,description:Description,session:MaxSessionDuration,trust:AssumeRolePolicyDocument,tags:Tags}'
 aws iam get-role-policy --role-name stage-certlab-api --policy-name stage-certlab-api --query PolicyDocument \
@@ -592,13 +595,18 @@ With the pinned AWS provider (6.74; recheck after an upgrade), once the original
    - **Swap first (preferred, stage keeps answering).** `export ATTEMPT_STARTED="$(date -u +%s)"`, then **ACM → Request** a public certificate for `api.stage.certlab.app` with DNS validation (temporary, outside Terraform). Run the [validation record check](#validation-record-check) until it passes, adding its record in Cloudflare if it differs and keeping the existing one. Note its ID. In **API Gateway → Custom domain names → `api.stage.certlab.app` → Configurations → Edit**, choose that temporary certificate and save; the Custom domain target block must now show its ID.
    - **Domain recreated (stage stops answering until step 6).** Delete the API mapping, then the custom domain `api.stage.certlab.app`.
 4. **Delete the original certificate:** run the [pre-delete check](#check-a-certificate-before-deleting-it) with the original ID until it passes (ACM can take minutes to drop the association), then delete exactly that ID.
-5. **Plan and apply:** steps 4 and 5 of [Delete and recreate a resource](#delete-and-recreate-a-resource). The reviewed plan creates the certificate and the waiter (and, after a recreated domain, the domain and the mapping), with `0 to destroy`. Run `export ATTEMPT_STARTED="$(date -u +%s)"` right before the dispatch with apply, and run the validation record check while it waits for `ISSUED`; fix the Cloudflare record if it changed. **Stop** if the guard blocks the plan: if the log says `aws_acm_certificate.api is tainted, so must be replaced`, the certificate of this attempt failed; check and delete exactly its ID, then plan again. Otherwise the original still exists; finish step 4.
+5. **Plan and apply:** steps 4 and 5 of [Delete and recreate a resource](#delete-and-recreate-a-resource). The reviewed plan creates the certificate and the waiter (and, after a recreated domain, the domain and the mapping), with `0 to destroy`. Only when the plan creates `aws_acm_certificate.api`, run `export ATTEMPT_STARTED="$(date -u +%s)"` right before the dispatch with apply. Run the validation record check while it waits for `ISSUED`; fix the Cloudflare record if it changed. **Stop** if the guard blocks the plan: if the log says `aws_acm_certificate.api is tainted, so must be replaced`, the certificate of this attempt failed; check and delete exactly its ID, then plan again. Otherwise the original still exists; finish step 4.
 6. **Finish:**
    - Swap first: the Custom domain target block must show the Terraform certificate. Run the pre-delete check on the temporary ID until it passes, delete it, and remove from Cloudflare any validation record no certificate uses.
    - Domain recreated: the first smoke test fails, as expected, while the piece 4 CNAME points to the deleted domain; confirm that `Terraform apply` succeeded. Update the CNAME to the new target, wait until `dig CNAME api.stage.certlab.app +short @1.1.1.1` and `@8.8.8.8` return it, then dispatch without and with apply again: the plan shows no change and the smoke test passes.
 7. **Check:** pieces 2 to 4 of the [table](#domain-pieces) pass, and the next plan shows no change.
 
-If an apply times out waiting for `ISSUED`, keep the same `ATTEMPT_STARTED`, fix the record, rerun the validation record check until it passes, then repeat step 5 with a new plan and digest.
+**If an apply times out waiting for `ISSUED`,** the certificate of this attempt exists but the waiter is not in the state. Do not create another certificate and do not reset `ATTEMPT_STARTED`:
+
+1. Keep the same `ATTEMPT_STARTED` and note the certificate ID that the validation record check reports for this attempt.
+2. Fix the record in Cloudflare and rerun the check until it passes (`ISSUED`).
+3. Dispatch without apply. The new plan, with `0 to destroy`, creates only the waiter and updates the domain in place (swap first), or creates the waiter, the domain and the mapping (domain recreated). **Stop** if it creates a certificate.
+4. Dispatch with apply and the new digest, then continue at step 6.
 
 ### Classify an uncertain migration
 

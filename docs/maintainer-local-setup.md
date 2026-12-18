@@ -23,7 +23,7 @@ OAuth credentials are stored by each client outside the repository. Never place 
 
 Use local instruction files only for details that do not apply to an unaffiliated contributor, such as private team identifiers or maintainer-specific permissions.
 
-Portable agent guidance lives in five root folders: `rules/`, `commands/`, `skills/`, `hooks/` and `agents/`. Each one has a `CONTEXT.md`. They hold only what an unaffiliated contributor can use: no private paths, accounts, tokens or client-specific permissions. A maintainer who wants a client to load a shared skill links or copies it into that client's own skill folder, which stays outside the repository.
+Portable agent guidance lives in five root folders: `rules/`, `commands/`, `skills/`, `hooks/` and `agents/`. Each one has a `CONTEXT.md`. They hold only what an unaffiliated contributor can use: no private paths, accounts, tokens or client-specific permissions. To load a shared skill, point the client at `skills/<name>/SKILL.md` in your clone, from your ignored local instructions. A copy in a client's own skill folder also works: its links are relative to the clone, so open each `../../<path>` link as `<path>` from the root of your clone ([skills/CONTEXT.md](../skills/CONTEXT.md)).
 
 ## Verification
 

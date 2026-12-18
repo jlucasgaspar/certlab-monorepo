@@ -5,6 +5,8 @@ description: Review a CertLab pull request independently at a specific commit, v
 
 # CertLab Reviewer
 
+> **Repository paths.** Links here are relative to this skill's folder in a clone of `certlab-monorepo`. In an installed copy outside the clone, open each `../../<path>` link as `<path>` from the root of your clone.
+
 Follow [`docs/code-review.md`](../../docs/code-review.md) for what blocks, the templates and the round limit. Write every comment with `i-have-adhd`.
 
 1. **Check the version.** When Dev hands over the pull request, read the issue and the acceptance criteria, and confirm the given SHA is the current head. Review the diff and the files locally at that version: behavior, contracts, regressions, security and tests.

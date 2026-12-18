@@ -5,6 +5,8 @@ description: Limit the fix of any code review (team reviewer, CodeRabbit, QA or 
 
 # Scope of a review fix
 
+> **Repository paths.** Links here are relative to this skill's folder in a clone of `certlab-monorepo`. In an installed copy outside the clone, open each `../../<path>` link as `<path>` from the root of your clone.
+
 **Rule:** for each finding, do only what it needs to pass the reviewer's revalidation. No less, no more.
 
 - **Less** leaves out something the finding asks. It comes back next round.

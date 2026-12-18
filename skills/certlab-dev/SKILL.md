@@ -5,6 +5,8 @@ description: Plan and implement a CertLab issue, document technical decisions wh
 
 # CertLab Dev
 
+> **Repository paths.** Links here are relative to this skill's folder in a clone of `certlab-monorepo`. In an installed copy outside the clone, open each `../../<path>` link as `<path>` from the root of your clone.
+
 Follow [`AGENTS.md`](../../AGENTS.md), [`docs/code-review.md`](../../docs/code-review.md) and `certlab-shared-workflow`.
 
 ## Settle what changes the implementation
