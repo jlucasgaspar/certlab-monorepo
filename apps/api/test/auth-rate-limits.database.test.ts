@@ -113,39 +113,53 @@ describe.skipIf(!runDatabaseTests)('the auth rate limits', () => {
     expect(await rows()).toEqual([{ key: '192.0.2.2|/sign-in/email', count: 1 }]);
   });
 
-  it('computes Retry-After from an acceptance that a concurrent request committed', async () => {
-    const key = '192.0.2.9|/sign-in/email';
-    for (let n = 0; n < 4; n += 1) await signIn(app, '192.0.2.9');
-    vi.setSystemTime(start + 59_000);
-    // The fifth request, accepted at 59 s: its conditional update holds the row until it commits.
-    // Its own connection: the sixth request and the lock check use both connections of the pool.
-    const server = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
-    server.pathname = `/${database.name}`;
-    const fifth = new pg.Client({ connectionString: server.toString() });
-    await fifth.connect();
-    try {
-      await fifth.query('BEGIN');
-      await fifth.query(
-        'UPDATE rate_limit SET count = count + 1, last_request = $1 WHERE key = $2',
-        [start + 59_000, key],
-      );
-      const sixth = signIn(app, '192.0.2.9');
-      await waitForLockWait();
-      await fifth.query('COMMIT');
+  it.each([
+    ['/sign-in/email', 60],
+    ['/sign-up/email', 600],
+  ] as const)(
+    'computes Retry-After on %s from an acceptance that a concurrent request committed',
+    async (path, window) => {
+      const ip = '192.0.2.9';
+      const key = `${ip}|${path}`;
+      // Each call is counted before the endpoint answers (a wrong password, a missing invite).
+      const send = () =>
+        call(app, 'POST', `/auth${path}`, {
+          ip,
+          body: { name: 'Tester', email: 'nobody@example.test', password: 'wrong-password-123' },
+        });
+      for (let n = 0; n < 4; n += 1) expect((await send()).status).not.toBe(429);
+      const lastAccepted = start + (window - 10) * 1000;
+      vi.setSystemTime(lastAccepted);
+      // The fifth call takes the last slot: its conditional update holds the row until it commits.
+      // Its own connection: the sixth call and the lock check use both connections of the pool.
+      const server = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
+      server.pathname = `/${database.name}`;
+      const fifth = new pg.Client({ connectionString: server.toString() });
+      await fifth.connect();
+      try {
+        await fifth.query('BEGIN');
+        await fifth.query(
+          'UPDATE rate_limit SET count = count + 1, last_request = $1 WHERE key = $2',
+          [lastAccepted, key],
+        );
+        const sixth = send();
+        await waitForLockWait();
+        await fifth.query('COMMIT');
 
-      const refused = await sixth;
-      expect(refused.status).toBe(429);
-      // The full window of 60 s from the fifth request, not the 1 s left from the fourth.
-      expect(refused.headers.get('Retry-After')).toBe('60');
-    } finally {
-      await fifth.end();
-    }
-    const { rows: counter } = await database.pool.query<{ count: number; last_request: string }>(
-      'SELECT count, last_request FROM rate_limit WHERE key = $1',
-      [key],
-    );
-    expect(counter).toEqual([{ count: 5, last_request: String(start + 59_000) }]);
-  });
+        const refused = await sixth;
+        expect(refused.status).toBe(429);
+        // The full window from the fifth call, not the 10 s left from the fourth.
+        expect(refused.headers.get('Retry-After')).toBe(String(window));
+      } finally {
+        await fifth.end();
+      }
+      const { rows: counter } = await database.pool.query<{ count: number; last_request: string }>(
+        'SELECT count, last_request FROM rate_limit WHERE key = $1',
+        [key],
+      );
+      expect(counter).toEqual([{ count: 5, last_request: String(lastAccepted) }]);
+    },
+  );
 
   it('isolates the counters by trusted IP and by route pattern', async () => {
     for (let n = 0; n < 5; n += 1) await signIn(app, '192.0.2.3');
