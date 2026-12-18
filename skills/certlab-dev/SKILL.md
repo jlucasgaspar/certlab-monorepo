@@ -13,13 +13,15 @@ Follow [`AGENTS.md`](../../AGENTS.md), [`docs/code-review.md`](../../docs/code-r
 
 Read the acceptance criteria and `AGENTS.md`. Check contracts, accepted decisions and dependencies. Give the PM the recommended approach and the risks that can change scope, contracts, order or rollback.
 
-Write a document only when someone needs it to decide or operate:
+Record what governs the implementation in the repository, in the same pull request:
+
+- **ADR** · Every significant architecture decision gets a numbered ADR in [`docs/adr/`](../../docs/adr/README.md), with context, choice, consequences and the decision it replaces. A note on the issue alone is not enough.
+- **Procedures in force** · A change to setup, validation, deploy, diagnosis or recovery (for example, how to replace the stage certificate) updates its guide or runbook in the same pull request, so a checkout can run it without Linear.
+
+Use a Linear document linked to the issue or its parent, or a note on the issue when the context is short, only for discussion, context and history:
 
 - **RFC** · Before implementing a technical choice that needs discussion: proposal, alternatives, risks, tests and rollback.
-- **ADR** · To record a significant decision: context, choice, consequences and the decision it replaces.
-- **Design doc** · After the merge, when the delivered system needs maintenance or operation instructions.
-
-Put them in a Linear document linked to the issue or its parent. A note on the issue is enough when the context is short.
+- **Design doc** · Complementary maintenance or operation material that can come after the merge; the procedure in force is already in the repository.
 
 ## Open the pull request
 
