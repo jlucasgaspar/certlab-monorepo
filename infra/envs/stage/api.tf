@@ -28,6 +28,13 @@ locals {
   auth_secret_parameter_name = "/certlab/stage/auth/secret"
   auth_secret_parameter_arn  = "${local.ssm_parameter_arn_prefix}${local.auth_secret_parameter_name}"
 
+  # SES identity and sender of the auth emails (LAB-57, decision D7; docs/auth-contract.md). The
+  # maintainer creates and verifies the domain identity in the console. Built from names for the
+  # same reason as the ARNs above.
+  email_identity     = "stage.certlab.app"
+  email_identity_arn = "arn:${data.aws_partition.current.partition}:ses:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:identity/${local.email_identity}"
+  email_sender       = "no-reply@${local.email_identity}"
+
   # Non-secret auth settings of the function (docs/auth-contract.md#configuration-per-environment).
   # The function reads them at cold start; secrets stay in SSM and only their names are here.
   api_environment = {
@@ -39,6 +46,7 @@ locals {
     AUTH_SECURE_COOKIES    = "true"
     AUTH_SECRET_PARAMETER  = local.auth_secret_parameter_name
     DATABASE_URL_PARAMETER = local.runtime_url_parameter_name
+    EMAIL_FROM             = local.email_sender
   }
 
   # Built by `pnpm --filter @certlab/api package:lambda` in the same workflow run, before the plan.
@@ -102,6 +110,20 @@ data "aws_iam_policy_document" "api_execution" {
     effect    = "Allow"
     actions   = ["ssm:GetParameter"]
     resources = [local.auth_secret_parameter_arn]
+  }
+
+  # LAB-57. Sends the auth emails through SES, from the stage sender address only.
+  statement {
+    sid       = "SendAuthEmail"
+    effect    = "Allow"
+    actions   = ["ses:SendEmail"]
+    resources = [local.email_identity_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ses:FromAddress"
+      values   = [local.email_sender]
+    }
   }
 }
 

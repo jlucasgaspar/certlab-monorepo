@@ -27,7 +27,7 @@ Terraform adopts the role with the two `import` blocks in `infra/envs/stage/impo
   }
   ```
 
-- Inline policy `stage-certlab-api`. No `logs:CreateLogGroup`, so Lambda cannot create a group without retention. The parameters use the AWS managed key `aws/ssm`, so no KMS action is needed. The function never reads `/certlab/stage/database/migration-url`.
+- Inline policy `stage-certlab-api`. No `logs:CreateLogGroup`, so Lambda cannot create a group without retention. The parameters use the AWS managed key `aws/ssm`, so no KMS action is needed. The function never reads `/certlab/stage/database/migration-url`. It sends email only from `no-reply@stage.certlab.app` of the SES identity `stage.certlab.app` ([stage auth email](stage-auth-email.md)).
 
   ```json
   {
@@ -50,6 +50,15 @@ Terraform adopts the role with the two `import` blocks in `infra/envs/stage/impo
         "Effect": "Allow",
         "Action": "ssm:GetParameter",
         "Resource": "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/secret"
+      },
+      {
+        "Sid": "SendAuthEmail",
+        "Effect": "Allow",
+        "Action": "ses:SendEmail",
+        "Resource": "arn:aws:ses:us-east-1:<account-id>:identity/stage.certlab.app",
+        "Condition": {
+          "StringEquals": { "ses:FromAddress": "no-reply@stage.certlab.app" }
+        }
       }
     ]
   }

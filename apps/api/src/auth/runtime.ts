@@ -1,4 +1,5 @@
 import { createRuntimeDatabase, databaseConnection } from '../db/runtime-database';
+import type { EmailTransport } from '../email/transport';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
 import { createAuth, type Auth } from './auth';
@@ -52,6 +53,8 @@ export function createAuthMount(auth: Auth, settings: AuthSettings): AuthMount {
 
 export interface LoadedAuth {
   mount: AuthMount;
+  /** The transactional email transport of the entry point (D7), for the auth emails. */
+  email: EmailTransport;
   close: () => Promise<void>;
 }
 
@@ -60,6 +63,11 @@ export interface LoadAuthOptions {
   logger: Logger;
   /** Reads a secret by the name of its setting: `AUTH_SECRET` or `DATABASE_URL`. */
   readSecret: SecretReader;
+  /**
+   * Builds the email transport of the entry point: SES in the Lambda, memory locally. It may
+   * throw a `SettingError` (such as a missing `EMAIL_FROM`), which stops the startup.
+   */
+  createEmailTransport: (env: Environment) => EmailTransport;
 }
 
 /**
@@ -70,10 +78,12 @@ export async function loadAuth({
   env,
   logger,
   readSecret: read,
+  createEmailTransport,
 }: LoadAuthOptions): Promise<LoadedAuth | undefined> {
   try {
     if (!readAuthEnabled(env)) return undefined;
     const settings = readAuthSettings(env);
+    const email = createEmailTransport(env);
     const authSecret = await readSecret(read, 'AUTH_SECRET');
     if (authSecret.length < minimumSecretLength) throw new SettingError('AUTH_SECRET', 'invalid');
     const databaseUrl = await readSecret(read, 'DATABASE_URL');
@@ -82,6 +92,7 @@ export async function loadAuth({
 
     return {
       mount: createAuthMount(auth, settings),
+      email,
       close: () => database.pool.end(),
     };
   } catch (error) {

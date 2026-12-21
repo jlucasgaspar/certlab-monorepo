@@ -11,6 +11,8 @@ import { clientIpHeader, type AuthMount } from './auth/routes';
 import { loadAuth, type SecretReader } from './auth/runtime';
 import type { Environment } from './auth/settings';
 import { ssmSecretReader } from './aws/parameters';
+import { createSesTransport, readEmailSender } from './email/ses';
+import type { EmailTransport } from './email/transport';
 import { safePlatformId, type PlatformIds } from './http/request-logging';
 import { createLogger, type Logger } from './observability/logger';
 
@@ -65,19 +67,26 @@ export interface LambdaStartupOptions {
   logger?: Logger;
   /** Defaults to SSM, with the parameter names of `AUTH_SECRET_PARAMETER` and `DATABASE_URL_PARAMETER`. */
   readSecret?: SecretReader;
+  /** Defaults to SES, from the sender address of `EMAIL_FROM`. */
+  createEmailTransport?: (env: Environment) => EmailTransport;
 }
+
+/** The stage transport: SES from `EMAIL_FROM` (docs/auth-contract.md, "Email transport"). */
+const sesFromEnvironment = (env: Environment) => createSesTransport(readEmailSender(env));
 
 /**
  * Runs once per execution environment (cold start). `AUTH_ENABLED` decides whether auth is
- * mounted; with `true`, the secrets are read from SSM before the first request, and a missing one
- * fails the startup, so no environment serves requests with a partial configuration.
+ * mounted; with `true`, the secrets are read from SSM and the sender from `EMAIL_FROM` before the
+ * first request, and a missing one fails the startup, so no environment serves requests with a
+ * partial configuration.
  */
 export async function startLambda({
   env = process.env,
   logger = createLogger(),
   readSecret = ssmSecretReader(env),
+  createEmailTransport = sesFromEnvironment,
 }: LambdaStartupOptions = {}) {
-  const auth = await loadAuth({ env, logger, readSecret });
+  const auth = await loadAuth({ env, logger, readSecret, createEmailTransport });
   return createHandler(logger, auth?.mount);
 }
 

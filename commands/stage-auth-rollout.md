@@ -58,7 +58,7 @@ Before the tickets that need them:
 
 1. Create the Neon roles and the two database parameters, verify them, then replace the owner credentials.
 2. Generate the auth secret and store it as `/certlab/stage/auth/secret`.
-3. Create the SES domain identity, add its DKIM records on Cloudflare, and verify the test recipients.
+3. Create the SES domain identity, add its DKIM records on Cloudflare, and verify the test recipients ([stage auth email](stage-auth-email.md)).
 4. Register the Google and GitHub stage OAuth apps with the callbacks of [Credentials per consumer](../docs/auth-contract.md#credentials-per-consumer), and store their IDs and secrets in SSM.
 5. Apply in the console each reviewed widening of the execution role (SSM reads, SES send) and of the CI role (migration parameter), before the merge whose plan needs it.
 
