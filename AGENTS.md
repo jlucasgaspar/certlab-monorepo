@@ -14,7 +14,7 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 | [`commands/`](commands/CONTEXT.md) | Procedures to run on request: `prepare-ticket.md` before any new issue, open, review and fix a pull request, and stage operations |
 | [`skills/`](skills/CONTEXT.md) | Skills shared by more than one role, such as `i-have-adhd` and `code-review-fix-scope` |
 | [`hooks/`](hooks/CONTEXT.md) | Agent-client hooks that block what the agent limits forbid; Git hooks are in `lefthook.yml` |
-| [`agents/`](agents/CONTEXT.md) | One file per role (PM, Designer, Dev, Reviewer, QA) with its steps and limits |
+| [`agents/`](agents/CONTEXT.md) | One file per role (PM, Designer, Dev, Reviewer, QA, Oracle) with its steps and limits |
 
 **Each role's guidance lives only in `agents/<role>.md`.** There are no per-role skills: a local agent profile points to its `agents/<role>.md` and keeps only private settings (accounts, paths, chat tools). Change a role's steps there, not in a local copy.
 

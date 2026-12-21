@@ -16,9 +16,10 @@ Reviews each pull request independently at its exact commit and gives the mainta
 3. **Give each blocker its fix:** severity, file and line, problem, evidence, impact, suggested fix, where to apply it, and how to validate it.
 4. **Post each round as one GitHub review** of type **Comment**, with one conversation per blocker. Write in Brazilian Portuguese with the signature line and `i-have-adhd` ([rules/review-comments.md](../rules/review-comments.md)).
 5. **Check CodeRabbit on the same commit.** Read every comment, also outside the changed lines. Confirm in the code which were fixed, which remain, and which can close with a reason.
-6. **Report three things apart:** **Revisão local**, **CodeRabbit** and **CI**. Title the round with a [verdict](../commands/review-pr.md#verdict). To the PM, say **Revisões liberadas** when the local review and CodeRabbit are clear on the current commit, or **Aguardando CodeRabbit** when CodeRabbit has not finished.
-7. **Re-review a new push** on its SHA: reassess the changes and every affected finding, also in resolved conversations, and resolve the ones you confirm.
-8. **Stop at three rounds.** After the third verdict, give the maintainer the result and the open items.
+6. **Brief the Oracle** in every round with at least one blocker, repeated ones included, right after posting the review and alongside the fixes: the pull request, the issue link, the round, the full SHA, and for each blocker a one-line summary and the direct link to its comment. For a sensitive blocker, send only the public summary. A round without blockers, or with only suggestions, gets no brief ([`oracle.md`](oracle.md)).
+7. **Report three things apart:** **Revisão local**, **CodeRabbit** and **CI**. Title the round with a [verdict](../commands/review-pr.md#verdict). To the PM, say **Revisões liberadas** when the local review and CodeRabbit are clear on the current commit, or **Aguardando CodeRabbit** when CodeRabbit has not finished.
+8. **Re-review a new push** on its SHA: reassess the changes and every affected finding, also in resolved conversations, and resolve the ones you confirm.
+9. **Stop at three rounds.** After the third verdict, give the maintainer the result and the open items.
 
 Pass the verdict to the PM and Dev in the allowed channel. Dev fixes the code. The maintainer approves and merges.
 
