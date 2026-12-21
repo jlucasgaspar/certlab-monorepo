@@ -21,17 +21,20 @@ export async function withConsumptionBarrier<T>(
     CREATE TRIGGER test_consumption_barrier BEFORE UPDATE ON stage_invite
       FOR EACH STATEMENT EXECUTE FUNCTION test_consumption_barrier();
   `);
-  // Its own connection: the requests use the connections of the pool.
-  const holder = new pg.Client({
-    ...parseTestDatabaseUrl(process.env.CERTLAB_TEST_DATABASE_URL ?? ''),
-    database: database.name,
-  });
-  await holder.connect();
+  // Its own connection: the requests use the connections of the pool. Built inside the `try`, so a
+  // failed connection still drops the trigger and the function.
+  let holder: pg.Client | undefined;
   try {
-    await holder.query('SELECT pg_advisory_lock($1)', [barrier]);
+    const client = new pg.Client({
+      ...parseTestDatabaseUrl(process.env.CERTLAB_TEST_DATABASE_URL ?? ''),
+      database: database.name,
+    });
+    holder = client;
+    await client.connect();
+    await client.query('SELECT pg_advisory_lock($1)', [barrier]);
     const pending = start();
     const waiting = async () => {
-      const { rows } = await holder.query<{ n: string }>(
+      const { rows } = await client.query<{ n: string }>(
         `SELECT count(*) AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
          WHERE l.locktype = 'advisory' AND l.objid = $1 AND NOT l.granted
            AND d.datname = current_database()`,
@@ -44,10 +47,10 @@ export async function withConsumptionBarrier<T>(
       if (Date.now() > deadline) throw new Error('the requests did not reach the barrier');
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    await holder.query('SELECT pg_advisory_unlock($1)', [barrier]);
+    await client.query('SELECT pg_advisory_unlock($1)', [barrier]);
     return await pending;
   } finally {
-    await holder.end();
+    await holder?.end();
     await database.pool.query(`
       DROP TRIGGER test_consumption_barrier ON stage_invite;
       DROP FUNCTION test_consumption_barrier();

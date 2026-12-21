@@ -42,6 +42,7 @@ For each parameter of the provider, in **Systems Manager → Parameter Store →
 1. In the provider console, add a new client secret (Google: **Clients →** the client **→ Add secret**).
 2. Store it in the same parameter, as a new version.
 3. Raise `AUTH_SECRET_VERSION` in a pull request, as for the [auth secret](stage-console-change.md#create-the-auth-secret): the configuration change replaces every execution environment, and the new ones read the new value.
-4. After that deploy, delete the old secret in the provider console. Record the date only.
+4. After that deploy, sign in once with the provider and a test account. Delete the old secret in the provider console only after that sign-in succeeds. Record the date only.
+5. If the old secret was already deleted and the sign-in fails, store a valid secret and raise `AUTH_SECRET_VERSION` again.
 
 To cut a provider off at once, delete or disable its client in the provider console: its callback then fails with `invalid_code` and no one signs in with it.

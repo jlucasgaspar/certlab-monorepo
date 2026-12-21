@@ -225,7 +225,7 @@ Decision D1. Each provider uses the redirect flow of Better Auth and ends in the
 |---|---|---|
 | Google (LAB-59) | `openid email profile` (library default) | The ID token `email`, with `email_verified` as the verified flag |
 
-**Failures** redirect to the `errorCallbackURL` of the start, or to the error page of [Origins](#origins), with the code in `error`. No user, account or session is created, and an invite stays unconsumed.
+**Failures** redirect to the `errorCallbackURL` of the start, or to the error page of [Origins](#origins), with the code in `error`. A failure before the user transaction commits creates no user, account or session, and leaves an invite unconsumed. A failure of the session creation after that commit keeps the user, the account and the consumed invite.
 
 | `error` | When |
 |---|---|
