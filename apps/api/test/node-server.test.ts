@@ -3,6 +3,7 @@ import { createServer } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { startNodeServer, type NodeServer } from '../src/node-server';
+import { stubSession } from './helpers/auth-harness';
 
 let running: NodeServer;
 
@@ -53,6 +54,7 @@ describe('Node server', () => {
     const withAuth = await startNodeServer(0, '127.0.0.1', {
       trustedOrigins: ['https://web.certlab.test'],
       handler,
+      ...stubSession(),
     });
 
     try {

@@ -8,6 +8,7 @@ import { createApp } from '../src/app';
 import { createHandler, handler } from '../src/lambda';
 import { httpApiEvent } from './fixtures/http-api-v2-event';
 import { captureLogs } from './helpers/log-capture';
+import { stubSession } from './helpers/auth-harness';
 
 const context = {} as Context;
 
@@ -167,6 +168,7 @@ describe('Lambda client IP', () => {
     const lambda = createHandler(captureLogs().logger, {
       trustedOrigins: ['https://web.certlab.test'],
       handler,
+      ...stubSession(),
     });
 
     await lambda(

@@ -317,7 +317,7 @@ describe('the trusted client IP before the handler', () => {
     const handler = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
     const app = createApp({
       logger: logs.logger,
-      auth: { trustedOrigins: testSettings.trustedOrigins, handler },
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler, ...stubSession() },
     });
 
     const response = await app.request('/auth/sign-in/email', {
@@ -364,7 +364,7 @@ describe('the Better Auth 429', () => {
     ['fr', 'Too many requests. Try again later.'],
   ])('becomes rate_limited with Retry-After, in %s', async (language, message) => {
     const app = createApp({
-      auth: { trustedOrigins: testSettings.trustedOrigins, handler: limited },
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler: limited, ...stubSession() },
     });
 
     const response = await app.request('/auth/sign-in/email', {
@@ -387,7 +387,7 @@ describe('the Better Auth 429', () => {
     const handler = () => Promise.reject(new TypeError('sentinel storage failure'));
     const app = createApp({
       logger: logs.logger,
-      auth: { trustedOrigins: testSettings.trustedOrigins, handler },
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler, ...stubSession() },
     });
 
     const response = await app.request('/auth/get-session', { headers: withIp });
