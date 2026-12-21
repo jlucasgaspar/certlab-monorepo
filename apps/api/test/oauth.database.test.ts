@@ -250,7 +250,7 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
       const email = `additional-${provider}@example.test`;
       const { token } = await issueInvite(database.pool, email);
 
-      const response = await signIn(profile(email), {
+      const flow = await startSocialSignIn(app, provider, {
         body: {
           additionalData: {
             invite: token,
@@ -258,6 +258,17 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
             serverContext: { certlabInviteHash: hashInviteToken(token) },
           },
         },
+      });
+      expect(flow.response.status).toBe(200);
+      // Before the callback, the stored OAuth state holds no trace of the invite token.
+      const { rows } = await database.pool.query<{ stored: boolean }>(
+        'SELECT bool_or(position($1 IN value) > 0) AS stored FROM verification',
+        [token],
+      );
+      expect(rows[0]?.stored).toBe(false);
+
+      const response = await providerCallback(app, provider, flow, {
+        code: providers.issueCode(profile(email)),
       });
 
       await expectSignUpRefused(response, email);
