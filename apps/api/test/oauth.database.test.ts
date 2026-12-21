@@ -448,8 +448,11 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
       return await signIn(profile(email, overrides), { invite: token });
     }
 
-    it('asks GitHub for the user:email scope only', async () => {
-      const flow = await startSocialSignIn(app, provider);
+    it.each([
+      ['by default', {}],
+      ['when the client asks for more', { scopes: ['read:user'] }],
+    ])('asks GitHub for the user:email scope only %s', async (_case, body) => {
+      const flow = await startSocialSignIn(app, provider, { body });
 
       const authorizationURL = defined(flow.authorizationURL, 'an authorization URL');
       expect(`${authorizationURL.origin}${authorizationURL.pathname}`).toBe(

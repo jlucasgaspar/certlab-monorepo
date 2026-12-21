@@ -83,7 +83,12 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
     // Admission in stage: the OAuth state never keeps client data. `additionalData` is not used, and
     // an invite sent there would be stored with the state. It is deleted from the received body,
     // because Better Auth merges a body returned by a hook with the received one.
-    if (ctx.path === '/sign-in/social' && isRecord(received)) delete received.additionalData;
+    // GitHub asks only for the scopes of the server (`user:email`): `scopes` from the client would
+    // be added to them and widen the consent screen.
+    if (ctx.path === '/sign-in/social' && isRecord(received)) {
+      delete received.additionalData;
+      if (received.provider === 'github') delete received.scopes;
+    }
     const query: unknown = ctx.query;
     let body = received;
     // On mutations, as the check of the library.
