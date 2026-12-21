@@ -98,6 +98,7 @@ run "auth_is_off_by_default" {
       AUTH_SECURE_COOKIES    = "true"
       AUTH_SECRET_PARAMETER  = "/certlab/stage/auth/secret"
       DATABASE_URL_PARAMETER = "/certlab/stage/database/runtime-url"
+      EMAIL_FROM             = "no-reply@stage.certlab.app"
     })
     error_message = "The function must get exactly the stage auth settings, with auth off and secret version 1."
   }
@@ -130,4 +131,43 @@ run "auth_secret_version_must_be_a_whole_number" {
   }
 
   expect_failures = [var.auth_secret_version]
+}
+
+# LAB-57 (decision D7). The function sends the auth emails through SES only from the stage sender
+# of the stage.certlab.app identity, and the same address reaches it as EMAIL_FROM.
+run "execution_role_sends_email_only_from_the_stage_sender" {
+  command = plan
+
+  assert {
+    condition = [
+      for s in data.aws_iam_policy_document.api_execution.statement : s
+      if s.sid == "SendAuthEmail"
+      && s.effect == "Allow"
+      && s.actions == toset(["ses:SendEmail"])
+      && s.resources == toset([
+        "arn:aws:ses:us-east-1:111111111111:identity/stage.certlab.app",
+        "arn:aws:ses:us-east-1:111111111111:identity/*@*",
+      ])
+      && length(coalesce(s.not_actions, [])) == 0
+      && length(coalesce(s.not_resources, [])) == 0
+      && length(coalesce(s.condition, [])) == 1
+      && alltrue([
+        for c in coalesce(s.condition, []) :
+        c.test == "StringEquals"
+        && c.variable == "ses:FromAddress"
+        && toset(c.values) == toset(["no-reply@stage.certlab.app"])
+      ])
+    ] != []
+    error_message = "The execution role must send only with ses:SendEmail, on the stage identity and the email address identities, from no-reply@stage.certlab.app."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.api_execution.statement :
+      s.sid == "SendAuthEmail" || alltrue([
+        for a in coalesce(s.actions, []) : !can(regex("^ses:", lower(a)))
+      ])
+    ])
+    error_message = "No other execution role statement may grant an SES action."
+  }
 }

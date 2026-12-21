@@ -6,6 +6,7 @@ import { loadAuth, type SecretReader } from '../src/auth/runtime';
 import { readAuthEnabled, readAuthSettings, SettingError } from '../src/auth/settings';
 import { ssmSecretReader } from '../src/aws/parameters';
 import { databaseConnection } from '../src/db/runtime-database';
+import { createMemoryTransport } from '../src/email/transport';
 import { startLambda } from '../src/lambda';
 import { httpApiEvent } from './fixtures/http-api-v2-event';
 import { testSecret } from './helpers/auth-harness';
@@ -22,6 +23,7 @@ const enabledEnv = {
   AUTH_SECURE_COOKIES: 'true',
   AUTH_SECRET_PARAMETER: '/test/auth/secret',
   DATABASE_URL_PARAMETER: '/test/database/runtime-url',
+  EMAIL_FROM: 'no-reply@certlab.test',
 };
 
 const databaseUrl = 'postgres://app:sentinel-db-password@127.0.0.1:5432/certlab';
@@ -29,6 +31,8 @@ const databaseUrl = 'postgres://app:sentinel-db-password@127.0.0.1:5432/certlab'
 const secrets: Record<string, string> = { AUTH_SECRET: testSecret, DATABASE_URL: databaseUrl };
 const reader = (values: Record<string, string | undefined> = secrets): SecretReader =>
   vi.fn((setting: string) => Promise.resolve(values[setting]));
+
+const createEmailTransport = () => createMemoryTransport();
 
 const lambdaContext = { awsRequestId: 'lambda-invocation-id' } as Context;
 
@@ -131,6 +135,7 @@ describe('loadAuth', () => {
       env: { ...enabledEnv, AUTH_ENABLED: 'false' },
       logger: captureLogs().logger,
       readSecret: read,
+      createEmailTransport,
     });
 
     expect(loaded).toBeUndefined();
@@ -142,6 +147,7 @@ describe('loadAuth', () => {
       env: enabledEnv,
       logger: captureLogs().logger,
       readSecret: reader(),
+      createEmailTransport,
     });
 
     expect(loaded?.mount.trustedOrigins).toEqual(['https://web.certlab.test']);
@@ -177,7 +183,7 @@ describe('loadAuth', () => {
       const logs = captureLogs();
 
       await expect(
-        loadAuth({ env, logger: logs.logger, readSecret: reader(values) }),
+        loadAuth({ env, logger: logs.logger, readSecret: reader(values), createEmailTransport }),
       ).rejects.toThrow(SettingError);
 
       expect(logs.lines()).toEqual([
@@ -198,7 +204,7 @@ describe('loadAuth', () => {
       Promise.reject(new ParameterNotFound('sentinel /test/auth/secret'));
 
     await expect(
-      loadAuth({ env: enabledEnv, logger: logs.logger, readSecret: failing }),
+      loadAuth({ env: enabledEnv, logger: logs.logger, readSecret: failing, createEmailTransport }),
     ).rejects.toThrow('AUTH_SECRET is not set.');
 
     expect(logs.lines()).toEqual([
@@ -262,6 +268,27 @@ describe('the Lambda startup', () => {
     expect(result.statusCode).toBe(204);
     expect(result.headers['access-control-allow-origin']).toBe('https://web.certlab.test');
   });
+
+  it.each([
+    ['a missing', undefined],
+    ['an empty', ' '],
+    ['an invalid', 'Certlab <sentinel@certlab.test>'],
+  ])(
+    'fails the cold start on %s EMAIL_FROM, logging the setting and no value',
+    async (_c, from) => {
+      const logs = captureLogs();
+
+      await expect(
+        startLambda({
+          env: { ...enabledEnv, EMAIL_FROM: from },
+          logger: logs.logger,
+          readSecret: reader(),
+        }),
+      ).rejects.toThrow(SettingError);
+      expect(logs.lines()).toEqual([expect.objectContaining({ setting: 'EMAIL_FROM' })]);
+      expect(logs.raw()).not.toMatch(/sentinel|certlab\.test/);
+    },
+  );
 
   it('fails the cold start when a secret parameter name is missing', async () => {
     const logs = captureLogs();

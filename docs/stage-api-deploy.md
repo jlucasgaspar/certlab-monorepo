@@ -45,7 +45,7 @@ The role `stage-certlab-api` is created and changed by the maintainer in the con
 
 ## Auth settings and secret (phase 1.4)
 
-`infra/envs/stage/api.tf` passes the settings of [auth-contract.md](auth-contract.md#configuration-per-environment) as environment variables: `AUTH_ENABLED`, `AUTH_SECRET_VERSION`, `AUTH_BASE_URL`, `AUTH_TRUSTED_ORIGINS`, `AUTH_COOKIE_PREFIX`, `AUTH_SECURE_COOKIES`, and the names (never the values) of `AUTH_SECRET_PARAMETER` and `DATABASE_URL_PARAMETER` ([apps/api/README.md](../apps/api/README.md#settings)).
+`infra/envs/stage/api.tf` passes the settings of [auth-contract.md](auth-contract.md#configuration-per-environment) as environment variables: `AUTH_ENABLED`, `AUTH_SECRET_VERSION`, `AUTH_BASE_URL`, `AUTH_TRUSTED_ORIGINS`, `AUTH_COOKIE_PREFIX`, `AUTH_SECURE_COOKIES`, the sender `EMAIL_FROM` ([stage auth email](../commands/stage-auth-email.md)), and the names (never the values) of `AUTH_SECRET_PARAMETER` and `DATABASE_URL_PARAMETER` ([apps/api/README.md](../apps/api/README.md#settings)).
 
 - **`AUTH_ENABLED`** (default `false`): no secret read, no database connection, and no `/auth/*` route or CORS. Setting it back to `false` is the fast rollback ([auth-contract.md](auth-contract.md#roll-back)).
 - **With `true`**, the function reads `/certlab/stage/auth/secret` and `/certlab/stage/database/runtime-url` at cold start. A missing, empty or short (under 32 characters) secret, or a denied read, stops the cold start with one log line that names the setting, never a value; the function then serves nothing, `GET /health` included. **Merge `true` only after** the [auth secret exists](../commands/stage-console-change.md#create-the-auth-secret) and `ReadAuthSecret` is in the console.

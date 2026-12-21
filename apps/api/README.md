@@ -143,6 +143,7 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](.
 | `AUTH_SECURE_COOKIES` | `false` | `true` |
 | Auth secret, 32 characters or more | `AUTH_SECRET` | SSM `/certlab/stage/auth/secret`, named by `AUTH_SECRET_PARAMETER` |
 | Database URL | `DATABASE_URL` | SSM `/certlab/stage/database/runtime-url`, named by `DATABASE_URL_PARAMETER` |
+| `EMAIL_FROM` (bare sender address) | Not read: the local server keeps emails in memory | `no-reply@stage.certlab.app` ([stage auth email](../../commands/stage-auth-email.md)) |
 | `AUTH_SECRET_VERSION` | — | `var.auth_secret_version`, not read by the code: changing it replaces the execution environments after a secret rotation |
 
 The Lambda reads both secrets with `ssm:GetParameter` at cold start, before the first request. Its database driver is `drizzle-orm/node-postgres` with a `pg` pool, the driver the tests use; the URL must require TLS (`sslmode=require`) unless its host is loopback.

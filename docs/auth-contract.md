@@ -167,7 +167,7 @@ Non-secret values are Lambda environment variables declared in Terraform. Secret
 | Google client ID and secret | Optional local OAuth app | `/certlab/stage/auth/google-client-id`, `/certlab/stage/auth/google-client-secret` | SSM |
 | GitHub client ID and secret | Optional local OAuth app | `/certlab/stage/auth/github-client-id`, `/certlab/stage/auth/github-client-secret` | SSM |
 | Database | Disposable PostgreSQL 18 | `/certlab/stage/database/runtime-url` | SSM ([Neon handoff](neon-stage-runbook.md#handoff-to-phase-14)) |
-| Email transport | Test transport that keeps messages in memory | SES, sender `no-reply@stage.certlab.app` (D7) | Terraform environment variable for the sender |
+| Email transport | Test transport that keeps messages in memory | SES, sender `no-reply@stage.certlab.app` (D7) | Terraform environment variable `EMAIL_FROM` for the sender |
 | Admission invites | Test fixtures | Rows of the `stage_invite` table: email, token hash, expiry, consumption time (never the token) | Database, issued by the maintainer |
 
 Tests never use stage values. A missing or empty required setting stops the Lambda at cold start with a log line that names the setting, never its value.
@@ -287,14 +287,16 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 - Amazon SES in `us-east-1`, in the stage account, in sandbox mode: SES delivers only to verified recipients, which is what stage needs.
 - Identity: the domain `stage.certlab.app`, verified with Easy DKIM. The maintainer creates the DKIM CNAMEs (and, with a custom MAIL FROM domain, its MX and SPF records) by hand on Cloudflare, DNS only ([design.md §6.1](design.md#61-domain)).
 - Sender `no-reply@stage.certlab.app`. Recipients are test addresses verified by the maintainer, never written in the repository or in tickets.
-- The Lambda sends through the SES API. Its execution role gets `ses:SendEmail` on the identity ARN only, with a condition on the sender address.
-- Tests use a transport that keeps messages in memory and assert that no message, recipient or credential reaches the logs.
+- The Lambda sends through the SES API. Its execution role gets `ses:SendEmail` on the identity ARN and, because the sandbox also authorizes the recipient, on the email address identities of the account (`identity/*@*`), with a condition on the exact sender address.
+- The Lambda reads the sender from `EMAIL_FROM` at cold start when `AUTH_ENABLED` is `true`; a missing or invalid value stops the cold start with the setting name only. A failed send keeps only the SES error type, never its text, which can name the recipient.
+- Tests use a transport that keeps messages in memory and assert that no message, recipient or credential reaches the logs. The local server uses the same memory transport and sends nothing.
+- Setup, controlled send and diagnosis: [`commands/stage-auth-email.md`](../commands/stage-auth-email.md).
 
 ## Credentials per consumer
 
 | Consumer | Reads | Never reads |
 |---|---|---|
-| Stage Lambda (execution role `stage-certlab-api`) | `/certlab/stage/database/runtime-url` and `/certlab/stage/auth/*` (`ssm:GetParameter` on those ARNs; the AWS managed key `aws/ssm` decrypts them) and `ses:SendEmail` on the stage identity | `migration-url` |
+| Stage Lambda (execution role `stage-certlab-api`) | `/certlab/stage/database/runtime-url` and `/certlab/stage/auth/*` (`ssm:GetParameter` on those ARNs; the AWS managed key `aws/ssm` decrypts them) and `ses:SendEmail` on the stage identity and the verified recipient identities, from the stage sender | `migration-url` |
 | Migration step in CI (OIDC role, Environment `stage`) | `/certlab/stage/database/migration-url` | `runtime-url`, `/certlab/stage/auth/*` |
 | Agents | Nothing secret. AWS reads with the `certlab-stage-read` profile only, whose inline deny blocks the decryption of every `SecureString` ([stage-bootstrap.md](stage-bootstrap.md#no-secret-values-for-the-read-profile)); database reads through `certlab_readonly` | Every value above |
 
