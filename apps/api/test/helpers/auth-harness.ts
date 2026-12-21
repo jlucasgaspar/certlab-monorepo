@@ -38,6 +38,7 @@ export const rotatedSecret = randomBytes(32).toString('base64url');
 /** Test OAuth credentials: placeholders that only the simulated providers of the tests accept. */
 export const testSocialCredentials: SocialCredentials = {
   google: { clientId: 'test-google-client-id', clientSecret: 'sentinel-google-client-secret' },
+  github: { clientId: 'test-github-client-id', clientSecret: 'sentinel-github-client-secret' },
 };
 
 export const sessionCookieName = '__Secure-certlab-test.session_token';

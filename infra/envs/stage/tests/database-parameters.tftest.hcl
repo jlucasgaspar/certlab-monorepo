@@ -1,4 +1,4 @@
-# Regression guard for the SSM parameters (LAB-52, LAB-54, LAB-59). The execution role of the API reads only
+# Regression guard for the SSM parameters (LAB-52, LAB-54, LAB-59, LAB-60). The execution role of the API reads only
 # the runtime URL, the auth secret and the OAuth credentials, and the CI role reads only the migration URL, each with
 # ssm:GetParameter and nothing else from SSM or KMS (the AWS managed key aws/ssm needs no kms:Decrypt in the policy).
 # The policy documents are mocked, so the checks read the statements of their configuration. The
@@ -125,6 +125,8 @@ run "execution_role_reads_only_the_runtime_url_the_auth_secret_and_the_oauth_cre
       && s.resources == toset([
         "arn:aws:ssm:us-east-1:111111111111:parameter/certlab/stage/auth/google-client-id",
         "arn:aws:ssm:us-east-1:111111111111:parameter/certlab/stage/auth/google-client-secret",
+        "arn:aws:ssm:us-east-1:111111111111:parameter/certlab/stage/auth/github-client-id",
+        "arn:aws:ssm:us-east-1:111111111111:parameter/certlab/stage/auth/github-client-secret",
       ])
       && length(coalesce(s.not_actions, [])) == 0
       && length(coalesce(s.not_resources, [])) == 0

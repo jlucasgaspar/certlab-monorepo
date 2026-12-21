@@ -29,11 +29,13 @@ locals {
   auth_secret_parameter_arn  = "${local.ssm_parameter_arn_prefix}${local.auth_secret_parameter_name}"
 
   # Client ID and secret of each stage OAuth app, SecureStrings that the maintainer creates
-  # (LAB-59; docs/auth-contract.md#credentials-per-consumer), keyed by the setting the function
+  # (LAB-59, LAB-60; docs/auth-contract.md#credentials-per-consumer), keyed by the setting the function
   # reads. The function gets each name in `<SETTING>_PARAMETER`. Built from names for the same reason.
   oauth_credential_parameter_names = {
     GOOGLE_CLIENT_ID     = "/certlab/stage/auth/google-client-id"
     GOOGLE_CLIENT_SECRET = "/certlab/stage/auth/google-client-secret"
+    GITHUB_CLIENT_ID     = "/certlab/stage/auth/github-client-id"
+    GITHUB_CLIENT_SECRET = "/certlab/stage/auth/github-client-secret"
   }
   oauth_credential_parameter_arns = [
     for name in values(local.oauth_credential_parameter_names) : "${local.ssm_parameter_arn_prefix}${name}"

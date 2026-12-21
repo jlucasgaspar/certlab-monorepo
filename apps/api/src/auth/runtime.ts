@@ -96,7 +96,7 @@ export interface LoadAuthOptions {
   logger: Logger;
   /**
    * Reads a secret by the name of its setting: `AUTH_SECRET`, `DATABASE_URL` and the OAuth
-   * credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+   * credentials of each provider (`GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and the like).
    */
   readSecret: SecretReader;
   /**
