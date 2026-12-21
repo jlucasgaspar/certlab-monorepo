@@ -1,5 +1,5 @@
 import { errorEnvelopeSchema } from '@certlab/contracts/errors';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueInvite } from '../src/auth/invites';
 import {
@@ -38,6 +38,10 @@ describe.skipIf(!runDatabaseTests)('account deletion', () => {
   beforeEach(() => {
     logs = captureLogs();
     harness = createAuthApp(database, { logger: logs.logger });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   /** Signs up an invited user with a password; returns its session cookie and id. */
@@ -168,6 +172,22 @@ describe.skipIf(!runDatabaseTests)('account deletion', () => {
       expect(await hasSession(cookie)).toBe(true);
     },
   );
+
+  it('keeps the account when the session read of the check fails', async () => {
+    const { cookie, userId } = await signUp('delete-read-failed@example.test');
+    await pendingReset(userId);
+    const { internalAdapter } = await harness.auth.$context;
+    vi.spyOn(internalAdapter, 'findSession').mockResolvedValueOnce(null);
+    const deleteUser = vi.spyOn(internalAdapter, 'deleteUser');
+
+    const response = await deleteAccount(cookie, { confirm: true });
+
+    expect(response.status).toBe(401);
+    expect(await codeOf(response)).toBe('UNAUTHORIZED');
+    expect(deleteUser).not.toHaveBeenCalled();
+    expect(await rowsOf(userId)).toEqual(intact);
+    expect(await hasSession(cookie)).toBe(true);
+  });
 
   describe('an OAuth-only account', () => {
     /** Turns a new user into an OAuth-only one: its single account becomes a GitHub account. */

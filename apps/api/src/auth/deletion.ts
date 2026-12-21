@@ -23,7 +23,7 @@ function refuse(code: string, message: string): never {
  * - an account with a password sends a password, which the endpoint then verifies
  *   (`INVALID_PASSWORD` when wrong), even on a fresh session;
  * - an OAuth-only account has a session created in the last 5 minutes.
- * Without a session, the checks stop and the endpoint answers its own 401.
+ * Without a session, the checks answer 401 `UNAUTHORIZED` and the endpoint never runs.
  */
 export async function checkAccountDeletion(
   ctx: GenericEndpointContext,
@@ -36,7 +36,9 @@ export async function checkAccountDeletion(
     refuse('DELETE_CONFIRMATION_REQUIRED', 'Confirm the deletion with "confirm": true.');
   }
   const session = await getSessionFromCtx(ctx);
-  if (session === null) return;
+  if (session === null) {
+    throw APIError.from('UNAUTHORIZED', { message: 'Unauthorized', code: 'UNAUTHORIZED' });
+  }
 
   const accounts = await ctx.context.internalAdapter.findAccounts(session.user.id);
   if (accounts.some((account) => account.providerId === 'credential')) {
