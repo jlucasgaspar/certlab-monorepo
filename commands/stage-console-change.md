@@ -55,7 +55,10 @@ Terraform adopts the role with the two `import` blocks in `infra/envs/stage/impo
         "Sid": "SendAuthEmail",
         "Effect": "Allow",
         "Action": "ses:SendEmail",
-        "Resource": "arn:aws:ses:us-east-1:<account-id>:identity/stage.certlab.app",
+        "Resource": [
+          "arn:aws:ses:us-east-1:<account-id>:identity/stage.certlab.app",
+          "arn:aws:ses:us-east-1:<account-id>:identity/*@*"
+        ],
         "Condition": {
           "StringEquals": { "ses:FromAddress": "no-reply@stage.certlab.app" }
         }

@@ -33,7 +33,10 @@ locals {
   # same reason as the ARNs above.
   email_identity     = "stage.certlab.app"
   email_identity_arn = "arn:${data.aws_partition.current.partition}:ses:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:identity/${local.email_identity}"
-  email_sender       = "no-reply@${local.email_identity}"
+  # In the sandbox, SES also authorizes the identity of the verified recipient: every email address
+  # identity of this account and region, never a written address.
+  email_recipient_identity_arns = "arn:${data.aws_partition.current.partition}:ses:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:identity/*@*"
+  email_sender                  = "no-reply@${local.email_identity}"
 
   # Non-secret auth settings of the function (docs/auth-contract.md#configuration-per-environment).
   # The function reads them at cold start; secrets stay in SSM and only their names are here.
@@ -112,12 +115,13 @@ data "aws_iam_policy_document" "api_execution" {
     resources = [local.auth_secret_parameter_arn]
   }
 
-  # LAB-57. Sends the auth emails through SES, from the stage sender address only.
+  # LAB-57. Sends the auth emails through SES, from the stage sender address only, to the verified
+  # recipients of the sandbox.
   statement {
     sid       = "SendAuthEmail"
     effect    = "Allow"
     actions   = ["ses:SendEmail"]
-    resources = [local.email_identity_arn]
+    resources = [local.email_identity_arn, local.email_recipient_identity_arns]
 
     condition {
       test     = "StringEquals"

@@ -144,7 +144,10 @@ run "execution_role_sends_email_only_from_the_stage_sender" {
       if s.sid == "SendAuthEmail"
       && s.effect == "Allow"
       && s.actions == toset(["ses:SendEmail"])
-      && s.resources == toset(["arn:aws:ses:us-east-1:111111111111:identity/stage.certlab.app"])
+      && s.resources == toset([
+        "arn:aws:ses:us-east-1:111111111111:identity/stage.certlab.app",
+        "arn:aws:ses:us-east-1:111111111111:identity/*@*",
+      ])
       && length(coalesce(s.not_actions, [])) == 0
       && length(coalesce(s.not_resources, [])) == 0
       && length(coalesce(s.condition, [])) == 1
@@ -155,7 +158,7 @@ run "execution_role_sends_email_only_from_the_stage_sender" {
         && toset(c.values) == toset(["no-reply@stage.certlab.app"])
       ])
     ] != []
-    error_message = "The execution role must send only with ses:SendEmail, on the stage identity, from no-reply@stage.certlab.app."
+    error_message = "The execution role must send only with ses:SendEmail, on the stage identity and the email address identities, from no-reply@stage.certlab.app."
   }
 
   assert {
