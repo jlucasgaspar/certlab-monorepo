@@ -7,7 +7,11 @@ import type { AuthMount } from './routes';
 import { getCookies } from 'better-auth/cookies';
 
 import { sessionReader } from './session';
-import { credentialSettings, socialProviderIds, type SocialCredentials } from './social-providers';
+import {
+  socialProviderConfig,
+  socialProviderIds,
+  type SocialCredentials,
+} from './social-providers';
 import {
   readAuthEnabled,
   readAuthSettings,
@@ -43,22 +47,31 @@ async function readSecret(read: SecretReader, setting: string): Promise<string> 
 }
 
 /**
- * The client ID and secret of every OAuth provider. Each one is required when auth is on, like the
- * auth secret: a missing value stops the startup with the name of its setting.
+ * Reads several secrets at once, so the cold start waits for one round of reads, not one per
+ * secret. A failure is reported for the first setting in the given order, whatever finished first.
  */
-async function readSocialCredentials(read: SecretReader): Promise<SocialCredentials> {
-  const entries = [];
-  for (const provider of socialProviderIds) {
-    const settings = credentialSettings(provider);
-    entries.push([
-      provider,
-      {
-        clientId: await readSecret(read, settings.clientId),
-        clientSecret: await readSecret(read, settings.clientSecret),
-      },
-    ] as const);
-  }
-  return Object.fromEntries(entries) as SocialCredentials;
+async function readSecrets(read: SecretReader, settings: readonly string[]): Promise<string[]> {
+  const results = await Promise.allSettled(settings.map((setting) => readSecret(read, setting)));
+  return results.map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
+}
+
+/** The secret settings of every OAuth provider, in `socialProviderIds` order: ID, then secret. */
+const socialCredentialSettings = socialProviderIds.flatMap((id) => {
+  const { clientId, clientSecret } = socialProviderConfig[id].settings;
+  return [clientId, clientSecret];
+});
+
+/** The credentials of each provider, from the values read in `socialCredentialSettings` order. */
+function socialCredentialsOf(values: readonly string[]): SocialCredentials {
+  return Object.fromEntries(
+    socialProviderIds.map((id, index) => [
+      id,
+      { clientId: values[2 * index], clientSecret: values[2 * index + 1] },
+    ]),
+  ) as SocialCredentials;
 }
 
 /** What the app mounts for a Better Auth instance: `/auth/*` and the session check. */
@@ -107,10 +120,13 @@ export async function loadAuth({
     if (!readAuthEnabled(env)) return undefined;
     const settings = readAuthSettings(env);
     const email = createEmailTransport(env);
-    const authSecret = await readSecret(read, 'AUTH_SECRET');
+    const [authSecret = '', databaseUrl = '', ...socialValues] = await readSecrets(read, [
+      'AUTH_SECRET',
+      'DATABASE_URL',
+      ...socialCredentialSettings,
+    ]);
     if (authSecret.length < minimumSecretLength) throw new SettingError('AUTH_SECRET', 'invalid');
-    const socialCredentials = await readSocialCredentials(read);
-    const databaseUrl = await readSecret(read, 'DATABASE_URL');
+    const socialCredentials = socialCredentialsOf(socialValues);
     const database = createRuntimeDatabase(databaseConnection(databaseUrl, 'DATABASE_URL'));
     const auth = createAuth({ settings, secret: authSecret, database, logger, socialCredentials });
 

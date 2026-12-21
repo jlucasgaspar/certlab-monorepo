@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 
 import type { BetterAuthPlugin, GenericEndpointContext } from '@better-auth/core';
 import { getCurrentAdapter } from '@better-auth/core/context';
-import { addOAuthServerContext, APIError, getOAuthState } from 'better-auth/api';
+import {
+  addOAuthServerContext,
+  APIError,
+  createAuthMiddleware,
+  getOAuthState,
+} from 'better-auth/api';
 
 // Admission in stage (docs/auth-contract.md, "Admission in stage"). An account is created only with
 // a single-use invite that the maintainer issued for that email. The check and the consumption run
@@ -19,7 +24,7 @@ export const inviteHeader = 'X-Certlab-Invite';
 const emailSignUpPath = '/sign-up/email';
 
 /** The path that starts an OAuth sign-in, where the invite enters the OAuth state. */
-export const socialSignInPath = '/sign-in/social';
+const socialSignInPath = '/sign-in/social';
 
 /** The key of the invite hash in the server-trusted part of the OAuth state. */
 const inviteHashKey = 'certlabInviteHash';
@@ -32,6 +37,12 @@ export function hashInviteToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
+/** The hash of the invite header, or `undefined` without one. */
+function inviteHashFromHeaders(headers: Headers | undefined): string | undefined {
+  const token = headers?.get(inviteHeader) ?? '';
+  return token === '' ? undefined : hashInviteToken(token);
+}
+
 function refuse(): never {
   throw new APIError('FORBIDDEN', {
     code: signUpNotAllowed,
@@ -39,8 +50,16 @@ function refuse(): never {
   });
 }
 
-/** The `stage_invite` table as a Better Auth model, so the adapter can read and write it. */
-export const stageInviteModel = {
+/**
+ * The admission plugin: the `stage_invite` table as a Better Auth model, so the adapter can read and
+ * write it, and the start of a first OAuth sign-in. On `POST /sign-in/social` it stores the hash of
+ * the invite header with `addOAuthServerContext`, the part of the OAuth state that the client
+ * cannot set, so it reaches the callback; the token never enters the state. Without a header nothing
+ * is stored: signing in to an existing account needs no invite. Better Auth runs this plugin hook
+ * after the `hooks.before` of the configuration, so a start that the session policy refuses stores
+ * nothing.
+ */
+export const stageAdmission = {
   id: 'certlab-stage-invite',
   schema: {
     stageInvite: {
@@ -55,18 +74,19 @@ export const stageInviteModel = {
       },
     },
   },
+  hooks: {
+    before: [
+      {
+        matcher: (ctx) => ctx.path === socialSignInPath,
+        handler: createAuthMiddleware(async (ctx) => {
+          const inviteHash = inviteHashFromHeaders(ctx.headers);
+          if (inviteHash !== undefined)
+            await addOAuthServerContext({ [inviteHashKey]: inviteHash });
+        }),
+      },
+    ],
+  },
 } satisfies BetterAuthPlugin;
-
-/**
- * Called by the `hooks.before` middleware on `POST /sign-in/social`. Stores the hash of the invite
- * header with `addOAuthServerContext`, the part of the OAuth state that the client cannot set, so
- * it reaches the callback. The token itself never enters the state. Without a header, nothing is
- * stored: signing in to an existing account needs no invite.
- */
-export async function carryOAuthInvite(headers: Headers | undefined): Promise<void> {
-  const token = headers?.get(inviteHeader) ?? '';
-  if (token !== '') await addOAuthServerContext({ [inviteHashKey]: hashInviteToken(token) });
-}
 
 /**
  * The invite hash that admits the new user, or `undefined`:
@@ -79,10 +99,7 @@ async function inviteHashOf(
   user: { emailVerified?: boolean | null },
   context: GenericEndpointContext,
 ): Promise<string | undefined> {
-  if (context.path === emailSignUpPath) {
-    const token = context.headers?.get(inviteHeader) ?? '';
-    return token === '' ? undefined : hashInviteToken(token);
-  }
+  if (context.path === emailSignUpPath) return inviteHashFromHeaders(context.headers);
   if (!context.path.startsWith('/callback/') || user.emailVerified !== true) return undefined;
   const hash = (await getOAuthState())?.serverContext?.[inviteHashKey];
   return typeof hash === 'string' && hash !== '' ? hash : undefined;

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 
-import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueInvite } from '../src/auth/invites';
@@ -17,6 +16,7 @@ import {
   trustedOrigin,
   untrustedOrigin,
 } from './helpers/auth-harness';
+import { withConsumptionBarrier } from './helpers/consumption-barrier';
 import { captureLogs } from './helpers/log-capture';
 import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
 
@@ -173,55 +173,17 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
     it('creates one account when the same invite is used twice in parallel', async () => {
       const email = 'parallel@example.test';
       const { token } = await issueInvite(database.pool, email);
-      // A barrier: each consumption statement waits on an advisory lock that the test holds. A
-      // sign-up reaches that statement only after its user lookup, so once both wait, both looked
-      // up the email before either created the account. The test then releases them together.
-      const barrier = 54_054;
-      await database.pool.query(`
-        CREATE FUNCTION test_consumption_barrier() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN PERFORM pg_advisory_xact_lock_shared(${String(barrier)}); RETURN NULL; END $$;
-        CREATE TRIGGER test_consumption_barrier BEFORE UPDATE ON stage_invite
-          FOR EACH STATEMENT EXECUTE FUNCTION test_consumption_barrier();
-      `);
-      // Its own connection: the two sign-ups use both connections of the pool.
-      const server = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
-      server.pathname = `/${database.name}`;
-      const holder = new pg.Client({ connectionString: server.toString() });
-      await holder.connect();
-      try {
-        await holder.query('SELECT pg_advisory_lock($1)', [barrier]);
-        const pending = Promise.all(
+      const responses = await withConsumptionBarrier(database, () =>
+        Promise.all(
           [1, 2].map(() =>
             call(app, 'POST', '/auth/sign-up/email', { body: signUpBody(email), invite: token }),
           ),
-        );
-        const waiting = async () => {
-          const { rows } = await holder.query<{ n: string }>(
-            `SELECT count(*) AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
-             WHERE l.locktype = 'advisory' AND l.objid = $1 AND NOT l.granted
-               AND d.datname = current_database()`,
-            [barrier],
-          );
-          return Number(rows[0]?.n ?? 0);
-        };
-        const deadline = Date.now() + 10_000;
-        while ((await waiting()) < 2) {
-          if (Date.now() > deadline) throw new Error('both sign-ups did not reach the barrier');
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        await holder.query('SELECT pg_advisory_unlock($1)', [barrier]);
-        const responses = await pending;
+        ),
+      );
 
-        expect(responses.map((response) => response.status).sort()).toEqual([200, 403]);
-        expect(await count('user', email)).toBe(1);
-        expect(await inviteState(email)).toEqual([true]);
-      } finally {
-        await holder.end();
-        await database.pool.query(`
-          DROP TRIGGER test_consumption_barrier ON stage_invite;
-          DROP FUNCTION test_consumption_barrier();
-        `);
-      }
+      expect(responses.map((response) => response.status).sort()).toEqual([200, 403]);
+      expect(await count('user', email)).toBe(1);
+      expect(await inviteState(email)).toEqual([true]);
     });
 
     describe('a failure after the consumption', () => {

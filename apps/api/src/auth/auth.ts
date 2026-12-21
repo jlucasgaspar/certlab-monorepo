@@ -5,7 +5,7 @@ import { isAPIError } from 'better-auth/api';
 import type { RuntimeDatabase } from '../db/runtime-database';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
-import { admitUser, stageInviteModel } from './admission';
+import { admitUser, stageAdmission } from './admission';
 import { deleteUserVerifications } from './deletion';
 import { authRateLimit } from './rate-limits';
 import { authBasePath, clientIpHeader, disabledLibraryPaths } from './routes';
@@ -60,7 +60,7 @@ function libraryLogger(logger: Logger) {
  * The trusted error page of the Web UI: `/auth/error` on the first trusted origin, such as
  * `https://stage.certlab.app/auth/error` in stage. The code goes in the `error` query parameter.
  */
-export function oauthErrorURL(settings: Pick<AuthSettings, 'trustedOrigins'>): string {
+function oauthErrorURL(settings: Pick<AuthSettings, 'trustedOrigins'>): string {
   const [origin] = settings.trustedOrigins;
   if (origin === undefined) throw new Error('No trusted origin for the OAuth error page.');
   return `${origin}/auth/error`;
@@ -128,7 +128,7 @@ export function createAuth({
     databaseHooks: {
       user: { create: { before: admitUser }, delete: { before: deleteUserVerifications } },
     },
-    plugins: [stageInviteModel],
+    plugins: [stageAdmission],
   });
 }
 

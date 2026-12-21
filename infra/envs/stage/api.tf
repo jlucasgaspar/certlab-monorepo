@@ -35,9 +35,9 @@ locals {
     GOOGLE_CLIENT_ID     = "/certlab/stage/auth/google-client-id"
     GOOGLE_CLIENT_SECRET = "/certlab/stage/auth/google-client-secret"
   }
-  oauth_credential_parameter_arns = sort([
+  oauth_credential_parameter_arns = [
     for name in values(local.oauth_credential_parameter_names) : "${local.ssm_parameter_arn_prefix}${name}"
-  ])
+  ]
 
   # SES identity and sender of the auth emails (LAB-57, decision D7; docs/auth-contract.md). The
   # maintainer creates and verifies the domain identity in the console. Built from names for the

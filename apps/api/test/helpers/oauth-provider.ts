@@ -102,10 +102,11 @@ export function simulateProviders() {
 /** The OAuth flow that `POST /auth/sign-in/social` started. */
 export interface StartedFlow {
   response: Response;
-  authorizationURL: URL;
-  state: string;
+  /** Absent when the start was refused. */
+  authorizationURL?: URL;
+  state?: string;
   /** The signed state cookie, `name=value`, that the browser sends back on the callback. */
-  cookie: string;
+  cookie?: string;
 }
 
 /** Starts a sign-in with a provider, as the Web UI would, with an optional invite. */
@@ -119,7 +120,7 @@ export async function startSocialSignIn(
     ...options,
   });
   if (response.status !== 200) {
-    return { response, authorizationURL: new URL('about:blank'), state: '', cookie: '' };
+    return { response };
   }
   const { url } = (await response.clone().json()) as { url: string };
   const authorizationURL = new URL(url);
@@ -146,11 +147,11 @@ export async function providerCallback(
   query: Record<string, string>,
 ) {
   const params = new URLSearchParams({
-    ...(flow.state === '' ? {} : { state: flow.state }),
+    ...(flow.state === undefined ? {} : { state: flow.state }),
     ...query,
   });
   return await call(app, 'GET', `/auth/callback/${provider}?${params.toString()}`, {
-    ...(flow.cookie === '' ? {} : { cookie: flow.cookie }),
+    ...(flow.cookie === undefined ? {} : { cookie: flow.cookie }),
   });
 }
 
@@ -160,7 +161,6 @@ export function redirectOf(response: Response) {
   return {
     target: `${location.origin}${location.pathname}`,
     error: location.searchParams.get('error'),
-    location,
   };
 }
 

@@ -1,4 +1,3 @@
-import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { hashInviteToken } from '../src/auth/admission';
@@ -14,6 +13,7 @@ import {
   trustedOrigin,
   untrustedOrigin,
 } from './helpers/auth-harness';
+import { withConsumptionBarrier } from './helpers/consumption-barrier';
 import { captureLogs } from './helpers/log-capture';
 import {
   callbackURLOf,
@@ -123,12 +123,11 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
       const flow = await startSocialSignIn(app, provider);
 
       expect(flow.response.status).toBe(200);
-      const { searchParams } = flow.authorizationURL;
+      const authorizationURL = defined(flow.authorizationURL, 'an authorization URL');
+      const { searchParams } = authorizationURL;
       expect(searchParams.get('redirect_uri')).toBe(callbackURLOf(provider));
       expect(searchParams.get('client_id')).toBe(testSocialCredentials[provider].clientId);
-      expect(flow.authorizationURL.href).not.toContain(
-        testSocialCredentials[provider].clientSecret,
-      );
+      expect(authorizationURL.href).not.toContain(testSocialCredentials[provider].clientSecret);
     });
 
     it('refuses an untrusted return destination before any state is stored', async () => {
@@ -271,54 +270,18 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
       const flows = await Promise.all(
         [1, 2].map(() => startSocialSignIn(app, provider, { invite: token })),
       );
-      // The barrier of test/auth.database.test.ts: both consumptions wait on an advisory lock that
-      // the test holds, so both callbacks looked up the email before either created the account.
-      const barrier = 59_059;
-      await database.pool.query(`
-        CREATE FUNCTION test_consumption_barrier() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN PERFORM pg_advisory_xact_lock_shared(${String(barrier)}); RETURN NULL; END $$;
-        CREATE TRIGGER test_consumption_barrier BEFORE UPDATE ON stage_invite
-          FOR EACH STATEMENT EXECUTE FUNCTION test_consumption_barrier();
-      `);
-      const server = new URL(process.env.CERTLAB_TEST_DATABASE_URL ?? '');
-      server.pathname = `/${database.name}`;
-      const holder = new pg.Client({ connectionString: server.toString() });
-      await holder.connect();
-      try {
-        await holder.query('SELECT pg_advisory_lock($1)', [barrier]);
-        const pending = Promise.all(
+      const responses = await withConsumptionBarrier(database, () =>
+        Promise.all(
           flows.map((flow) =>
             providerCallback(app, provider, flow, { code: providers.issueCode(who) }),
           ),
-        );
-        const waiting = async () => {
-          const { rows } = await holder.query<{ n: string }>(
-            `SELECT count(*) AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
-             WHERE l.locktype = 'advisory' AND l.objid = $1 AND NOT l.granted
-               AND d.datname = current_database()`,
-            [barrier],
-          );
-          return Number(rows[0]?.n ?? 0);
-        };
-        const deadline = Date.now() + 10_000;
-        while ((await waiting()) < 2) {
-          if (Date.now() > deadline) throw new Error('both callbacks did not reach the barrier');
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        await holder.query('SELECT pg_advisory_unlock($1)', [barrier]);
-        const responses = await pending;
+        ),
+      );
 
-        const outcomes = responses.map((response) => redirectOf(response).error).sort();
-        expect(outcomes).toEqual(['SIGN_UP_NOT_ALLOWED', null]);
-        expect(await users(email)).toBe(1);
-        expect(await inviteConsumed(email)).toEqual([true]);
-      } finally {
-        await holder.end();
-        await database.pool.query(`
-          DROP TRIGGER test_consumption_barrier ON stage_invite;
-          DROP FUNCTION test_consumption_barrier();
-        `);
-      }
+      const outcomes = responses.map((response) => redirectOf(response).error).sort();
+      expect(outcomes).toEqual(['SIGN_UP_NOT_ALLOWED', null]);
+      expect(await users(email)).toBe(1);
+      expect(await inviteConsumed(email)).toEqual([true]);
     });
 
     describe('a failure after the consumption', () => {
@@ -429,8 +392,8 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
     });
 
     it.each([
-      ['no state', { state: '', cookie: '' }, 'state_not_found'],
-      ['an unknown state', { state: 'sentinel-unknown-state', cookie: '' }, 'state_mismatch'],
+      ['no state', {}, 'state_not_found'],
+      ['an unknown state', { state: 'sentinel-unknown-state' }, 'state_mismatch'],
     ])('answers a callback with %s on the error page', async (_case, flow, error) => {
       const response = await providerCallback(app, provider, flow, { code: 'test-code' });
 
@@ -445,7 +408,7 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
       const response = await providerCallback(
         app,
         provider,
-        { ...flow, cookie: '' },
+        { state: defined(flow.state, 'a state') },
         {
           code: providers.issueCode(profile(`stolen-${provider}@example.test`)),
         },

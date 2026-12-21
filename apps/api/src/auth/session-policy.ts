@@ -1,7 +1,6 @@
 import { BASE_ERROR_CODES } from '@better-auth/core/error';
 import { APIError, createAuthMiddleware, signOut } from 'better-auth/api';
 
-import { carryOAuthInvite, socialSignInPath } from './admission';
 import { checkAccountDeletion, deleteUserPath } from './deletion';
 
 // Session rules that the Better Auth 1.7.30 endpoints do not enforce on their own
@@ -95,9 +94,6 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
     if (sessionEntryPaths.has(ctx.path) && isRecord(body) && body.rememberMe === false) {
       body = { ...body, rememberMe: true };
     }
-    // Admission in stage: the invite of a first OAuth sign-in rides the server-trusted OAuth state,
-    // after the destinations passed, so a refused start stores nothing.
-    if (ctx.path === socialSignInPath) await carryOAuthInvite(ctx.headers);
     // D6: confirmation and re-authentication before the endpoint deletes anything.
     if (ctx.path === deleteUserPath) await checkAccountDeletion(ctx, isRecord(body) ? body : {});
     // The sign-out endpoint logs a failed delete and still answers success, clearing the cookie.
