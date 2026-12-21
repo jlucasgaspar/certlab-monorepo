@@ -78,11 +78,10 @@ function urlOf(input: FetchInput) {
 export function simulateProviders() {
   const codes = new Map<string, ProviderProfile>();
   const tokenRequests: URLSearchParams[] = [];
-  /** GitHub access tokens and the profile each one reads. */
-  const githubTokens = new Map<string, ProviderProfile>();
+  /** The profile of a GitHub access token, which is `<testAccessToken>-<code>`. */
   const githubProfileOf = (input: FetchInput, init?: RequestInit) => {
     const authorization = headersOf(input, init).get('Authorization') ?? '';
-    return githubTokens.get(authorization.replace(/^Bearer /i, ''));
+    return codes.get(authorization.replace(`Bearer ${testAccessToken}-`, ''));
   };
 
   const fetchMock = vi.fn(async (input: FetchInput, init?: RequestInit) => {
@@ -113,8 +112,7 @@ export function simulateProviders() {
       const profile = codes.get(form.get('code') ?? '');
       // GitHub answers a refused code with 200 and an `error` field.
       if (profile === undefined) return json({ error: 'bad_verification_code' });
-      const accessToken = `${testAccessToken}-${String(githubTokens.size + 1)}`;
-      githubTokens.set(accessToken, profile);
+      const accessToken = `${testAccessToken}-${form.get('code') ?? ''}`;
       return json({ access_token: accessToken, token_type: 'bearer', scope: 'user:email' });
     }
     if (url === 'https://api.github.com/user') {

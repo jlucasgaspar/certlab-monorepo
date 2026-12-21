@@ -30,6 +30,7 @@ import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpe
 // OAuth sign-in on a disposable PostgreSQL 18 with simulated providers (docs/auth-contract.md,
 // "OAuth providers", "OAuth account linking" and "Admission in stage"). Every provider of the route
 // matrix runs the same cases: the admission, the linking rule and the error destinations are shared.
+// Cases that only one provider has, such as the GitHub email, run in its own block.
 // Runs when CERTLAB_TEST_DATABASE_URL is set, and always in CI.
 
 const password = 'sentinel-password-7f3a9c';
@@ -425,6 +426,85 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
 
       expect(redirectOf(response)).toMatchObject({ target: testErrorURL, error: 'invalid_code' });
       expect(sessionCookie(response)).toBeUndefined();
+    });
+  });
+
+  // GitHub keeps most addresses private: the API reads the primary address and its verified flag
+  // from `GET /user/emails`, which the `user:email` scope allows (docs/auth-contract.md).
+  describe.runIf(provider === 'github')('the GitHub email', () => {
+    async function firstSignIn(email: string, overrides: Partial<ProviderProfile>) {
+      const { token } = await issueInvite(database.pool, email);
+      return await signIn(profile(email, overrides), { invite: token });
+    }
+
+    it('asks GitHub for the user:email scope only', async () => {
+      const flow = await startSocialSignIn(app, provider);
+
+      const authorizationURL = defined(flow.authorizationURL, 'an authorization URL');
+      expect(`${authorizationURL.origin}${authorizationURL.pathname}`).toBe(
+        'https://github.com/login/oauth/authorize',
+      );
+      expect(authorizationURL.searchParams.get('scope')).toBe('user:email');
+    });
+
+    it.each([
+      ['private (the default)', 'gh-private@example.test', {}],
+      ['public', 'gh-public@example.test', { publicEmail: true }],
+    ])('creates the account from a verified %s address', async (_case, email, github) => {
+      const response = await firstSignIn(email, { github });
+
+      expect(redirectOf(response).error).toBeNull();
+      const cookie = defined(sessionCookie(response), 'a session cookie');
+      const session = await call(app, 'GET', '/auth/get-session', { cookie });
+      expect(await session.json()).toMatchObject({ user: { email, emailVerified: true } });
+      expect(await inviteConsumed(email)).toEqual([true]);
+    });
+
+    it('uses the primary address when the account has several', async () => {
+      const email = 'gh-primary@example.test';
+
+      const response = await firstSignIn(email, {
+        github: {
+          emails: [
+            { email: 'gh-secondary@example.test', primary: false, verified: true },
+            { email, primary: true, verified: true },
+          ],
+        },
+      });
+
+      expect(sessionCookie(response)).toBeDefined();
+      expect(await users(email)).toBe(1);
+      expect(await users('gh-secondary@example.test')).toBe(0);
+    });
+
+    it.each([
+      ['the address list is unavailable', 'gh-unavailable@example.test', 'unavailable' as const],
+      ['the account has no address', 'gh-no-address@example.test', []],
+    ])('answers email_not_found when %s and no address is public', async (_case, email, emails) => {
+      const response = await firstSignIn(email, { github: { emails } });
+
+      expect(redirectOf(response)).toEqual({ target: testErrorURL, error: 'email_not_found' });
+      expect(sessionCookie(response)).toBeUndefined();
+      expect(await users(email)).toBe(0);
+      expect(await inviteConsumed(email)).toEqual([false]);
+    });
+
+    it.each([
+      [
+        'the primary address is not verified',
+        'gh-unverified@example.test',
+        { emailVerified: false },
+      ],
+      [
+        'only the public address is known, with no verified flag',
+        'gh-public-only@example.test',
+        { github: { publicEmail: true, emails: 'unavailable' as const } },
+      ],
+    ])('refuses the sign-up when %s', async (_case, email, overrides) => {
+      const response = await firstSignIn(email, overrides);
+
+      await expectSignUpRefused(response, email);
+      expect(await inviteConsumed(email)).toEqual([false]);
     });
   });
 
