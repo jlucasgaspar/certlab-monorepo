@@ -3,11 +3,14 @@ import { join } from 'node:path';
 
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { vi } from 'vitest';
 
 import { createApp } from '../../src/app';
 import { inviteHeader } from '../../src/auth/admission';
 import { createAuth } from '../../src/auth/auth';
 import { clientIpHeader } from '../../src/auth/routes';
+import { createAuthMount } from '../../src/auth/runtime';
+import type { SessionReader } from '../../src/auth/session';
 import type { AuthSettings } from '../../src/auth/settings';
 import { runtimeDatabaseOn } from '../../src/db/runtime-database';
 import type { Logger } from '../../src/observability/logger';
@@ -33,6 +36,17 @@ export const rotatedSecret = randomBytes(32).toString('base64url');
 
 export const sessionCookieName = '__Secure-certlab-test.session_token';
 
+/**
+ * A session reader that a stand-in mount uses: `userId` is the session, `undefined` none, and
+ * `headers` the `Set-Cookie` headers of the read.
+ */
+export function stubSession(userId?: string, headers = new Headers()) {
+  return {
+    readSession: vi.fn<SessionReader>(() => Promise.resolve({ userId, headers })),
+    sessionCookieName,
+  };
+}
+
 export async function migrateTestDatabase(database: TestDatabase) {
   await migrate(drizzle({ client: database.pool }), {
     migrationsFolder: join(import.meta.dirname, '..', '..', 'migrations'),
@@ -55,7 +69,7 @@ export function createAuthApp(database: TestDatabase, options: HarnessOptions) {
   });
   const app = createApp({
     logger: options.logger,
-    auth: { trustedOrigins: testSettings.trustedOrigins, handler: auth.handler },
+    auth: createAuthMount(auth, testSettings),
   });
   return { auth, app };
 }

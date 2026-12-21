@@ -57,7 +57,18 @@ The Better Auth handler is mounted under `/auth/*`, with `basePath: '/auth'`. Li
 | `POST /auth/delete-user` | Better Auth | Cookie | Delete the signed-in account, with explicit confirmation and re-authentication ([Account deletion](#account-deletion)) |
 | `GET /v1/me` | Application | Required | Minimal protected route: returns the authenticated user id |
 
-`GET /v1/me` is the planned name. Another name is fine if it is an application route under `/v1`, documented in OpenAPI.
+`GET /v1/me` is an application route under `/v1`, documented in OpenAPI with its session requirement ([Session check](#session-check)).
+
+### Session check
+
+Application routes that need a user run a session check before the handler (`requireSession` in `apps/api/src/auth/session.ts`):
+
+- **Read.** It reads the session cookie with `auth.api.getSession`, the same rules as `GET /auth/get-session`: the signature is checked with the current secret, and a missing, invalid, expired or revoked session, or a cookie signed with a previous secret, is no session.
+- **Rejection.** Without a session, it answers 401 `unauthorized` in the shared envelope and the handler never runs. A route that forbids an action to a signed-in user answers 403 `forbidden`.
+- **Identity.** The handler receives only the user id (`userId`), which the request line also logs.
+- **Cookie.** The `Set-Cookie` headers of the read pass on: the refreshed cookie of a session in use (D4), or the cleared cookie of a session that is gone.
+- **OpenAPI.** The route lists the `sessionCookie` security scheme (the session cookie of the environment) and its 401 response.
+- **Mount.** `GET /v1/me` and the CORS of `/v1/*` are registered only with `AUTH_ENABLED=true`; with `false`, a GET or a preflight answers the application 404.
 
 ## Response classes
 

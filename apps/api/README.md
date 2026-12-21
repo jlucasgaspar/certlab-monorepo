@@ -52,6 +52,7 @@ The API logs with [pino](https://getpino.io): one JSON object per line on stdout
 - `route` is the registered route pattern (`/items/:id`), or `unmatched` when no route matched, never the request path. Only the fields above are logged: never headers (`Authorization`, `Cookie`, `Set-Cookie`), the query string or the body.
 - In the Lambda adapter (`src/lambda.ts`), `apiGatewayRequestId` and `lambdaRequestId` carry the API Gateway request id and the Lambda invocation id when the event has them. Values with unexpected characters are dropped.
 - A thrown `HTTPException` with a 4xx status keeps its status and logs at `warn`. Any other thrown error becomes a `500` with the generic `internal_error` envelope; its log line adds only `errorType` (the error class name), never the message or stack.
+- Behind the session check (`GET /v1/me`), the line adds `userId`, the opaque user id, never the email or the session token.
 
 Locally, the lines go to the terminal that runs `pnpm --filter @certlab/api dev`. In stage they go to the CloudWatch log group of the function. The tests keep them quiet with `LOG_LEVEL=silent`.
 
@@ -103,7 +104,7 @@ The Lambda entry point does not serve them. The 404 documented on `GET /health` 
 
 ## Authentication
 
-[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `admission.ts` (stage invites), `settings.ts` and `runtime.ts` (startup).
+[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `settings.ts` and `runtime.ts` (startup).
 
 ### Routes and responses
 

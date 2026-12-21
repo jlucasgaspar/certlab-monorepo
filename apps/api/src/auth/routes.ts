@@ -7,6 +7,7 @@ import type { AppEnv } from '../app';
 import { errorResponse } from '../http/errors';
 import { withValidationHooks } from '../http/validation';
 import { inviteHeader } from './admission';
+import type { SessionReader } from './session';
 
 // The mount of Better Auth under `/auth/*` (docs/auth-contract.md, "Route matrix"). It is an
 // explicit allowlist: only the methods and paths below reach the Better Auth handler. Any other
@@ -73,7 +74,10 @@ export function isAllowedAuthRoute(method: string, path: string): boolean {
   return authRouteMatrix.some((row) => row.method === method && matchesPath(row.path, libraryPath));
 }
 
-/** The CORS of `/auth/*` (docs/auth-contract.md, "CORS"): the trusted origins only, with credentials. */
+/**
+ * The CORS of `/auth/*` and `/v1/*` (docs/auth-contract.md, "CORS"): the trusted origins only, with
+ * credentials.
+ */
 export function authCors(trustedOrigins: readonly string[]): MiddlewareHandler {
   return cors({
     origin: (origin) => (trustedOrigins.includes(origin) ? origin : null),
@@ -158,6 +162,10 @@ export interface AuthMount {
   trustedOrigins: readonly string[];
   /** The Better Auth handler, `auth.handler`. */
   handler: (request: Request) => Promise<Response>;
+  /** Reads the session of a request, for the session check of application routes. */
+  readSession: SessionReader;
+  /** The name of the session cookie, for the OpenAPI security scheme. */
+  sessionCookieName: string;
 }
 
 /**

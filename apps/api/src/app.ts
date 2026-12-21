@@ -3,9 +3,10 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 
-import { createAuthRoutes, type AuthMount } from './auth/routes';
+import { authCors, createAuthRoutes, type AuthMount } from './auth/routes';
 import { clientErrorResponse, errorResponse, isClientErrorStatus } from './http/errors';
 import { createHealthRoutes } from './health/routes';
+import { createMeRoutes } from './me/routes';
 import {
   requestLogging,
   type PlatformIdsReader,
@@ -24,8 +25,9 @@ export interface AppOptions {
   /** Reads runtime identifiers (for example AWS request ids) to log next to the request id. */
   readPlatformIds?: PlatformIdsReader;
   /**
-   * Better Auth and the CORS of `/auth/*`, when `AUTH_ENABLED` is `true`. Without it, `/auth/*`
-   * has no route and no CORS, so every request there, a preflight included, answers the 404.
+   * Better Auth, `GET /v1/me` and their CORS, when `AUTH_ENABLED` is `true`. Without it, `/auth/*`
+   * and `/v1/me` have no route and no CORS, so every request there, a preflight included, answers
+   * the 404.
    */
   auth?: AuthMount | undefined;
 }
@@ -51,7 +53,11 @@ export function createApp(options: AppOptions = {}) {
   app.use(normalizeThrownValues);
 
   app.route('/', createHealthRoutes());
-  if (options.auth !== undefined) app.route('/', createAuthRoutes(options.auth));
+  if (options.auth !== undefined) {
+    app.use('/v1/*', authCors(options.auth.trustedOrigins));
+    app.route('/', createAuthRoutes(options.auth));
+    app.route('/', createMeRoutes(options.auth));
+  }
   app.notFound((c) => errorResponse(c, 404, 'not_found'));
 
   // An `HTTPException` with a 4xx status keeps its status with a stable code.
