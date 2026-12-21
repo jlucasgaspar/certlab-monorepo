@@ -37,8 +37,9 @@ The contract is [Email transport (decision D7)](../docs/auth-contract.md#email-t
    - **Easy DKIM**, RSA 2048-bit, **DKIM signatures** on.
    - Leave **Use a custom MAIL FROM domain** off (see [SPF and DKIM](#spf-and-dkim)).
    - Leave the account in the sandbox. Do not request production access.
+   - The four [standard tags](../docs/stage-bootstrap.md#naming-and-tags) with `managed-by = manual`.
 2. **Publish the DKIM records.** SES shows three CNAME records. On Cloudflare, `certlab.app` → **DNS** → add each one as **CNAME**, **DNS only** (grey cloud), with the name and target exactly as SES shows them. Wait until the identity shows **Verified** (minutes to a few hours).
-3. **Verify the test recipient.** SES → **Identities** → **Create identity** → **Email address**, a mailbox you control. Open the SES email and confirm it. Never write the address in the repository, a ticket, a pull request or a chat.
+3. **Verify the test recipient.** SES → **Identities** → **Create identity** → **Email address**, a mailbox you control, with the same four tags. Open the SES email and confirm it. Never write the address in the repository, a ticket, a pull request or a chat.
 4. **Widen the execution role**, after the pull request is reviewed and before its merge: add the `SendAuthEmail` statement of [Change the execution role](stage-console-change.md#change-the-execution-role) to the inline policy `stage-certlab-api`. Without it, the push run plans an update of the console-managed policy and the [deletion guard](../docs/stage-api-deploy.md#deletion-guard) stops it.
 5. **Merge the pull request.** The push run sets `EMAIL_FROM` on the function and plans no change to the role policy.
 6. **Controlled send.** SES → **Identities** → `stage.certlab.app` → **Send test email**:
