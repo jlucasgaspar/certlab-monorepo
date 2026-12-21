@@ -131,6 +131,27 @@ describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
     );
   });
 
+  it('rejects a session revoked during its refresh and clears its cookie', async () => {
+    const { cookie, userId } = await signUp('me-refresh-revoked@example.test');
+    await database.pool.query(
+      `UPDATE session SET expires_at = now() + interval '5 days' WHERE user_id = $1`,
+      [userId],
+    );
+    const { internalAdapter } = await harness.auth.$context;
+    const updateSession = internalAdapter.updateSession.bind(internalAdapter);
+    // Sign-out on another device lands between the read of the session and its refresh.
+    vi.spyOn(internalAdapter, 'updateSession').mockImplementationOnce(async (...args) => {
+      await database.pool.query('DELETE FROM session WHERE user_id = $1', [userId]);
+      return updateSession(...args);
+    });
+
+    const response = await call(harness.app, 'GET', '/v1/me', { cookie, origin: '' });
+
+    expect(response.status).toBe(401);
+    expect(errorEnvelopeSchema.parse(await response.json()).error.code).toBe('unauthorized');
+    expect(sessionCookie(response)).toBe(`${sessionCookieName}=`);
+  });
+
   it('rejects a request without a session cookie', async () => {
     await expectRejected(undefined);
   });

@@ -1,4 +1,3 @@
-import { isAPIError } from 'better-auth/api';
 import type { MiddlewareHandler } from 'hono';
 
 import { errorResponse } from '../http/errors';
@@ -26,16 +25,13 @@ export type SessionReader = (headers: Headers) => Promise<SessionRead>;
  */
 export function sessionReader(auth: Auth): SessionReader {
   return async (headers) => {
-    try {
-      const read = await auth.api.getSession({ headers, returnHeaders: true });
-      return { userId: read.response?.user.id, headers: read.headers };
-    } catch (error) {
-      // A session revoked between its read and its refresh (D4) throws 401: it is none, too.
-      if (isAPIError(error) && error.statusCode === 401) {
-        return { userId: undefined, headers: new Headers() };
-      }
-      throw error;
-    }
+    // As a response, the read keeps its `Set-Cookie` headers on a 401 too: a session revoked
+    // between its read and its refresh (D4) is none, and its cookie is cleared.
+    const response = await auth.api.getSession({ headers, asResponse: true });
+    if (response.status === 401) return { userId: undefined, headers: response.headers };
+    if (!response.ok) throw new Error(`The session read answered ${String(response.status)}.`);
+    const session = (await response.json()) as Awaited<ReturnType<Auth['api']['getSession']>>;
+    return { userId: session?.user.id, headers: response.headers };
   };
 }
 

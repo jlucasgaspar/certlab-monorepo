@@ -1,7 +1,5 @@
 import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import { meResponseSchema } from '@certlab/contracts/me';
-import { BASE_ERROR_CODES } from '@better-auth/core/error';
-import { APIError } from 'better-auth/api';
 import { HTTPException } from 'hono/http-exception';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -103,14 +101,6 @@ describe('GET /v1/me with another method', () => {
 describe('the session reader', () => {
   const readerThrowing = (error: Error) =>
     sessionReader({ api: { getSession: () => Promise.reject(error) } } as unknown as Auth);
-
-  it('reads a session revoked during its refresh as none', async () => {
-    const read = readerThrowing(
-      APIError.from('UNAUTHORIZED', BASE_ERROR_CODES.FAILED_TO_GET_SESSION),
-    );
-
-    await expect(read(new Headers())).resolves.toMatchObject({ userId: undefined });
-  });
 
   it('lets any other failure through', async () => {
     const failure = new Error('database down');
