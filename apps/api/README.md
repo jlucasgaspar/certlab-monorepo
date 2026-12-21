@@ -104,7 +104,7 @@ The Lambda entry point does not serve them. The 404 documented on `GET /health` 
 
 ## Authentication
 
-[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `settings.ts` and `runtime.ts` (startup).
+[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `deletion.ts` (confirmation, re-authentication and cleanup of account deletion), `settings.ts` and `runtime.ts` (startup).
 
 ### Routes and responses
 

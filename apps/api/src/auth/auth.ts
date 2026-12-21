@@ -6,6 +6,7 @@ import type { RuntimeDatabase } from '../db/runtime-database';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
 import { admitUser, stageInviteModel } from './admission';
+import { deleteUserVerifications } from './deletion';
 import { authRateLimit } from './rate-limits';
 import { authBasePath, clientIpHeader, disabledLibraryPaths } from './routes';
 import * as authSchema from './schema';
@@ -72,6 +73,8 @@ export function createAuth({
     emailAndPassword: { enabled: true, requireEmailVerification: false },
     // Database sessions: 7 days, refreshed once a day of use, no cookie cache (D4).
     session: { expiresIn: 7 * day, updateAge: day, cookieCache: { enabled: false } },
+    // Immediate deletion, with no confirmation email: no `sendDeleteAccountVerification` (D6).
+    user: { deleteUser: { enabled: true } },
     advanced: {
       cookiePrefix: settings.cookiePrefix,
       useSecureCookies: settings.secureCookies,
@@ -99,7 +102,9 @@ export function createAuth({
       },
     },
     hooks: { before: createSessionPolicy(settings.trustedOrigins) },
-    databaseHooks: { user: { create: { before: admitUser } } },
+    databaseHooks: {
+      user: { create: { before: admitUser }, delete: { before: deleteUserVerifications } },
+    },
     plugins: [stageInviteModel],
   });
 }
