@@ -15,7 +15,8 @@ export const normalizeThrownValues: MiddlewareHandler = async (_c, next) => {
   }
 };
 
-const safeTypePattern = /^\w{1,64}$/;
+/** An error type safe to log: a word of 1 to 64 characters. */
+export const safeTypePattern = /^\w{1,64}$/;
 
 /**
  * The class name of an error, for the `errorType` log field. It uses the
