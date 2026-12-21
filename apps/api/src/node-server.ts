@@ -14,6 +14,8 @@ export interface NodeServer {
  * Lambda `sourceIp`. An incoming header of that name is replaced (docs/auth-contract.md, "Key source").
  */
 function withSocketIp(request: Request, env: HttpBindings | Http2Bindings): Request {
+  // new Request() materializes TRACE as GET. No route accepts TRACE, so the original is kept.
+  if (request.method === 'TRACE') return request;
   const headers = new Headers(request.headers);
   headers.delete(clientIpHeader);
   const address = env.incoming.socket.remoteAddress;

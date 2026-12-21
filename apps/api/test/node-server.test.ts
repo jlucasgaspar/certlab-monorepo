@@ -1,6 +1,7 @@
 import { healthResponseSchema } from '@certlab/contracts/health';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { startNodeServer, type NodeServer } from '../src/node-server';
 import { stubSession } from './helpers/auth-harness';
@@ -71,6 +72,38 @@ describe('Node server', () => {
       expect([response.status, posted.status]).toEqual([204, 204]);
       expect(seen).toEqual(['127.0.0.1', '127.0.0.1']);
       expect(bodies).toEqual(['', '{"kept":true}']);
+    } finally {
+      withAuth.server.close();
+    }
+  });
+
+  it('answers TRACE /auth/get-session with 404, as no route accepts it', async () => {
+    const handler = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    const withAuth = await startNodeServer(0, '127.0.0.1', {
+      trustedOrigins: ['https://web.certlab.test'],
+      handler,
+      ...stubSession(),
+    });
+
+    try {
+      // fetch() refuses TRACE, so the request goes through node:http.
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        request({
+          host: '127.0.0.1',
+          port: withAuth.port,
+          path: '/auth/get-session',
+          method: 'TRACE',
+        })
+          .on('response', (response) => {
+            response.resume();
+            resolve(response.statusCode);
+          })
+          .on('error', reject)
+          .end();
+      });
+
+      expect(status).toBe(404);
+      expect(handler).not.toHaveBeenCalled();
     } finally {
       withAuth.server.close();
     }

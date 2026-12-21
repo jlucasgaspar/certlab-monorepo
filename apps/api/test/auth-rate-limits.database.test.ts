@@ -114,11 +114,14 @@ describe.skipIf(!runDatabaseTests)('the auth rate limits', () => {
   });
 
   it.each([
-    ['/sign-in/email', 60],
-    ['/sign-up/email', 600],
+    ['/sign-in/email', 60, 0, '60'],
+    ['/sign-up/email', 600, 0, '600'],
+    // Retry-After counts from the end of the read, and is at least 1 s.
+    ['/sign-in/email', 60, 20_000, '40'],
+    ['/sign-in/email', 60, 61_000, '1'],
   ] as const)(
-    'computes Retry-After on %s from an acceptance that a concurrent request committed',
-    async (path, window) => {
+    'computes Retry-After on %s from an acceptance that a concurrent request committed (%i s, +%i ms)',
+    async (path, window, waited, retryAfter) => {
       const ip = '192.0.2.9';
       const key = `${ip}|${path}`;
       // Each call is counted before the endpoint answers (a wrong password, a missing invite).
@@ -144,12 +147,13 @@ describe.skipIf(!runDatabaseTests)('the auth rate limits', () => {
         );
         const sixth = send();
         await waitForLockWait();
+        vi.setSystemTime(lastAccepted + waited);
         await fifth.query('COMMIT');
 
         const refused = await sixth;
         expect(refused.status).toBe(429);
-        // The full window from the fifth call, not the 10 s left from the fourth.
-        expect(refused.headers.get('Retry-After')).toBe(String(window));
+        // The window from the fifth call, not the 10 s left from the fourth.
+        expect(refused.headers.get('Retry-After')).toBe(retryAfter);
       } finally {
         await fifth.end();
       }
@@ -160,6 +164,22 @@ describe.skipIf(!runDatabaseTests)('the auth rate limits', () => {
       expect(counter).toEqual([{ count: 5, last_request: String(lastAccepted) }]);
     },
   );
+
+  it('keeps a later last_request that another instance stored first', async () => {
+    const key = '192.0.2.10|/sign-in/email';
+    await database.pool.query(
+      `INSERT INTO rate_limit (id, key, count, last_request) VALUES ('later', $1, 3, $2)`,
+      [key, start + 1000],
+    );
+
+    expect((await signIn(app, '192.0.2.10')).status).toBe(401);
+
+    const { rows: counter } = await database.pool.query<{ count: number; last_request: string }>(
+      'SELECT count, last_request FROM rate_limit WHERE key = $1',
+      [key],
+    );
+    expect(counter).toEqual([{ count: 4, last_request: String(start + 1000) }]);
+  });
 
   it('isolates the counters by trusted IP and by route pattern', async () => {
     for (let n = 0; n < 5; n += 1) await signIn(app, '192.0.2.3');

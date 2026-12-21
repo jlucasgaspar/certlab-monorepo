@@ -74,7 +74,7 @@ function createRateLimitStorage(database: Pick<RuntimeDatabase, 'pool'>) {
          ON CONFLICT (key) DO UPDATE SET
            count = CASE WHEN $3::bigint - rate_limit.last_request >= $4::bigint
                         THEN 1 ELSE rate_limit.count + 1 END,
-           last_request = $3::bigint
+           last_request = GREATEST(rate_limit.last_request, $3::bigint)
          WHERE $3::bigint - rate_limit.last_request >= $4::bigint OR rate_limit.count < $5
          RETURNING 1`,
         [randomUUID(), counterKey, now, windowMs, rule.max],
@@ -88,8 +88,12 @@ function createRateLimitStorage(database: Pick<RuntimeDatabase, 'pool'>) {
       );
       // Without the row (a concurrent insert outside this snapshot), Better Auth uses the window.
       const lastRequest = rows[0]?.last_request;
+      // From the end of the read, and at least 1 s if the window ended during it.
+      const readAt = Date.now();
       const retryAfter =
-        lastRequest === undefined ? null : Math.ceil((Number(lastRequest) + windowMs - now) / 1000);
+        lastRequest === undefined
+          ? null
+          : Math.max(1, Math.ceil((Number(lastRequest) + windowMs - readAt) / 1000));
       return { allowed: false, retryAfter };
     },
   };
