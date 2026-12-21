@@ -1,6 +1,6 @@
 # Change a console-managed stage piece
 
-Apply a stage change that CI cannot make: the execution role, the auth secret, or removing a tag or the log retention.
+Apply a stage change that CI cannot make: the execution role, the auth secret, or removing a tag or the log retention. The OAuth credentials follow [stage OAuth apps](stage-oauth-apps.md).
 
 **Who runs it:** the maintainer, as `admin` with `certlab-stage-read-write` on `certlab-stage`, in `us-east-1`. Agents only prepare the pull request. **Result:** the console matches the code, and the push run after the merge plans no change to the console-managed piece.
 
@@ -50,6 +50,15 @@ Terraform adopts the role with the two `import` blocks in `infra/envs/stage/impo
         "Effect": "Allow",
         "Action": "ssm:GetParameter",
         "Resource": "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/secret"
+      },
+      {
+        "Sid": "ReadOAuthCredentials",
+        "Effect": "Allow",
+        "Action": "ssm:GetParameter",
+        "Resource": [
+          "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/google-client-id",
+          "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/google-client-secret"
+        ]
       },
       {
         "Sid": "SendAuthEmail",

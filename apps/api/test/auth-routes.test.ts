@@ -24,6 +24,7 @@ import {
   stubSession,
   testSecret,
   testSettings,
+  testSocialCredentials,
   trustedOrigin,
   untrustedOrigin,
 } from './helpers/auth-harness';
@@ -69,8 +70,10 @@ describe('the /auth/* allowlist', () => {
     ['POST', '/auth/change-email'],
     ['POST', '/auth/request-password-reset'],
     ['GET', '/auth/reset-password/some-token'],
-    ['POST', '/auth/sign-in/social'],
-    ['GET', '/auth/callback/google'],
+    ['GET', '/auth/sign-in/social'],
+    ['POST', '/auth/callback/google'],
+    ['GET', '/auth/callback/google/extra'],
+    ['GET', '/auth/callback'],
     ['GET', '/auth/ok'],
     ['GET', '/auth/sign-in/email'],
     ['POST', '/auth/get-session'],
@@ -117,6 +120,7 @@ describe('the /auth/* allowlist', () => {
       secret: testSecret,
       database: runtimeDatabaseOn(pool),
       logger: captureLogs().logger,
+      socialCredentials: testSocialCredentials,
     });
     const enabled = new Set<string>(authRouteMatrix.map((row) => row.path));
     const libraryPaths = Object.values(auth.api)

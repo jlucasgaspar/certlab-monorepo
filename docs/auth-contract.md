@@ -107,7 +107,7 @@ Rules for the handler boundary:
 
 - **No cross-environment trust.** Stage never trusts a production origin or `localhost`, and production never trusts a stage origin. All hosts are the same site `certlab.app` ([design.md §6.1](design.md#61-domain)), so the allowlist and the cookie scope separate them, not `SameSite`.
 - **Return destinations.** `callbackURL`, `redirectTo`, `errorCallbackURL` and `newUserCallbackURL` must match a trusted origin.
-  - OAuth errors without an `errorCallbackURL` go to `onAPIError.errorURL`, the trusted page `https://stage.certlab.app/auth/error`, with the code in the `error` query parameter (for example `error=account_not_linked`). The library's own `/auth/error` page is not in the allowlist. Until the Web UI exists, the smoke reads the code from the `Location` header.
+  - OAuth errors without an `errorCallbackURL` go to `onAPIError.errorURL`, the trusted page `https://stage.certlab.app/auth/error` (the first trusted origin plus `/auth/error`), with the code in the `error` query parameter (for example `error=account_not_linked`). The library's own `/auth/error` page is not in the allowlist. Until the Web UI exists, the smoke reads the code from the `Location` header.
   - An absolute destination of a mutation must be on the list above, checked before the session changes with the codes of the library, and passed on percent-encoded when it holds characters a header cannot carry.
   - A relative path keeps the library's validation and is encoded the same way, still relative. An encoded path that no longer passes the library's relative rules, such as one that resolves to `//host`, is refused with the same code.
 - **Origin and CSRF checks stay on** (no `disableOriginCheck`, no `disableCSRFCheck`): cookie-bearing mutations need a trusted `Origin`. The mount applies the same rule before the handler with the list above only. Better Auth 1.7.30 also trusts its own `baseURL` and reads `Referer` when `Origin` is missing; the mount does neither.
@@ -212,6 +212,32 @@ Decision D6. Better Auth 1.7 accepts `POST /auth/delete-user` without a password
   - request log lines with the opaque `userId` and the request ID, kept by the log retention;
   - database backups of the stage branch;
   - learning data, from phase 3.
+
+## OAuth providers
+
+Decision D1. Each provider uses the redirect flow of Better Auth and ends in the same database session as email sign-in.
+
+1. **Start.** `POST /auth/sign-in/social` with `provider` and the return destinations ([Origins](#origins)). A first sign-in also sends the invite ([Admission](#admission-in-stage)). It answers `200` `{ url, redirect: true }` with `Location` set to the provider, and a signed state cookie `<prefix>.state` (5 minutes). The state (PKCE verifier, destinations, invite hash) is a `verification` row that expires after 10 minutes.
+2. **Callback.** `GET /auth/callback/<provider>`, the URL registered in the provider app. It needs the state row and the cookie of the browser that started the flow, deletes the row, and exchanges the code on the server. On success it sets the session cookie and redirects to `callbackURL` (`newUserCallbackURL` on a first sign-in).
+3. **Redirect flow only.** The ID token sign-in of the library (an `idToken` body) is off and answers `404` `ID_TOKEN_NOT_SUPPORTED`, so every account creation passes the callback admission.
+
+| Provider | Scopes | Email used |
+|---|---|---|
+| Google (LAB-59) | `openid email profile` (library default) | The ID token `email`, with `email_verified` as the verified flag |
+
+**Failures** redirect to the `errorCallbackURL` of the start, or to the error page of [Origins](#origins), with the code in `error`. No user, account or session is created, and an invite stays unconsumed.
+
+| `error` | When |
+|---|---|
+| `access_denied` | The person cancelled at the provider (the provider's own code passes through) |
+| `state_not_found`, `state_mismatch` | No state, an unknown or expired one, or a callback without the state cookie of the browser that started |
+| `invalid_code` | The provider refused the code exchange |
+| `email_not_found` | The provider returned no email |
+| `account_not_linked` | The email belongs to an existing account ([OAuth account linking](#oauth-account-linking)) |
+| `SIGN_UP_NOT_ALLOWED` | A new user without a valid invite or without a verified email ([Admission](#admission-in-stage)) |
+| `unable_to_create_user` | The user transaction failed and rolled back |
+
+The tests replace `fetch` with simulated providers, so no test reaches a provider. The real sign-in is part of the stage smoke (LAB-64).
 
 ## OAuth account linking
 

@@ -143,10 +143,11 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](.
 | `AUTH_SECURE_COOKIES` | `false` | `true` |
 | Auth secret, 32 characters or more | `AUTH_SECRET` | SSM `/certlab/stage/auth/secret`, named by `AUTH_SECRET_PARAMETER` |
 | Database URL | `DATABASE_URL` | SSM `/certlab/stage/database/runtime-url`, named by `DATABASE_URL_PARAMETER` |
+| Google OAuth client ID and secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with Google | SSM `/certlab/stage/auth/google-client-id` and `/certlab/stage/auth/google-client-secret`, named by `GOOGLE_CLIENT_ID_PARAMETER` and `GOOGLE_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../../commands/stage-oauth-apps.md)) |
 | `EMAIL_FROM` (bare sender address) | Not read: the local server keeps emails in memory | `no-reply@stage.certlab.app` ([stage auth email](../../commands/stage-auth-email.md)) |
 | `AUTH_SECRET_VERSION` | — | `var.auth_secret_version`, not read by the code: changing it replaces the execution environments after a secret rotation |
 
-The Lambda reads both secrets with `ssm:GetParameter` at cold start, before the first request. Its database driver is `drizzle-orm/node-postgres` with a `pg` pool, the driver the tests use; the URL must require TLS (`sslmode=require`) unless its host is loopback.
+The Lambda reads every secret with `ssm:GetParameter` at cold start, before the first request. Its database driver is `drizzle-orm/node-postgres` with a `pg` pool, the driver the tests use; the URL must require TLS (`sslmode=require`) unless its host is loopback.
 
 ### Run locally with auth
 
@@ -167,7 +168,7 @@ The Lambda reads both secrets with `ssm:GetParameter` at cold start, before the 
    It has its own name and port, so the disposable database of [Database tests](#database-tests) (`certlab-pg18` on `54318`, removed when the tests end) can run next to it. Remove this one only after the work with the API: `docker rm -f certlab-pg18-dev`.
 
 2. Copy `apps/api/.env.example` to `apps/api/.env.local` (Git-ignored) and set `AUTH_SECRET` to a new random value, for example the output of `openssl rand -base64 32`. `pnpm --filter @certlab/api dev` reads that file.
-3. Issue an invite for your test address with the command of [Stage invites](#stage-invites), using the local `DATABASE_URL` as `CERTLAB_INVITE_DATABASE_URL`, and send its token in the `X-Certlab-Invite` header of the sign-up.
+3. Issue an invite for your test address with the command of [Stage invites](#stage-invites), using the local `DATABASE_URL` as `CERTLAB_INVITE_DATABASE_URL`, and send its token in the `X-Certlab-Invite` header of the sign-up, or of the `POST /auth/sign-in/social` that starts a first OAuth sign-in.
 
 ### Stage invites
 

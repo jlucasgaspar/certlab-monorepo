@@ -12,6 +12,7 @@ import { clientIpHeader } from '../../src/auth/routes';
 import { createAuthMount } from '../../src/auth/runtime';
 import type { SessionReader } from '../../src/auth/session';
 import type { AuthSettings } from '../../src/auth/settings';
+import type { SocialCredentials } from '../../src/auth/social-providers';
 import { runtimeDatabaseOn } from '../../src/db/runtime-database';
 import type { Logger } from '../../src/observability/logger';
 import type { TestDatabase } from './test-database';
@@ -33,6 +34,11 @@ export const untrustedOrigin = 'https://evil.certlab.test';
 /** Test secrets of 43 characters, random per run. Never a value of an environment. */
 export const testSecret = randomBytes(32).toString('base64url');
 export const rotatedSecret = randomBytes(32).toString('base64url');
+
+/** Test OAuth credentials: placeholders that only the simulated providers of the tests accept. */
+export const testSocialCredentials: SocialCredentials = {
+  google: { clientId: 'test-google-client-id', clientSecret: 'sentinel-google-client-secret' },
+};
 
 export const sessionCookieName = '__Secure-certlab-test.session_token';
 
@@ -65,6 +71,7 @@ export function createAuthApp(database: TestDatabase, options: HarnessOptions) {
     secret: options.secret ?? testSecret,
     database: runtimeDatabaseOn(database.pool),
     logger: options.logger,
+    socialCredentials: testSocialCredentials,
     ...(options.transaction === undefined ? {} : { transaction: options.transaction }),
   });
   const app = createApp({

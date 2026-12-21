@@ -7,6 +7,7 @@ import type { AuthMount } from './routes';
 import { getCookies } from 'better-auth/cookies';
 
 import { sessionReader } from './session';
+import { credentialSettings, socialProviderIds, type SocialCredentials } from './social-providers';
 import {
   readAuthEnabled,
   readAuthSettings,
@@ -41,6 +42,25 @@ async function readSecret(read: SecretReader, setting: string): Promise<string> 
   return value;
 }
 
+/**
+ * The client ID and secret of every OAuth provider. Each one is required when auth is on, like the
+ * auth secret: a missing value stops the startup with the name of its setting.
+ */
+async function readSocialCredentials(read: SecretReader): Promise<SocialCredentials> {
+  const entries = [];
+  for (const provider of socialProviderIds) {
+    const settings = credentialSettings(provider);
+    entries.push([
+      provider,
+      {
+        clientId: await readSecret(read, settings.clientId),
+        clientSecret: await readSecret(read, settings.clientSecret),
+      },
+    ] as const);
+  }
+  return Object.fromEntries(entries) as SocialCredentials;
+}
+
 /** What the app mounts for a Better Auth instance: `/auth/*` and the session check. */
 export function createAuthMount(auth: Auth, settings: AuthSettings): AuthMount {
   return {
@@ -61,7 +81,10 @@ export interface LoadedAuth {
 export interface LoadAuthOptions {
   env: Environment;
   logger: Logger;
-  /** Reads a secret by the name of its setting: `AUTH_SECRET` or `DATABASE_URL`. */
+  /**
+   * Reads a secret by the name of its setting: `AUTH_SECRET`, `DATABASE_URL` and the OAuth
+   * credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+   */
   readSecret: SecretReader;
   /**
    * Builds the email transport of the entry point: SES in the Lambda, memory locally. It may
@@ -86,9 +109,10 @@ export async function loadAuth({
     const email = createEmailTransport(env);
     const authSecret = await readSecret(read, 'AUTH_SECRET');
     if (authSecret.length < minimumSecretLength) throw new SettingError('AUTH_SECRET', 'invalid');
+    const socialCredentials = await readSocialCredentials(read);
     const databaseUrl = await readSecret(read, 'DATABASE_URL');
     const database = createRuntimeDatabase(databaseConnection(databaseUrl, 'DATABASE_URL'));
-    const auth = createAuth({ settings, secret: authSecret, database, logger });
+    const auth = createAuth({ settings, secret: authSecret, database, logger, socialCredentials });
 
     return {
       mount: createAuthMount(auth, settings),

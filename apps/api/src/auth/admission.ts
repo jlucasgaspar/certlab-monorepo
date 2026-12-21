@@ -2,15 +2,27 @@ import { createHash } from 'node:crypto';
 
 import type { BetterAuthPlugin, GenericEndpointContext } from '@better-auth/core';
 import { getCurrentAdapter } from '@better-auth/core/context';
-import { APIError } from 'better-auth/api';
+import { addOAuthServerContext, APIError, getOAuthState } from 'better-auth/api';
 
 // Admission in stage (docs/auth-contract.md, "Admission in stage"). An account is created only with
 // a single-use invite that the maintainer issued for that email. The check and the consumption run
 // in the database transaction that creates the user, through the adapter bound to it, so a later
 // failure in that transaction rolls the consumption back and two sign-ups cannot use one invite.
 
-/** Request header that carries the invite token on `POST /auth/sign-up/email`. */
+/**
+ * Request header that carries the invite token on `POST /auth/sign-up/email` and on the
+ * `POST /auth/sign-in/social` that starts a first OAuth sign-in.
+ */
 export const inviteHeader = 'X-Certlab-Invite';
+
+/** The path of the email sign-up, the only one that reads the invite from the header. */
+const emailSignUpPath = '/sign-up/email';
+
+/** The path that starts an OAuth sign-in, where the invite enters the OAuth state. */
+export const socialSignInPath = '/sign-in/social';
+
+/** The key of the invite hash in the server-trusted part of the OAuth state. */
+const inviteHashKey = 'certlabInviteHash';
 
 /** Stable Better Auth-class code of a refused admission. */
 export const signUpNotAllowed = 'SIGN_UP_NOT_ALLOWED';
@@ -46,25 +58,58 @@ export const stageInviteModel = {
 } satisfies BetterAuthPlugin;
 
 /**
- * `databaseHooks.user.create.before`. Accepts the new user only when the invite header matches an
- * invite for the same email that is not expired and not consumed, and consumes it with one
- * conditional update (consumption time still empty, exactly one row). The update locks the row, so
- * a concurrent sign-up with the same invite waits, then matches no row and is refused. Any other
- * case throws a 403 `SIGN_UP_NOT_ALLOWED`, which rolls the transaction back.
+ * Called by the `hooks.before` middleware on `POST /sign-in/social`. Stores the hash of the invite
+ * header with `addOAuthServerContext`, the part of the OAuth state that the client cannot set, so
+ * it reaches the callback. The token itself never enters the state. Without a header, nothing is
+ * stored: signing in to an existing account needs no invite.
+ */
+export async function carryOAuthInvite(headers: Headers | undefined): Promise<void> {
+  const token = headers?.get(inviteHeader) ?? '';
+  if (token !== '') await addOAuthServerContext({ [inviteHashKey]: hashInviteToken(token) });
+}
+
+/**
+ * The invite hash that admits the new user, or `undefined`:
+ * - email sign-up: the hash of the invite header;
+ * - OAuth callback: the hash in the server-trusted OAuth state, only when the provider reported the
+ *   email as verified. The client-controlled `additionalData` of the state is never read.
+ * Any other path that creates a user has no invite, so it is refused.
+ */
+async function inviteHashOf(
+  user: { emailVerified?: boolean | null },
+  context: GenericEndpointContext,
+): Promise<string | undefined> {
+  if (context.path === emailSignUpPath) {
+    const token = context.headers?.get(inviteHeader) ?? '';
+    return token === '' ? undefined : hashInviteToken(token);
+  }
+  if (!context.path.startsWith('/callback/') || user.emailVerified !== true) return undefined;
+  const hash = (await getOAuthState())?.serverContext?.[inviteHashKey];
+  return typeof hash === 'string' && hash !== '' ? hash : undefined;
+}
+
+/**
+ * `databaseHooks.user.create.before`, on both admission paths. Accepts the new user only when the
+ * invite hash (see `inviteHashOf`) matches an invite for the same email that is not expired and not
+ * consumed, and consumes it with one conditional update (consumption time still empty, exactly one
+ * row). The update locks the row, so a concurrent sign-up with the same invite waits, then matches
+ * no row and is refused. Any other case throws a 403 `SIGN_UP_NOT_ALLOWED`, which rolls the
+ * transaction back; on the OAuth path the callback redirects to the error URL with that code.
  */
 export async function admitUser(
-  user: { email: string },
+  user: { email: string; emailVerified?: boolean | null },
   context: GenericEndpointContext | null,
 ): Promise<void> {
-  const token = context?.headers?.get(inviteHeader) ?? '';
-  if (context === null || token === '') refuse();
+  if (context === null) refuse();
+  const inviteHash = await inviteHashOf(user, context);
+  if (inviteHash === undefined) refuse();
 
   const adapter = await getCurrentAdapter(context.context.adapter);
   const now = new Date();
   const consumed = await adapter.updateMany({
     model: 'stageInvite',
     where: [
-      { field: 'tokenHash', value: hashInviteToken(token) },
+      { field: 'tokenHash', value: inviteHash },
       { field: 'email', value: user.email },
       { field: 'consumedAt', value: null },
       { field: 'expiresAt', operator: 'gt', value: now },

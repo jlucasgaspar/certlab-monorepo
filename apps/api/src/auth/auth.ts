@@ -12,6 +12,7 @@ import { authBasePath, clientIpHeader, disabledLibraryPaths } from './routes';
 import * as authSchema from './schema';
 import { createSessionPolicy } from './session-policy';
 import type { AuthSettings } from './settings';
+import { socialProviders, type SocialCredentials } from './social-providers';
 
 // The Better Auth 1.7.30 configuration of docs/auth-contract.md. Each option cites the rule of the
 // contract it implements; the defaults it relies on were checked against the sources of 1.7.30.
@@ -24,6 +25,8 @@ export interface AuthOptions {
   secret: string;
   database: RuntimeDatabase;
   logger: Logger;
+  /** Client ID and secret of each OAuth provider, read from SSM in stage. */
+  socialCredentials: SocialCredentials;
   /**
    * Runs each flow in a real database transaction. Always `true`; the tests turn it off once to
    * prove that the rollback test detects an adapter without transactions.
@@ -53,14 +56,26 @@ function libraryLogger(logger: Logger) {
   };
 }
 
+/**
+ * The trusted error page of the Web UI: `/auth/error` on the first trusted origin, such as
+ * `https://stage.certlab.app/auth/error` in stage. The code goes in the `error` query parameter.
+ */
+export function oauthErrorURL(settings: Pick<AuthSettings, 'trustedOrigins'>): string {
+  const [origin] = settings.trustedOrigins;
+  if (origin === undefined) throw new Error('No trusted origin for the OAuth error page.');
+  return `${origin}/auth/error`;
+}
+
 export function createAuth({
   settings,
   secret,
   database,
   logger,
+  socialCredentials,
   transaction = true,
 }: AuthOptions) {
   const log = libraryLogger(logger);
+  const errorURL = oauthErrorURL(settings);
 
   return betterAuth({
     appName: 'Certlab',
@@ -71,6 +86,11 @@ export function createAuth({
     database: drizzleAdapter(database.db, { provider: 'pg', schema: authSchema, transaction }),
     // Email and password only. No email verification while stage sign-up needs an invite (D3).
     emailAndPassword: { enabled: true, requireEmailVerification: false },
+    // Google (and GitHub) sign-in through the redirect flow only (D1).
+    socialProviders: socialProviders(socialCredentials),
+    // An OAuth sign-in never links to an existing account with the same email (D2): the callback
+    // redirects with `error=account_not_linked`, and no `account` row is added.
+    account: { accountLinking: { enabled: false } },
     // Database sessions: 7 days, refreshed once a day of use, no cookie cache (D4).
     session: { expiresIn: 7 * day, updateAge: day, cookieCache: { enabled: false } },
     // Immediate deletion, with no confirmation email: no `sendDeleteAccountVerification` (D6).
@@ -94,6 +114,9 @@ export function createAuth({
     disabledPaths: [...disabledLibraryPaths],
     logger: log,
     onAPIError: {
+      // OAuth errors without a valid `errorCallbackURL` go to the trusted error page of the Web UI,
+      // never to the library's own `/auth/error` page (docs/auth-contract.md, "Origins").
+      errorURL,
       // Replaces the router's own logging, which writes error messages to the console.
       onError: (error) => {
         if (!isAPIError(error) || error.statusCode >= 500) {

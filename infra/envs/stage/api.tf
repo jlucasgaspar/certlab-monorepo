@@ -28,6 +28,17 @@ locals {
   auth_secret_parameter_name = "/certlab/stage/auth/secret"
   auth_secret_parameter_arn  = "${local.ssm_parameter_arn_prefix}${local.auth_secret_parameter_name}"
 
+  # Client ID and secret of each stage OAuth app, SecureStrings that the maintainer creates
+  # (LAB-59; docs/auth-contract.md#credentials-per-consumer), keyed by the setting the function
+  # reads. The function gets each name in `<SETTING>_PARAMETER`. Built from names for the same reason.
+  oauth_credential_parameter_names = {
+    GOOGLE_CLIENT_ID     = "/certlab/stage/auth/google-client-id"
+    GOOGLE_CLIENT_SECRET = "/certlab/stage/auth/google-client-secret"
+  }
+  oauth_credential_parameter_arns = sort([
+    for name in values(local.oauth_credential_parameter_names) : "${local.ssm_parameter_arn_prefix}${name}"
+  ])
+
   # SES identity and sender of the auth emails (LAB-57, decision D7; docs/auth-contract.md). The
   # maintainer creates and verifies the domain identity in the console. Built from names for the
   # same reason as the ARNs above.
@@ -40,17 +51,20 @@ locals {
 
   # Non-secret auth settings of the function (docs/auth-contract.md#configuration-per-environment).
   # The function reads them at cold start; secrets stay in SSM and only their names are here.
-  api_environment = {
-    AUTH_ENABLED           = tostring(var.auth_enabled)
-    AUTH_SECRET_VERSION    = tostring(var.auth_secret_version)
-    AUTH_BASE_URL          = "https://${local.api_domain_name}"
-    AUTH_TRUSTED_ORIGINS   = "https://stage.certlab.app"
-    AUTH_COOKIE_PREFIX     = "certlab-stage"
-    AUTH_SECURE_COOKIES    = "true"
-    AUTH_SECRET_PARAMETER  = local.auth_secret_parameter_name
-    DATABASE_URL_PARAMETER = local.runtime_url_parameter_name
-    EMAIL_FROM             = local.email_sender
-  }
+  api_environment = merge(
+    {
+      AUTH_ENABLED           = tostring(var.auth_enabled)
+      AUTH_SECRET_VERSION    = tostring(var.auth_secret_version)
+      AUTH_BASE_URL          = "https://${local.api_domain_name}"
+      AUTH_TRUSTED_ORIGINS   = "https://stage.certlab.app"
+      AUTH_COOKIE_PREFIX     = "certlab-stage"
+      AUTH_SECURE_COOKIES    = "true"
+      AUTH_SECRET_PARAMETER  = local.auth_secret_parameter_name
+      DATABASE_URL_PARAMETER = local.runtime_url_parameter_name
+      EMAIL_FROM             = local.email_sender
+    },
+    { for setting, name in local.oauth_credential_parameter_names : "${setting}_PARAMETER" => name },
+  )
 
   # Built by `pnpm --filter @certlab/api package:lambda` in the same workflow run, before the plan.
   # The zip is never committed. The path and its hash are not read when the configuration is only
@@ -113,6 +127,15 @@ data "aws_iam_policy_document" "api_execution" {
     effect    = "Allow"
     actions   = ["ssm:GetParameter"]
     resources = [local.auth_secret_parameter_arn]
+  }
+
+  # LAB-59. The client ID and secret of each stage OAuth app, read at cold start when AUTH_ENABLED
+  # is true. Same key as above, so no kms:Decrypt either.
+  statement {
+    sid       = "ReadOAuthCredentials"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = local.oauth_credential_parameter_arns
   }
 
   # LAB-57. Sends the auth emails through SES, from the stage sender address only, to the verified

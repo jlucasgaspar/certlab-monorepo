@@ -65,7 +65,10 @@ export function createHandler(logger?: Logger, auth?: AuthMount) {
 export interface LambdaStartupOptions {
   env?: Environment;
   logger?: Logger;
-  /** Defaults to SSM, with the parameter names of `AUTH_SECRET_PARAMETER` and `DATABASE_URL_PARAMETER`. */
+  /**
+   * Defaults to SSM, with the parameter name of each secret in `<SETTING>_PARAMETER`, such as
+   * `AUTH_SECRET_PARAMETER` or `GOOGLE_CLIENT_SECRET_PARAMETER`.
+   */
   readSecret?: SecretReader;
   /** Defaults to SES, from the sender address of `EMAIL_FROM`. */
   createEmailTransport?: (env: Environment) => EmailTransport;
