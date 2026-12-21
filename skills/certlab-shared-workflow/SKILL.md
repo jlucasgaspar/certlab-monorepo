@@ -19,7 +19,7 @@ Write every update with `i-have-adhd`: open with the state of the delivery or th
 2. **Designer** · Shows the flow and the prototype to the maintainer and hands the approved references to Dev.
 3. **Dev** · Implements, runs the local checks and `simplify`, opens or updates the pull request, and right away sends the reviewer the link and the full SHA.
 4. **Reviewer and Dev** · The reviewer reviews locally and posts the round on GitHub. Dev fixes only the blockers and returns with the new commit. The reviewer repeats the affected checks and confirms that the local review and CodeRabbit are clear on the same commit. After three rounds with open items, the maintainer decides ([code-review.md](../../rules/code-review.md#round-limit)).
-   - **Reviewer to Atlas** · In every round with blockers, repeated ones included, the reviewer also briefs the Atlas, which explains the blockers to the maintainer in its own chat ([atlas.md](../../agents/atlas.md)). Dev fixes without waiting for it, and the maintainer's questions there stay there.
+   - **Reviewer to Atlas** · In every round with blockers, repeated ones included, the reviewer also briefs Atlas, which explains the blockers to the maintainer in its own chat ([atlas.md](../../agents/atlas.md)). Dev fixes without waiting for it, and the maintainer's questions there stay there.
 5. **PM and maintainer** · The PM collects the verdict, the required CI and, when the maintainer turned QA on, the QA result on the same commit. The maintainer approves and merges.
 
 CodeRabbit starts when the pull request is open and ready for review. The reviewer confirms its check passed on the current commit and that the comments that need a fix were handled; if it is pending or unavailable, the reviewer tells the PM.

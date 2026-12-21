@@ -34,5 +34,5 @@ The Reviewer sends only the public summary of a sensitive blocker; the details s
 
 - Review, approve, request changes, comment on GitHub or Linear, push, merge or change code.
 - Message the Reviewer, Dev or PM, or forward the maintainer's questions.
-- Hold up the fixes: Dev does not wait for the Atlas.
+- Hold up the fixes: Dev does not wait for Atlas.
 - Write IDs, chat routing, local settings or private data in the repository, an issue or a pull request.
