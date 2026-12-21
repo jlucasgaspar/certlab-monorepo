@@ -197,16 +197,21 @@ The [route rate limits](#policy-decision-d8) apply to steps 1 and 4.
 
 Decision D6. Better Auth 1.7 accepts `POST /auth/delete-user` without a password when the session is fresh (`freshAge`), and it does not delete `verification` rows. The application adds these rules with hooks:
 
-- **Immediate.** A valid request deletes the auth data at once. No confirmation email: `sendDeleteAccountVerification` is not configured, the `token` body field is rejected and `GET /auth/delete-user/callback` is not in the route matrix.
+- **Immediate.** A valid request deletes the auth data at once. No confirmation email: `sendDeleteAccountVerification` is not configured, the `token` body field is rejected with `INVALID_TOKEN` and `GET /auth/delete-user/callback` is not in the route matrix.
 - **Explicit confirmation.** The body carries `"confirm": true`. Without it, the request is rejected and the account stays.
 - **Re-authentication, on the server.** A `hooks.before` middleware on `/delete-user` reads the session and the user's accounts before the endpoint runs:
   - An account with a password must send its current password, even on a fresh session. A wrong one keeps the library code `INVALID_PASSWORD`.
   - An OAuth-only account must sign in again with its provider right before: only a session created in the last 5 minutes (`session.createdAt`) passes, independent of `freshAge`.
-- **Responses.** Rejections are Better Auth-class responses with a stable upper-case `code`: `DELETE_CONFIRMATION_REQUIRED`, `PASSWORD_REQUIRED` or `REAUTHENTICATION_REQUIRED`.
+- **Responses.** Rejections are `400` Better Auth-class responses with a stable upper-case `code`: `DELETE_CONFIRMATION_REQUIRED`, `PASSWORD_REQUIRED` or `REAUTHENTICATION_REQUIRED`. Without a session, the library answers `401` `UNAUTHORIZED`. A deletion answers `200` `{ "success": true, "message": "User deleted" }` and clears the session cookie; the Web UI then treats the person as signed out.
 - **One transaction.** The library deletes the `user` row, its `account` rows and its `session` rows in one transaction, then clears the cookie. A `databaseHooks.user.delete.before` hook runs inside that transaction, before those deletes, and deletes every `verification` row whose `value` is the user id (such as pending reset tokens), through `getCurrentAdapter` ([Database transactions](#database-transactions)).
   - If the cleanup fails, the hook throws and the transaction rolls back: the account stays whole and the request can be repeated with the same session.
   - The hook never returns `false`, which would skip the deletion without an error. The after-commit `afterDelete` callback is not used for cleanup.
-- **Out of scope.** Data outside the auth tables (learning data, backups, logs) follows the privacy work of phase 1.5 and phase 3.
+- **Out of scope.** Data outside the auth tables follows the privacy work of phase 1.5 and phase 3. After a deletion these stay:
+  - the consumed `stage_invite` row of the email (email, token hash, expiry, consumption time);
+  - the `rate_limit` rows, keyed by client IP and route, never by user;
+  - request log lines with the opaque `userId` and the request ID, kept by the log retention;
+  - database backups of the stage branch;
+  - learning data, from phase 3.
 
 ## OAuth account linking
 
@@ -256,7 +261,7 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 | `POST /auth/request-password-reset` (not exposed yet) | `<ip>\|/request-password-reset` | 3 | 15 min | Better Auth limiter | Same |
 | `POST /auth/reset-password` (not exposed yet) | `<ip>\|/reset-password` | 5 | 15 min | Better Auth limiter | Same |
 | `GET /auth/reset-password/:token` (not exposed yet) | `<ip>\|/reset-password/:token` | 100 | 10 s (default) | Better Auth limiter | Same |
-| `POST /auth/delete-user` (not exposed yet) | `<ip>\|/delete-user` | 3 | 10 min | Better Auth limiter | Same |
+| `POST /auth/delete-user` | `<ip>\|/delete-user` | 3 | 10 min | Better Auth limiter | Same |
 | `POST /auth/sign-in/social` (not exposed yet) | `<ip>\|/sign-in/social` | 10 | 60 s | Better Auth limiter | Same |
 | `GET /auth/callback/:providerId` (not exposed yet) | `<ip>\|/callback/:providerId` | 10 | 60 s | Better Auth limiter | Same |
 | Any request to `/auth/*` without a trusted IP | None (never counted) | — | — | Mount, before the handler | 500 `internal_error` |

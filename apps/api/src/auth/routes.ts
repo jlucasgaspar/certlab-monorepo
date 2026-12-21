@@ -22,6 +22,7 @@ export const authRouteMatrix = [
   { method: 'POST', path: '/sign-in/email' },
   { method: 'GET', path: '/get-session' },
   { method: 'POST', path: '/sign-out' },
+  { method: 'POST', path: '/delete-user' },
 ] as const;
 
 /**
@@ -42,7 +43,6 @@ export const disabledLibraryPaths = [
   '/change-password',
   '/update-session',
   '/update-user',
-  '/delete-user',
   '/delete-user/callback',
   '/list-sessions',
   '/revoke-session',
