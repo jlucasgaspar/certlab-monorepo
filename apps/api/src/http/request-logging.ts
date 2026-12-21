@@ -16,6 +16,8 @@ export interface RequestLoggingVariables {
   logger: Logger;
   /** Constructor name of the error behind a 500, the only error detail that is ever logged. */
   errorType?: string;
+  /** The opaque user id of a valid session, set by the session check of application routes. */
+  userId?: string;
 }
 
 /** Route label used when no route handler matched (the not-found case). */
@@ -40,8 +42,8 @@ export function loggedRoute(c: Context): string {
 
 /**
  * Logs one line per request, after the response exists, with the request
- * id, method, route pattern, status and latency. Only those fields are
- * logged: never headers, query string or body. Runs after `requestId()`.
+ * id, method, route pattern, status and latency, plus the user id behind a
+ * session check. Only those fields are logged: never headers, query string or body. Runs after `requestId()`.
  */
 export function requestLogging(
   logger: Logger,
@@ -61,6 +63,7 @@ export function requestLogging(
     const status = c.res.status;
     const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
     const errorType = c.get('errorType');
+    const userId = c.get('userId');
 
     logger[level](
       {
@@ -71,6 +74,7 @@ export function requestLogging(
         status,
         durationMs: Math.round((performance.now() - startedAt) * 1000) / 1000,
         ...(errorType === undefined ? {} : { errorType }),
+        ...(userId === undefined ? {} : { userId }),
       },
       'request completed',
     );
