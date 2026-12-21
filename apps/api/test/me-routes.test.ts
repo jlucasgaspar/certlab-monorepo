@@ -1,10 +1,13 @@
 import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import { meResponseSchema } from '@certlab/contracts/me';
+import { BASE_ERROR_CODES } from '@better-auth/core/error';
+import { APIError } from 'better-auth/api';
 import { HTTPException } from 'hono/http-exception';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app';
-import { requireSession } from '../src/auth/session';
+import type { Auth } from '../src/auth/auth';
+import { requireSession, sessionReader } from '../src/auth/session';
 import {
   sessionCookieName,
   stubSession,
@@ -84,13 +87,35 @@ describe('GET /v1/me', () => {
 });
 
 describe('GET /v1/me with another method', () => {
-  it('answers the application 404 without reading the session', async () => {
-    const { app, readSession } = appWithSession('user-42');
+  it.each(['POST', 'HEAD'])(
+    'answers %s with the application 404 without reading the session',
+    async (method) => {
+      const { app, readSession } = appWithSession('user-42');
 
-    const response = await app.request('/v1/me', { method: 'POST' });
+      const response = await app.request('/v1/me', { method });
 
-    expect(response.status).toBe(404);
-    expect(readSession).not.toHaveBeenCalled();
+      expect(response.status).toBe(404);
+      expect(readSession).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('the session reader', () => {
+  const readerThrowing = (error: Error) =>
+    sessionReader({ api: { getSession: () => Promise.reject(error) } } as unknown as Auth);
+
+  it('reads a session revoked during its refresh as none', async () => {
+    const read = readerThrowing(
+      APIError.from('UNAUTHORIZED', BASE_ERROR_CODES.FAILED_TO_GET_SESSION),
+    );
+
+    await expect(read(new Headers())).resolves.toMatchObject({ userId: undefined });
+  });
+
+  it('lets any other failure through', async () => {
+    const failure = new Error('database down');
+
+    await expect(readerThrowing(failure)(new Headers())).rejects.toBe(failure);
   });
 });
 
