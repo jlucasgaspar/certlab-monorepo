@@ -4,7 +4,20 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app';
 import { createAuth } from '../src/auth/auth';
-import { authRouteMatrix, disabledLibraryPaths, withoutSessionToken } from '../src/auth/routes';
+import {
+  authRateLimit,
+  authRateLimitPolicy,
+  defaultAuthRateLimit,
+  pathFreeKey,
+  UnknownRateLimitRouteError,
+} from '../src/auth/rate-limits';
+import {
+  authRouteMatrix,
+  clientIpHeader,
+  disabledLibraryPaths,
+  matchesPath,
+  withoutSessionToken,
+} from '../src/auth/routes';
 import { runtimeDatabaseOn } from '../src/db/runtime-database';
 import {
   setsCacheCookie,
@@ -27,6 +40,9 @@ function appWithHandler() {
   return { app, handler };
 }
 
+/** The trusted client IP that the entry points set (docs/auth-contract.md, "Key source"). */
+const withIp = { [clientIpHeader]: '192.0.2.10' };
+
 const preflight = (origin: string) => ({
   method: 'OPTIONS',
   headers: {
@@ -42,7 +58,7 @@ describe('the /auth/* allowlist', () => {
     async (method, path) => {
       const { app, handler } = appWithHandler();
 
-      const response = await app.request(path, { method });
+      const response = await app.request(path, { method, headers: withIp });
 
       expect(response.status).toBe(200);
       expect(handler).toHaveBeenCalledOnce();
@@ -86,8 +102,8 @@ describe('the /auth/* allowlist', () => {
       auth: { trustedOrigins: testSettings.trustedOrigins, handler, ...stubSession() },
     });
 
-    await app.request('/auth/reset-password/sentinel-token-path');
-    await app.request('/auth/get-session');
+    await app.request('/auth/reset-password/sentinel-token-path', { headers: withIp });
+    await app.request('/auth/get-session', { headers: withIp });
 
     expect(logs.raw()).not.toContain('sentinel-token-path');
     expect(logs.lines().map((line) => line.route)).toEqual(['/auth/*', '/auth/*']);
@@ -283,9 +299,152 @@ describe('the origin rule before the handler', () => {
     const { app, handler } = appWithHandler();
     const path = method === 'GET' ? '/auth/get-session' : '/auth/sign-out';
 
-    const response = await app.request(path, { method, headers });
+    const response = await app.request(path, { method, headers: { ...withIp, ...headers } });
 
     expect(response.status).toBe(status);
     expect(handler).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+  });
+});
+
+describe('the trusted client IP before the handler', () => {
+  it.each([
+    ['no header', {}, 'missing'],
+    ['an empty header', { [clientIpHeader]: ' ' }, 'missing'],
+    ['a value that is not an IP', { [clientIpHeader]: 'sentinel-not-an-ip' }, 'invalid'],
+    ['a list of IPs', { [clientIpHeader]: '192.0.2.1, 192.0.2.2' }, 'invalid'],
+  ])('answers 500 internal_error for %s, without the handler', async (_case, headers, reason) => {
+    const logs = captureLogs();
+    const handler = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    const app = createApp({
+      logger: logs.logger,
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler, ...stubSession() },
+    });
+
+    const response = await app.request('/auth/sign-in/email', {
+      method: 'POST',
+      headers: { Origin: trustedOrigin, 'Accept-Language': 'pt-BR', ...headers },
+    });
+
+    expect(response.status).toBe(500);
+    expect(errorEnvelopeSchema.parse(await response.json())).toEqual({
+      error: { code: 'internal_error', message: 'Ocorreu um erro inesperado.' },
+    });
+    expect(response.headers.get('X-Request-Id')).toMatch(/^[0-9a-f-]{36}$/);
+    expect(handler).not.toHaveBeenCalled();
+    expect(logs.lines()).toEqual([
+      expect.objectContaining({ level: 'error', reason }),
+      expect.objectContaining({ route: '/auth/*', status: 500 }),
+    ]);
+    expect(logs.raw()).not.toContain('sentinel-not-an-ip');
+    expect(logs.raw()).not.toContain('192.0.2.');
+  });
+
+  it.each(['192.0.2.1', '2001:db8::1', '::ffff:192.0.2.1'])('passes %s', async (ip) => {
+    const { app, handler } = appWithHandler();
+
+    const response = await app.request('/auth/get-session', { headers: { [clientIpHeader]: ip } });
+
+    expect(response.status).toBe(200);
+    expect(handler).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the Better Auth 429', () => {
+  const limited = () =>
+    Promise.resolve(
+      new Response('{"message":"Too many requests. Please try again later."}', {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'X-Retry-After': '40' },
+      }),
+    );
+
+  it.each([
+    ['en', 'Too many requests. Try again later.'],
+    ['pt-BR', 'Muitas requisições. Tente novamente mais tarde.'],
+    ['fr', 'Too many requests. Try again later.'],
+  ])('becomes rate_limited with Retry-After, in %s', async (language, message) => {
+    const app = createApp({
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler: limited, ...stubSession() },
+    });
+
+    const response = await app.request('/auth/sign-in/email', {
+      method: 'POST',
+      headers: { ...withIp, Origin: trustedOrigin, 'Accept-Language': language },
+    });
+
+    expect(response.status).toBe(429);
+    expect(errorEnvelopeSchema.parse(await response.json())).toEqual({
+      error: { code: 'rate_limited', message },
+    });
+    expect(response.headers.get('Retry-After')).toBe('40');
+    expect(response.headers.get('X-Retry-After')).toBeNull();
+    expect(response.headers.get('X-Request-Id')).toMatch(/^[0-9a-f-]{36}$/);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(trustedOrigin);
+  });
+
+  it('answers 500 internal_error when the handler throws, as a counter failure does', async () => {
+    const logs = captureLogs();
+    const handler = () => Promise.reject(new TypeError('sentinel storage failure'));
+    const app = createApp({
+      logger: logs.logger,
+      auth: { trustedOrigins: testSettings.trustedOrigins, handler, ...stubSession() },
+    });
+
+    const response = await app.request('/auth/get-session', { headers: withIp });
+
+    expect(response.status).toBe(500);
+    expect(errorEnvelopeSchema.parse(await response.json()).error.code).toBe('internal_error');
+    expect(logs.lines()).toEqual([
+      expect.objectContaining({ status: 500, errorType: 'TypeError' }),
+    ]);
+    expect(logs.raw()).not.toContain('sentinel storage failure');
+  });
+});
+
+describe('the rate-limit policy', () => {
+  it('has an entry for every row of the route matrix, so no route is exposed without one', () => {
+    for (const row of authRouteMatrix) {
+      expect(authRateLimitPolicy.some((entry) => entry.path === row.path)).toBe(true);
+    }
+  });
+
+  it('sets the D8 limits and the default', () => {
+    const options = authRateLimit({ pool: new pg.Pool() });
+
+    expect(options.enabled).toBe(true);
+    expect({ window: options.window, max: options.max }).toEqual(defaultAuthRateLimit);
+    expect(defaultAuthRateLimit).toEqual({ window: 10, max: 100 });
+    expect(options.customRules).toEqual({
+      '/sign-in/email': { window: 60, max: 5 },
+      '/sign-up/email': { window: 600, max: 5 },
+      '/request-password-reset': { window: 900, max: 3 },
+      '/reset-password': { window: 900, max: 5 },
+      '/delete-user': { window: 600, max: 3 },
+      '/sign-in/social': { window: 60, max: 10 },
+      '/callback/*': { window: 60, max: 10 },
+    });
+  });
+
+  it.each([
+    ['192.0.2.1|/sign-in/email', '192.0.2.1|/sign-in/email'],
+    ['192.0.2.1|/reset-password/sentinel-token', '192.0.2.1|/reset-password/:token'],
+    [
+      '2001:0db8:0000:0000:0000:0000:0000:0000|/callback/github',
+      '2001:0db8:0000:0000:0000:0000:0000:0000|/callback/:providerId',
+    ],
+  ])('keys %s by its pattern', (key, expected) => {
+    expect(pathFreeKey(key)).toBe(expected);
+  });
+
+  it.each(['192.0.2.1|/list-sessions', '192.0.2.1|/reset-password/a/b', 'no-separator'])(
+    'fails closed for %s, a path without an entry',
+    (key) => {
+      expect(() => pathFreeKey(key)).toThrow(UnknownRateLimitRouteError);
+    },
+  );
+
+  it('matches one segment per parameter', () => {
+    expect(matchesPath('/callback/:providerId', '/callback/google')).toBe(true);
+    expect(matchesPath('/callback/:providerId', '/callback')).toBe(false);
   });
 });

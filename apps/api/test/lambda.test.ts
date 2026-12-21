@@ -8,6 +8,7 @@ import { createApp } from '../src/app';
 import { createHandler, handler } from '../src/lambda';
 import { httpApiEvent } from './fixtures/http-api-v2-event';
 import { captureLogs } from './helpers/log-capture';
+import { stubSession } from './helpers/auth-harness';
 
 const context = {} as Context;
 
@@ -154,5 +155,28 @@ describe('Lambda adapter logging', () => {
     expect(result.statusCode).toBe(200);
     expect(logs.lines()[0]).toMatchObject({ apiGatewayRequestId: 'request-id' });
     expect(logs.lines()[0]).not.toHaveProperty('lambdaRequestId');
+  });
+});
+
+describe('Lambda client IP', () => {
+  it('sets the rate-limit IP header from sourceIp and drops a client value', async () => {
+    const seen: (string | null)[] = [];
+    const handler = (request: Request) => {
+      seen.push(request.headers.get('x-certlab-client-ip'));
+      return Promise.resolve(new Response(null, { status: 204 }));
+    };
+    const lambda = createHandler(captureLogs().logger, {
+      trustedOrigins: ['https://web.certlab.test'],
+      handler,
+      ...stubSession(),
+    });
+
+    await lambda(
+      httpApiEvent('/auth/get-session', { 'X-Certlab-Client-IP': '203.0.113.9' }),
+      context,
+    );
+    await lambda(httpApiEvent('/auth/get-session'), context);
+
+    expect(seen).toEqual(['192.0.2.1', '192.0.2.1']);
   });
 });

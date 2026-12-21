@@ -8,6 +8,7 @@ import { vi } from 'vitest';
 import { createApp } from '../../src/app';
 import { inviteHeader } from '../../src/auth/admission';
 import { createAuth } from '../../src/auth/auth';
+import { clientIpHeader } from '../../src/auth/routes';
 import { createAuthMount } from '../../src/auth/runtime';
 import type { SessionReader } from '../../src/auth/session';
 import type { AuthSettings } from '../../src/auth/settings';
@@ -73,11 +74,29 @@ export function createAuthApp(database: TestDatabase, options: HarnessOptions) {
   return { auth, app };
 }
 
+let lastClientIp = 0;
+
+/**
+ * A client IP that no other call of this test file has used, from the private range `10.0.0.0/8`.
+ * Each test database belongs to one file, so rate-limit counters never collide across tests.
+ */
+export function uniqueClientIp(): string {
+  lastClientIp += 1;
+  const n = lastClientIp;
+  return `10.${String((n >> 16) & 255)}.${String((n >> 8) & 255)}.${String(n & 255)}`;
+}
+
 export interface CallOptions {
   body?: unknown;
   cookie?: string;
   origin?: string;
   invite?: string;
+  /**
+   * The trusted client IP that the entry point would set (docs/auth-contract.md, "Rate limits").
+   * Defaults to a new one per call, so a test counts only the requests it sends with an explicit
+   * IP; `null` sends none.
+   */
+  ip?: string | null;
   headers?: Record<string, string>;
 }
 
@@ -86,7 +105,14 @@ export async function call(
   app: ReturnType<typeof createApp>,
   method: string,
   path: string,
-  { body, cookie, origin = trustedOrigin, invite, headers = {} }: CallOptions = {},
+  {
+    body,
+    cookie,
+    origin = trustedOrigin,
+    invite,
+    ip = uniqueClientIp(),
+    headers = {},
+  }: CallOptions = {},
 ) {
   return await app.request(`${testSettings.baseURL}${path}`, {
     method,
@@ -95,6 +121,7 @@ export async function call(
       ...(cookie === undefined ? {} : { Cookie: cookie }),
       ...(origin === '' ? {} : { Origin: origin }),
       ...(invite === undefined ? {} : { [inviteHeader]: invite }),
+      ...(ip === null ? {} : { [clientIpHeader]: ip }),
       ...headers,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

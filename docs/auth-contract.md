@@ -162,7 +162,7 @@ Non-secret values are Lambda environment variables declared in Terraform. Secret
 | Base URL and base path | `http://localhost:3000`, `/auth` | `https://api.stage.certlab.app`, `/auth` | Terraform environment variable |
 | Trusted origins | `http://localhost:<web-port>` | `https://stage.certlab.app` | Terraform environment variable |
 | Cookie prefix, secure cookies | `certlab-local`, off on `http://localhost` | `certlab-stage`, on | Terraform environment variable |
-| Rate limiting | On in the tests that cover it | On, database storage | Code (never `NODE_ENV`) |
+| Rate limiting | On, database storage | On, database storage | Code (never `NODE_ENV`) |
 | Auth secret | Git-ignored local file | `/certlab/stage/auth/secret` | SSM |
 | Google client ID and secret | Optional local OAuth app | `/certlab/stage/auth/google-client-id`, `/certlab/stage/auth/google-client-secret` | SSM |
 | GitHub client ID and secret | Optional local OAuth app | `/certlab/stage/auth/github-client-id`, `/certlab/stage/auth/github-client-secret` | SSM |
@@ -238,26 +238,36 @@ Decision D3 waives email verification only while stage is limited to authorized 
 
 | Layer | Scope | Response |
 |---|---|---|
-| API Gateway stage throttling | Every route, at the stage rate and burst of [stage-api-deploy.md](stage-api-deploy.md#logs-throttling-and-routes) | API Gateway 429, no request ID, no log line |
-| Better Auth limiter | The `/auth/*` routes of the matrix, per rule below | 429 rewritten to the envelope (`rate_limited`, `Retry-After`) |
+| API Gateway stage throttling | Every route, at the stage rate and burst of [stage-api-deploy.md](stage-api-deploy.md#logs-throttling-and-routes) | API Gateway 429 with its own body (`{"message": ...}`), no `Retry-After`, no request ID, no log line |
+| Better Auth limiter | The `/auth/*` routes of the matrix, per rule below | 429 rewritten to the envelope (`rate_limited`, `Retry-After`, `X-Request-ID`) |
 | Application limiter | Application routes, when one needs a rule | 429 `rate_limited`, through the shared error helper |
+
+**Which layer answered a 429.** The envelope with `rate_limited` and an `X-Request-ID` header comes from the Lambda (Better Auth limiter). A 429 without both comes from API Gateway throttling, which never reaches the Lambda.
 
 ### Policy (decision D8)
 
-Each rule counts accepted requests per trusted client IP and route pattern.
+Each rule counts accepted requests per trusted client IP and route pattern. The code is `src/auth/rate-limits.ts` (`authRateLimitPolicy`); every rule has a test in `test/auth-rate-limits.database.test.ts`.
 
-| Route | Limit | Window |
-|---|---|---|
-| `POST /auth/sign-in/email` | 5 | 60 s |
-| `POST /auth/sign-up/email` | 5 | 10 min |
-| `POST /auth/request-password-reset` | 3 | 15 min |
-| `POST /auth/reset-password` | 5 | 15 min |
-| `POST /auth/delete-user` | 3 | 10 min |
-| `POST /auth/sign-in/social`, `GET /auth/callback/:providerId` | 10 | 60 s |
-| Any other enabled `/auth/*` route | 100 | 10 s (the library default) |
+| Route | Key | Limit | Window | Layer | Response at the limit |
+|---|---|---|---|---|---|
+| `POST /auth/sign-in/email` | `<ip>\|/sign-in/email` | 5 | 60 s | Better Auth limiter | 429 `rate_limited` with `Retry-After` |
+| `POST /auth/sign-up/email` | `<ip>\|/sign-up/email` | 5 | 10 min | Better Auth limiter | Same |
+| `GET /auth/get-session`, `POST /auth/sign-out` | `<ip>\|<path>` | 100 | 10 s (the library default) | Better Auth limiter | Same |
+| `POST /auth/request-password-reset` (not exposed yet) | `<ip>\|/request-password-reset` | 3 | 15 min | Better Auth limiter | Same |
+| `POST /auth/reset-password` (not exposed yet) | `<ip>\|/reset-password` | 5 | 15 min | Better Auth limiter | Same |
+| `GET /auth/reset-password/:token` (not exposed yet) | `<ip>\|/reset-password/:token` | 100 | 10 s (default) | Better Auth limiter | Same |
+| `POST /auth/delete-user` (not exposed yet) | `<ip>\|/delete-user` | 3 | 10 min | Better Auth limiter | Same |
+| `POST /auth/sign-in/social` (not exposed yet) | `<ip>\|/sign-in/social` | 10 | 60 s | Better Auth limiter | Same |
+| `GET /auth/callback/:providerId` (not exposed yet) | `<ip>\|/callback/:providerId` | 10 | 60 s | Better Auth limiter | Same |
+| Any request to `/auth/*` without a trusted IP | None (never counted) | — | — | Mount, before the handler | 500 `internal_error` |
+| Any route, all clients together | None | Stage rate and burst | — | API Gateway | API Gateway 429 |
+
+`<ip>` is the trusted client IP as Better Auth normalizes it (IPv6 grouped by `/64`).
+
+- **New routes.** Every row of the route matrix needs an entry in `authRateLimitPolicy`, with its own rule or the default; a test fails while one is missing. A path without an entry answers 500 instead of being counted by its concrete path.
 
 - **Enabled explicitly.** Better Auth turns its limiter on only when `NODE_ENV` is `production`, so the configuration sets `rateLimit.enabled: true`.
-- **Window.** As in Better Auth 1.7, the counter keeps `count` and `lastRequest` (the last accepted request). At the limit, requests are rejected until a full window has passed since `lastRequest`, and the next one restarts the counter at 1. A rejected request changes nothing. `Retry-After` is the time left until `lastRequest` plus the window, in whole seconds rounded up.
+- **Window.** As in Better Auth 1.7, the counter keeps `count` and `lastRequest` (the last accepted request). At the limit, requests are rejected until a full window has passed since `lastRequest`, and the next one restarts the counter at 1. A rejected request changes nothing. `Retry-After` is the time left until `lastRequest` plus the window when the refusal reads it, in whole seconds rounded up and at least 1.
 - **Shared counter.** The counters live in the `rate_limit` table of the same PostgreSQL ([apps/api/README.md](../apps/api/README.md#database)), shared by every Lambda instance and cold start.
 - **Key without the concrete path.** `rateLimit.customStorage` (the `consume(key, rule)` interface) replaces the concrete path of the `<ip>|<path>` key with the route-matrix pattern (for example `/reset-password/:token`), so no token is stored, and checks and increments in one conditional statement.
 - **Key source.** The Lambda entry point drops any incoming `x-certlab-client-ip` header and sets it from `requestContext.http.sourceIp` (payload 2.0); the local server uses the socket address. Better Auth reads only that header (`advanced.ipAddress.ipAddressHeaders`); `X-Forwarded-For` is never trusted. A proxy in front of API Gateway would need a new decision.
