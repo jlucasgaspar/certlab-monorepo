@@ -63,13 +63,13 @@ The console send proves the identity, the DNS and the recipient. The Lambda path
 
 ## Diagnose a failure
 
-Read the logs with `certlab-stage-read` ([stage-diagnose.md](stage-diagnose.md)). A send failure logs only its error type.
+The controlled send of step 6 runs in the SES console, not in the Lambda: read its error in the console, where **Send test email** shows it. The Lambda logs have nothing about that send. Only the cold start failure of the first row is in the Lambda logs, read with `certlab-stage-read` ([stage-diagnose.md](stage-diagnose.md)).
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Cold start fails with `setting: EMAIL_FROM` | The variable is missing or not a bare address | Check `EMAIL_FROM` in `infra/envs/stage/api.tf` and the function configuration |
 | `MessageRejected` | The recipient is not verified, or the identity is not verified yet | Steps 2 and 3; check that the identity shows **Verified** |
-| `AccessDeniedException` | The `SendAuthEmail` statement is missing, lacks one of its two resources (the domain identity, and `identity/*@*` for the verified recipient that the sandbox also authorizes) or has another sender | Compare the console policy with [Change the execution role](stage-console-change.md#change-the-execution-role), resource by resource. The transport logs only the error type, so check the statement, not the log; never widen beyond it in the console |
+| `AccessDeniedException` | The `SendAuthEmail` statement is missing, lacks one of its two resources (the domain identity, and `identity/*@*` for the verified recipient that the sandbox also authorizes) or has another sender | Compare the console policy with [Change the execution role](stage-console-change.md#change-the-execution-role), resource by resource; never widen beyond it in the console |
 | `MailFromDomainNotVerifiedException` | A custom MAIL FROM domain was turned on without its records | Turn it off or publish its MX and SPF records |
 | `SendingPausedException` or `AccountSuspendedException` | SES paused sending for the account | SES → **Account dashboard**; follow the reason shown there |
 | The test email does not arrive, no error | Spam folder, or DKIM still pending | Check spam; wait for **Verified**; check the CNAMEs are **DNS only** |
