@@ -10,18 +10,10 @@ import { APIError, getSessionFromCtx } from 'better-auth/api';
 export const deleteUserPath = '/delete-user';
 
 /** How recent the session of an OAuth-only account must be: a new provider sign-in. */
-export const oauthReauthenticationWindowMs = 5 * 60 * 1000;
-
-export const deleteConfirmationRequired = 'DELETE_CONFIRMATION_REQUIRED';
-export const passwordRequired = 'PASSWORD_REQUIRED';
-export const reauthenticationRequired = 'REAUTHENTICATION_REQUIRED';
+const oauthReauthenticationWindowMs = 5 * 60 * 1000;
 
 function refuse(code: string, message: string): never {
   throw new APIError('BAD_REQUEST', { code, message });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -33,13 +25,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * - an OAuth-only account has a session created in the last 5 minutes.
  * Without a session, the checks stop and the endpoint answers its own 401.
  */
-export async function checkAccountDeletion(ctx: GenericEndpointContext, body: unknown) {
-  const fields = isRecord(body) ? body : {};
+export async function checkAccountDeletion(
+  ctx: GenericEndpointContext,
+  fields: Record<string, unknown>,
+) {
   if (fields.token !== undefined) {
     throw APIError.from('BAD_REQUEST', BASE_ERROR_CODES.INVALID_TOKEN);
   }
   if (fields.confirm !== true) {
-    refuse(deleteConfirmationRequired, 'Confirm the deletion with "confirm": true.');
+    refuse('DELETE_CONFIRMATION_REQUIRED', 'Confirm the deletion with "confirm": true.');
   }
   const session = await getSessionFromCtx(ctx);
   if (session === null) return;
@@ -47,13 +41,16 @@ export async function checkAccountDeletion(ctx: GenericEndpointContext, body: un
   const accounts = await ctx.context.internalAdapter.findAccounts(session.user.id);
   if (accounts.some((account) => account.providerId === 'credential')) {
     if (typeof fields.password !== 'string' || fields.password === '') {
-      refuse(passwordRequired, 'The current password is required.');
+      refuse('PASSWORD_REQUIRED', 'The current password is required.');
     }
     return;
   }
   const age = Date.now() - new Date(session.session.createdAt).getTime();
   if (age >= oauthReauthenticationWindowMs) {
-    refuse(reauthenticationRequired, 'Sign in again with the provider, then delete the account.');
+    refuse(
+      'REAUTHENTICATION_REQUIRED',
+      'Sign in again with the provider, then delete the account.',
+    );
   }
 }
 

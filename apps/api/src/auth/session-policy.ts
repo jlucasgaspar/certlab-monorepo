@@ -95,7 +95,7 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
       body = { ...body, rememberMe: true };
     }
     // D6: confirmation and re-authentication before the endpoint deletes anything.
-    if (ctx.path === deleteUserPath) await checkAccountDeletion(ctx, body);
+    if (ctx.path === deleteUserPath) await checkAccountDeletion(ctx, isRecord(body) ? body : {});
     // The sign-out endpoint logs a failed delete and still answers success, clearing the cookie.
     // The session row is deleted here first, once the body passes the schema of the endpoint (an
     // invalid one gets its 400 and keeps the session). A failure is logged through the library
