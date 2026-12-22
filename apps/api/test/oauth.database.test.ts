@@ -12,6 +12,7 @@ import {
   testSocialCredentials,
   trustedOrigin,
   untrustedOrigin,
+  signUpConfirmed,
 } from './helpers/auth-harness';
 import { withConsumptionBarrier } from './helpers/consumption-barrier';
 import { captureLogs } from './helpers/log-capture';
@@ -78,6 +79,7 @@ function profile(email: string, overrides: Partial<ProviderProfile> = {}): Provi
 describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %s', (provider) => {
   let logs: ReturnType<typeof captureLogs>;
   let app: ReturnType<typeof createAuthApp>['app'];
+  let mail: ReturnType<typeof createAuthApp>['email'];
   let providers: ReturnType<typeof simulateProviders>;
 
   beforeAll(async () => {
@@ -91,7 +93,7 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
 
   beforeEach(() => {
     logs = captureLogs();
-    ({ app } = createAuthApp(database, { logger: logs.logger }));
+    ({ app, email: mail } = createAuthApp(database, { logger: logs.logger }));
     providers = simulateProviders();
   });
 
@@ -353,11 +355,11 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
       async (emailVerified) => {
         const email = `existing-${provider}-${String(emailVerified)}@example.test`;
         const { token } = await issueInvite(database.pool, email);
-        const signUp = await call(app, 'POST', '/auth/sign-up/email', {
-          body: { name: 'Tester', email, password },
-          invite: token,
-        });
-        expect(signUp.status).toBe(200);
+        await signUpConfirmed(
+          { app, email: mail },
+          { name: 'Tester', email, password },
+          { invite: token },
+        );
         const second = await issueInvite(database.pool, email);
 
         const response = await signIn(profile(email, { emailVerified }), { invite: second.token });

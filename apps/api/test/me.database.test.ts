@@ -14,6 +14,7 @@ import {
   sessionCookie,
   sessionCookieName,
   testSettings,
+  signUpConfirmed,
 } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
 import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
@@ -56,17 +57,17 @@ describe.skipIf(!runDatabaseTests)('GET /v1/me on real sessions', () => {
   /** Signs up a new invited user; returns the session cookie and the user id. */
   async function signUp(email: string) {
     const { token } = await issueInvite(database.pool, email);
-    const response = await call(harness.app, 'POST', '/auth/sign-up/email', {
-      body: { name: 'Tester', email, password },
-      invite: token,
-    });
-    expect(response.status).toBe(200);
+    const cookie = await signUpConfirmed(
+      harness,
+      { name: 'Tester', email, password },
+      { invite: token },
+    );
     const { rows } = await database.pool.query<{ id: string }>(
       'SELECT id FROM "user" WHERE email = $1',
       [email],
     );
     return {
-      cookie: defined(sessionCookie(response), 'a session cookie'),
+      cookie,
       userId: defined(rows[0]?.id, 'the user id'),
     };
   }

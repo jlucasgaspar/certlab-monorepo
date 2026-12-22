@@ -9,6 +9,7 @@ import {
   migrateTestDatabase,
   sessionCookie,
   sessionCookieName,
+  signUpConfirmed,
 } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
 import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
@@ -45,19 +46,19 @@ describe.skipIf(!runDatabaseTests)('account deletion', () => {
   });
 
   /** Signs up an invited user with a password; returns its session cookie and id. */
-  async function signUp(email: string, app = harness.app) {
+  async function signUp(email: string, subject: Pick<typeof harness, 'app' | 'email'> = harness) {
     const { token } = await issueInvite(database.pool, email);
-    const response = await call(app, 'POST', '/auth/sign-up/email', {
-      body: { name: 'Tester', email, password },
-      invite: token,
-    });
-    expect(response.status).toBe(200);
+    const cookie = await signUpConfirmed(
+      subject,
+      { name: 'Tester', email, password },
+      { invite: token },
+    );
     const { rows } = await database.pool.query<{ id: string }>(
       'SELECT id FROM "user" WHERE email = $1',
       [email],
     );
     return {
-      cookie: defined(sessionCookie(response), 'a session cookie'),
+      cookie,
       userId: defined(rows[0]?.id, 'the user id'),
     };
   }
@@ -273,12 +274,13 @@ describe.skipIf(!runDatabaseTests)('account deletion', () => {
 
     /** Fails the user delete, after the verification cleanup ran in the same transaction. */
     async function failAfterCleanup(transaction?: false) {
-      const app =
+      const subject =
         transaction === undefined
-          ? harness.app
-          : createAuthApp(database, { logger: logs.logger, transaction }).app;
+          ? harness
+          : createAuthApp(database, { logger: logs.logger, transaction });
+      const { app } = subject;
       const email = `delete-after-cleanup-${String(transaction)}@example.test`;
-      const { cookie, userId } = await signUp(email, app);
+      const { cookie, userId } = await signUp(email, subject);
       await pendingReset(userId);
       await withTrigger(
         `CREATE TRIGGER test_fail_delete BEFORE DELETE ON "user"

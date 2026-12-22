@@ -14,7 +14,7 @@ import type { SessionReader } from '../../src/auth/session';
 import type { AuthSettings } from '../../src/auth/settings';
 import type { SocialCredentials } from '../../src/auth/social-providers';
 import { runtimeDatabaseOn } from '../../src/db/runtime-database';
-import { createMemoryTransport } from '../../src/email/transport';
+import { createMemoryTransport, type EmailMessage } from '../../src/email/transport';
 import type { Logger } from '../../src/observability/logger';
 import type { TestDatabase } from './test-database';
 
@@ -162,4 +162,45 @@ export function setsCacheCookie(headers: Headers): boolean {
   return headers
     .getSetCookie()
     .some((value) => /(?:^|\.)session_data(?:\.\d+)?$/.test(value.split('=')[0]?.trim() ?? ''));
+}
+
+/**
+ * The confirmation link of the last email sent to `to` (LAB-74), as a path under the test API
+ * origin for `call`.
+ */
+export function confirmationPathOf(sent: readonly EmailMessage[], to: string): string {
+  const message = defined(
+    sent.findLast((each) => each.to === to),
+    `an email to ${to}`,
+  );
+  const link = defined(
+    /https:\/\/\S+\/verify-email\?\S+/.exec(message.text)?.[0],
+    'a confirmation link',
+  );
+  return link.slice(testSettings.baseURL.length);
+}
+
+/**
+ * A password sign-up as a person completes it (docs/auth-contract.md, "Email verification"): sign
+ * up, follow the confirmation link, then sign in. Returns the session cookie of the sign-in.
+ */
+export async function signUpConfirmed(
+  harness: { app: ReturnType<typeof createApp>; email: { sent: readonly EmailMessage[] } },
+  body: { name: string; email: string; password: string },
+  options: { invite?: string } = {},
+): Promise<string> {
+  const signUp = await call(harness.app, 'POST', '/auth/sign-up/email', { body, ...options });
+  if (signUp.status !== 200) throw new Error(`Sign-up answered ${String(signUp.status)}.`);
+  const confirmed = await call(
+    harness.app,
+    'GET',
+    confirmationPathOf(harness.email.sent, body.email),
+  );
+  if (confirmed.status !== 302)
+    throw new Error(`Confirmation answered ${String(confirmed.status)}.`);
+  const signIn = await call(harness.app, 'POST', '/auth/sign-in/email', {
+    body: { email: body.email, password: body.password },
+  });
+  if (signIn.status !== 200) throw new Error(`Sign-in answered ${String(signIn.status)}.`);
+  return defined(sessionCookie(signIn), 'a session cookie');
 }

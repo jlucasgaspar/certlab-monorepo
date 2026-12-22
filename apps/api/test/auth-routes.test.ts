@@ -430,6 +430,7 @@ describe('the rate-limit policy', () => {
       '/delete-user': { window: 600, max: 3 },
       '/sign-in/social': { window: 60, max: 10 },
       '/callback/*': { window: 60, max: 10 },
+      '/send-verification-email': { window: 900, max: 3 },
     });
   });
 
