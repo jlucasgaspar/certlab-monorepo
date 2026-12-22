@@ -28,6 +28,7 @@ let database: TestDatabase;
 
 describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', () => {
   let harness: ReturnType<typeof createAuthApp>;
+  let logs: ReturnType<typeof captureLogs>;
 
   beforeAll(async () => {
     database = await createTestDatabase();
@@ -39,7 +40,8 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
   });
 
   beforeEach(() => {
-    harness = createAuthApp(database, { logger: captureLogs().logger });
+    logs = captureLogs();
+    harness = createAuthApp(database, { logger: logs.logger });
   });
 
   afterEach(() => {
@@ -130,6 +132,24 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
     expect(sessionCookie(again)).toBeUndefined();
   });
 
+  it('confirms once when the same link is opened twice at the same time, without a session', async () => {
+    // Eight pairs: the first opens of a fresh app can run one after the other, the later ones race.
+    for (const pair of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) {
+      const email = `parallel-${pair}@example.test`;
+      await signUp(email);
+      const path = confirmationPathOf(harness.email.sent, email);
+
+      const opens = await Promise.all([
+        call(harness.app, 'GET', path),
+        call(harness.app, 'GET', path),
+      ]);
+
+      expect(opens.map((open) => redirectOf(open).error).sort()).toEqual(['INVALID_TOKEN', null]);
+      expect(opens.map(sessionCookie)).toEqual([undefined, undefined]);
+      expect(await verified(email)).toEqual([true]);
+    }
+  });
+
   it('refuses an invalid link and an expired one, and the email stays unconfirmed', async () => {
     const email = 'expired@example.test';
     await signUp(email);
@@ -138,6 +158,11 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
 
     const invalid = await call(harness.app, 'GET', forged);
     expect(redirectOf(invalid)).toEqual({ target: signInPage, error: 'INVALID_TOKEN' });
+    // The real payload under a wrong signature confirms nothing either.
+    const resigned = path.replace(/(token=[^.&]+\.[^.&]+\.)[^&]+/, '$1sentinel-signature');
+    const unsigned = await call(harness.app, 'GET', resigned);
+    expect(redirectOf(unsigned)).toEqual({ target: signInPage, error: 'INVALID_TOKEN' });
+    expect(await verified(email)).toEqual([false]);
 
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 61 * 60 * 1000);
@@ -248,6 +273,38 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
       ]);
       expect(emailsTo('resend-unknown@example.test')).toEqual([]);
       expect(emailsTo(email)).toHaveLength(1);
+    });
+
+    it('answers a failed send as a sent one, and a later resend recovers the email', async () => {
+      const email = 'resend-failure@example.test';
+      await signUp(email);
+      const ip = uniqueClientIp();
+      const send = vi
+        .spyOn(harness.email, 'send')
+        .mockRejectedValueOnce(new EmailSendError('MessageRejected'));
+
+      const failed = await resend(email, ip);
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(failed.status).toBe(200);
+      expect(await failed.json()).toEqual({ status: true });
+      expect(sessionCookie(failed)).toBeUndefined();
+      expect(await verified(email)).toEqual([false]);
+      expect(logs.lines()).toContainEqual(
+        expect.objectContaining({
+          source: 'better-auth',
+          errorType: 'EmailSendError',
+          causeType: 'MessageRejected',
+        }),
+      );
+      expect(logs.raw()).not.toContain(email);
+
+      expect((await resend(email, ip)).status).toBe(200);
+      await confirm(email);
+      expect(await verified(email)).toEqual([true]);
+      // The failed send counts in the limit: the third resend is the last one of the window.
+      expect((await resend(email, ip)).status).toBe(200);
+      expect((await resend(email, ip)).status).toBe(429);
     });
 
     it('stops at the limit of 3 per IP in 15 minutes', async () => {

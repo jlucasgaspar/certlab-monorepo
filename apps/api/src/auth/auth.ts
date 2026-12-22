@@ -120,7 +120,7 @@ export function createAuth({
     // 1 hour, sent on sign-up and on `POST /send-verification-email`, never on sign-in. It does not
     // sign the person in: they sign in with email and password afterwards.
     emailVerification: {
-      sendVerificationEmail: verificationEmailSender(email, emailFontBase(settings)),
+      sendVerificationEmail: verificationEmailSender(email, emailFontBase(settings), log),
       sendOnSignUp: true,
       sendOnSignIn: false,
       autoSignInAfterVerification: false,

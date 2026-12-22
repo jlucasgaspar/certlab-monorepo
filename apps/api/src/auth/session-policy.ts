@@ -137,8 +137,8 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
     ) {
       body = { ...body, callbackURL: `${webOrigin}${signInPagePath}` };
     }
-    // A confirmation link works once: the destination passes the origin rules, then a link of an
-    // already verified email is refused.
+    // A confirmation link works once: the destination passes the origin rules, then only the open
+    // that moves the account from pending to confirmed succeeds.
     if (ctx.path === verifyEmailPath && isRecord(query)) {
       checkedDestinations(query, trustedOrigins);
       await checkEmailVerification(ctx, query);
