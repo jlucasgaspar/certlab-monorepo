@@ -115,12 +115,12 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     return defined(/\/reset-password\/([^?]+)\?/.exec(link)?.[1], 'the token of the link');
   }
 
-  /** The link and the token of the only email sent to the address. */
   /** The reset emails sent so far, without the confirmation emails of the sign-ups (LAB-74). */
   function resetEmails(sent = harness.email.sent) {
     return sent.filter((message) => message.text.includes('/reset-password/'));
   }
 
+  /** The link and the token of the only reset email sent to the address. */
   function emailedLink(email: string, sent = harness.email.sent) {
     // The confirmation email of the sign-up goes to the same address first (LAB-74).
     const messages = resetEmails(sent).filter((message) => message.to === email);

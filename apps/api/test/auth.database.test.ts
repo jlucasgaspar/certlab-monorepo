@@ -582,25 +582,20 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
           body: { email, password, ...option },
         });
 
-        for (const response of [signedIn]) {
-          expect(response.status).toBe(200);
-          // A persistent cookie of 7 days, and no `dont_remember` cookie that stops the refresh.
-          expect(
-            response.headers
-              .getSetCookie()
-              .find((value) => value.startsWith(`${sessionCookieName}=`)),
-          ).toMatch(/; Max-Age=604800;/);
-          expect(
-            response.headers
-              .getSetCookie()
-              .some((value) => (value.split('=')[0] ?? '').includes('dont_remember')),
-          ).toBe(false);
-        }
+        expect(signedIn.status).toBe(200);
+        // A persistent cookie of 7 days, and no `dont_remember` cookie that stops the refresh.
+        const cookies = signedIn.headers.getSetCookie();
+        expect(cookies.find((value) => value.startsWith(`${sessionCookieName}=`))).toMatch(
+          /; Max-Age=604800;/,
+        );
+        expect(cookies.some((value) => (value.split('=')[0] ?? '').includes('dont_remember'))).toBe(
+          false,
+        );
         const rows = await sessionRows(email);
         expect(rows).toHaveLength(1);
-        for (const row of rows) {
-          expect(row.expires_at.getTime() - Date.now()).toBeGreaterThan(7 * day - 60_000);
-        }
+        expect(
+          defined(rows[0], 'the session row').expires_at.getTime() - Date.now(),
+        ).toBeGreaterThan(7 * day - 60_000);
 
         // Used two days after the last refresh, the session slides to 7 days from now.
         const cookie = defined(sessionCookie(signedIn), 'a session cookie');

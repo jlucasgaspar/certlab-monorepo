@@ -1,5 +1,6 @@
 import type { GenericEndpointContext } from '@better-auth/core';
 import { BASE_ERROR_CODES } from '@better-auth/core/error';
+import { appendQueryParams } from '@better-auth/core/utils/url';
 import { APIError } from 'better-auth/api';
 
 import type { EmailTransport } from '../email/transport';
@@ -7,10 +8,7 @@ import { renderVerifyEmail } from '../email/verify-email';
 import { negotiateLanguage } from '../http/language';
 
 // Email verification of a password sign-up (docs/auth-contract.md, "Email verification", decision
-// D3 as revised on 2026-12-22, LAB-74). Better Auth 1.7.30 signs a stateless token (a JWT that
-// holds the email and the user id) valid for `expiresIn`, and accepts it again after the email is
-// verified. The check below makes a link single use: once the email is verified, every link of
-// that email is refused.
+// D3 as revised on 2026-12-22, LAB-74).
 
 export const verifyEmailPath = '/verify-email';
 
@@ -35,9 +33,7 @@ function emailOfToken(token: string): string | undefined {
   try {
     const value: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (typeof value !== 'object' || value === null) return undefined;
-    const { email, updateTo } = value as { email?: unknown; updateTo?: unknown };
-    // Change-email tokens are not issued: `/change-email` is not in the route matrix.
-    if (updateTo !== undefined) return undefined;
+    const { email } = value as { email?: unknown };
     return typeof email === 'string' ? email : undefined;
   } catch {
     return undefined;
@@ -46,24 +42,25 @@ function emailOfToken(token: string): string | undefined {
 
 /**
  * The check of `GET /verify-email`, run by the `hooks.before` middleware before the endpoint, once
- * the return destination passed the origin rules: a token whose email is already verified answers
- * `INVALID_TOKEN`, as the library answers an invalid one (a redirect to `callbackURL` with
- * `error=INVALID_TOKEN`, or 401). An unknown, expired or forged token is left to the endpoint.
+ * the return destination passed the origin rules. Better Auth 1.7.30 signs a stateless token (a JWT
+ * with the email and the user id) and accepts it again after the email is verified, so this check
+ * makes a link single use: a token whose email is already verified answers `INVALID_TOKEN`, as the
+ * library answers an invalid one (a redirect to `callbackURL` with `error=INVALID_TOKEN`, or 401).
+ * An unknown, expired or forged token is left to the endpoint.
  */
 export async function checkEmailVerification(
   ctx: GenericEndpointContext,
   query: Record<string, unknown>,
 ) {
   const { token, callbackURL } = query;
-  if (typeof token !== 'string' || token === '') return;
+  if (typeof token !== 'string') return;
   const email = emailOfToken(token);
   if (email === undefined) return;
   const found = await ctx.context.internalAdapter.findUserByEmail(email);
   if (found?.user.emailVerified !== true) return;
   if (typeof callbackURL === 'string' && callbackURL !== '') {
-    const url = new URL(callbackURL, ctx.context.baseURL);
-    url.searchParams.set('error', BASE_ERROR_CODES.INVALID_TOKEN.code);
-    throw ctx.redirect(URL.canParse(callbackURL) ? url.href : `${url.pathname}${url.search}`);
+    const params = new URLSearchParams({ error: BASE_ERROR_CODES.INVALID_TOKEN.code });
+    throw ctx.redirect(appendQueryParams(callbackURL, params));
   }
   throw APIError.from('UNAUTHORIZED', BASE_ERROR_CODES.INVALID_TOKEN);
 }

@@ -106,7 +106,7 @@ The Lambda entry point does not serve them. The 404 documented on `GET /health` 
 
 ## Authentication
 
-[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `deletion.ts` (confirmation, re-authentication and cleanup of account deletion), `password-reset.ts` (the reset rules of D5 and its email, LAB-58), `settings.ts` and `runtime.ts` (startup).
+[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `deletion.ts` (confirmation, re-authentication and cleanup of account deletion), `password-reset.ts` (the reset rules of D5 and its email, LAB-58), `email-verification.ts` (the single-use confirmation link of D3 and its email, LAB-74), `settings.ts` and `runtime.ts` (startup).
 
 ### Routes and responses
 
@@ -122,7 +122,7 @@ The mount is an explicit allowlist. Only these rows reach Better Auth; any other
 | `GET /auth/reset-password/:token` | `302` to `callbackURL?token=<token>` | `302` to `callbackURL?error=INVALID_TOKEN` (unknown or expired token), `403 INVALID_CALLBACK_URL` |
 | `POST /auth/reset-password` | `200`, `{ status: true }`, revokes every session | `400 INVALID_TOKEN` (unknown, expired or used token, or an account without a password), `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG` |
 | `GET /auth/verify-email` | `302` to `callbackURL` (the sign-in page by default), no session; the email is confirmed | `302` to `callbackURL?error=INVALID_TOKEN` (used, invalid or forged token) or `?error=TOKEN_EXPIRED` (over 1 hour), `403 INVALID_CALLBACK_URL` |
-| `POST /auth/send-verification-email` | `200`, `{ status: true }`, the same for any address; emails a new link only to a pending account | `429 rate_limited` (3 per IP in 15 minutes), `400 VALIDATION_ERROR` |
+| `POST /auth/send-verification-email` | `200`, `{ status: true }`, the same for any address; emails a new link only to a pending account | `429 rate_limited`, `400 VALIDATION_ERROR` |
 
 - These responses are Better Auth's and are not in the Certlab OpenAPI document. Their `message` is always English and ignores `Accept-Language`; clients map the stable upper-case `code` to their own translation keys. The application responses of `/auth/*` (its `404` and a `500` from an exception that escapes the handler) use the shared envelope and localization ([Errors](#errors)).
 - A failure that Better Auth handles itself, such as a database error, answers `500` with an empty body.

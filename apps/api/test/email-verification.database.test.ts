@@ -14,6 +14,7 @@ import {
   uniqueClientIp,
 } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
+import { redirectOf } from './helpers/oauth-provider';
 import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
 
 // Email verification of a password sign-up (docs/auth-contract.md, "Email verification", LAB-74)
@@ -55,23 +56,26 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
 
   const emailsTo = (email: string) => harness.email.sent.filter((m) => m.to === email);
 
-  async function signUp(email: string, extra: Record<string, unknown> = {}) {
+  async function signUp(
+    email: string,
+    extra: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
+  ) {
     // The invite admission of stage still runs (LAB-64 decides whether stage keeps it).
     const { token } = await issueInvite(database.pool, email);
     return await call(harness.app, 'POST', '/auth/sign-up/email', {
       body: { name: 'Tester', email, password, ...extra },
       invite: token,
+      headers,
     });
   }
 
   const signIn = (email: string) =>
     call(harness.app, 'POST', '/auth/sign-in/email', { body: { email, password } });
 
-  /** Where a redirect points, with its `error` code. */
-  function redirectOf(response: Response) {
-    const url = new URL(response.headers.get('Location') ?? '', trustedOrigin);
-    return { target: `${url.origin}${url.pathname}`, error: url.searchParams.get('error') };
-  }
+  /** Opens the last confirmation link sent to the address. */
+  const confirm = (email: string) =>
+    call(harness.app, 'GET', confirmationPathOf(harness.email.sent, email));
 
   it('sends the link on sign-up and opens no session until the email is confirmed', async () => {
     const email = 'pending@example.test';
@@ -98,7 +102,7 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
     const email = 'confirm@example.test';
     await signUp(email);
 
-    const confirmed = await call(harness.app, 'GET', confirmationPathOf(harness.email.sent, email));
+    const confirmed = await confirm(email);
 
     expect(confirmed.status).toBe(302);
     expect(redirectOf(confirmed)).toEqual({ target: signInPage, error: null });
@@ -150,7 +154,7 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
     await signUp('first@example.test');
     await signUp('second@example.test');
 
-    await call(harness.app, 'GET', confirmationPathOf(harness.email.sent, 'first@example.test'));
+    await confirm('first@example.test');
 
     expect(await verified('first@example.test')).toEqual([true]);
     expect(await verified('second@example.test')).toEqual([false]);
@@ -182,13 +186,8 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
 
   it('writes the email in the language of the request', async () => {
     const email = 'language@example.test';
-    const { token } = await issueInvite(database.pool, email);
 
-    await call(harness.app, 'POST', '/auth/sign-up/email', {
-      body: { name: 'Tester', email, password },
-      invite: token,
-      headers: { 'Accept-Language': 'pt-BR,pt;q=0.9' },
-    });
+    await signUp(email, {}, { 'Accept-Language': 'pt-BR,pt;q=0.9' });
 
     expect(emailsTo(email).map((m) => m.subject)).toEqual(['Confirme seu e-mail na CertLab']);
   });
@@ -210,7 +209,7 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
       body: { email },
     });
     expect(resent.status).toBe(200);
-    await call(harness.app, 'GET', confirmationPathOf(harness.email.sent, email));
+    await confirm(email);
     expect(await verified(email)).toEqual([true]);
   });
 
@@ -227,11 +226,7 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ status: true });
       expect(emailsTo(email)).toHaveLength(2);
-      const confirmed = await call(
-        harness.app,
-        'GET',
-        confirmationPathOf(harness.email.sent, email),
-      );
+      const confirmed = await confirm(email);
       expect(redirectOf(confirmed)).toEqual({ target: signInPage, error: null });
       expect(await verified(email)).toEqual([true]);
     });
@@ -239,15 +234,18 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
     it('answers an unknown and a confirmed email as a pending one, and sends nothing', async () => {
       const email = 'resend-confirmed@example.test';
       await signUp(email);
-      await call(harness.app, 'GET', confirmationPathOf(harness.email.sent, email));
+      await confirm(email);
 
-      const unknown = await resend('resend-unknown@example.test');
-      const confirmed = await resend(email);
+      const [unknown, confirmed] = await Promise.all([
+        resend('resend-unknown@example.test'),
+        resend(email),
+      ]);
 
-      for (const response of [unknown, confirmed]) {
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ status: true });
-      }
+      expect([unknown.status, confirmed.status]).toEqual([200, 200]);
+      expect([await unknown.json(), await confirmed.json()]).toEqual([
+        { status: true },
+        { status: true },
+      ]);
       expect(emailsTo('resend-unknown@example.test')).toEqual([]);
       expect(emailsTo(email)).toHaveLength(1);
     });
@@ -257,13 +255,13 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
       await signUp(email);
       const ip = uniqueClientIp();
 
-      const statuses = [];
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        statuses.push((await resend(email, ip)).status);
+      const accepted = [];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        accepted.push((await resend(email, ip)).status);
       }
       const refused = await resend(email, ip);
 
-      expect(statuses).toEqual([200, 200, 200, 429]);
+      expect(accepted).toEqual([200, 200, 200]);
       expect(refused.status).toBe(429);
       expect(refused.headers.get('Retry-After')).not.toBeNull();
       // The sign-up email and three resends; nothing after the limit.

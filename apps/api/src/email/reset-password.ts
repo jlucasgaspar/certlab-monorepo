@@ -1,30 +1,16 @@
 import type { SupportedLanguage } from '../http/language';
-import { escapeHtml, renderEmailLayout } from './layout';
+import {
+  type LinkEmail,
+  type LinkEmailCopy,
+  type LinkEmailOptions,
+  renderLinkEmail,
+} from './layout';
 
 // The password reset email (docs/auth-contract.md, "Password reset"), with the copy that the
 // maintainer approved on 2026-12-21 (LAB-58, `reset-password.json` of the design system email
 // kit). The button and the fallback link carry the same single-use link.
 
-interface ResetPasswordCopy {
-  subject: string;
-  preheader: string;
-  eyebrow: string;
-  title: string;
-  intro: string;
-  ctaLabel: string;
-  /** HTML. */
-  details: string;
-  detailsText: string;
-  afterNote: string;
-  fallbackLabel: string;
-  /** HTML. */
-  notice: string;
-  noticeText: string;
-  footer: string;
-  signoff: string;
-}
-
-const copy: Record<SupportedLanguage, ResetPasswordCopy> = {
+const copy: Record<SupportedLanguage, LinkEmailCopy> = {
   'pt-BR': {
     subject: 'Redefina sua senha da CertLab',
     preheader: 'O link vale por 1 hora e só funciona uma vez.',
@@ -69,52 +55,10 @@ const copy: Record<SupportedLanguage, ResetPasswordCopy> = {
   },
 };
 
-export interface ResetPasswordEmail {
-  subject: string;
-  html: string;
-  text: string;
-}
-
-export interface ResetPasswordEmailOptions {
-  language: SupportedLanguage;
-  /** The reset link, `<baseURL>/reset-password/<token>?callbackURL=<redirectTo>`. */
-  url: string;
-  /** Where the woff2 files of the fonts are, without a trailing slash. */
-  fontBase: string;
-}
-
-/** The subject and both parts of the reset email, in the given language. */
-export function renderResetPasswordEmail({
-  language,
-  url,
-  fontBase,
-}: ResetPasswordEmailOptions): ResetPasswordEmail {
-  const c = copy[language];
-  const link = escapeHtml(url);
-  const html = renderEmailLayout({
-    ...c,
-    lang: language,
-    ctaUrl: link,
-    fallbackUrl: link,
-    fontBase: escapeHtml(fontBase),
-  });
-  const text = [
-    c.title.toUpperCase(),
-    '',
-    c.intro,
-    '',
-    `${c.ctaLabel}: ${url}`,
-    '',
-    c.detailsText,
-    '',
-    c.afterNote,
-    '',
-    c.noticeText,
-    '',
-    c.signoff,
-    '--',
-    c.footer,
-    '',
-  ].join('\n');
-  return { subject: c.subject, html, text };
+/**
+ * The subject and both parts of the reset email, in the given language. The link is
+ * `<baseURL>/reset-password/<token>?callbackURL=<redirectTo>`.
+ */
+export function renderResetPasswordEmail(options: LinkEmailOptions): LinkEmail {
+  return renderLinkEmail(copy, options);
 }
