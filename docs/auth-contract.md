@@ -232,7 +232,7 @@ Decision D1. Each provider uses the redirect flow of Better Auth and ends in the
 - **Unverified address.** A new user is refused with `SIGN_UP_NOT_ALLOWED`. An address the list cannot confirm counts as unverified: when `GET /user/emails` fails, a public address is used but never verified.
 - **No address.** With no public address and an empty or unavailable list, the callback answers `email_not_found` and creates nothing.
 
-**Failures** redirect to the `errorCallbackURL` of the start, or to the error page of [Origins](#origins), with the code in `error`. No user, account or session is created, and an invite stays unconsumed.
+**Failures** redirect to the `errorCallbackURL` of the start, or to the error page of [Origins](#origins), with the code in `error`. A failure before the user transaction commits creates no user, account or session, and leaves an invite unconsumed. A failure of the session creation after that commit keeps the user, the account and the consumed invite.
 
 | `error` | When |
 |---|---|

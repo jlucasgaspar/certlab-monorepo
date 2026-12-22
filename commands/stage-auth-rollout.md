@@ -70,7 +70,7 @@ During and after the exposure:
 
 ## Roll back
 
-- **Code.** Revert only the runtime code of the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay applied, so their SQL files, snapshots and journal entries stay on `main` ([Roll back](../docs/stage-api-deploy.md#roll-back)).
+- **Code.** Revert only the runtime code of the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay applied, so their SQL files, snapshots and journal entries stay on `main` ([Roll back](../docs/stage-api-deploy.md#roll-back)). Reverting a provider's OAuth code leaves the accounts created with that provider with no way to sign in, since they have no password: after such a rollback, check a sign-in with that provider, and restore a runtime that has it before those accounts need to sign in again.
 - **Exposure: turn auth off, do not revert.** Reverting the exposure pull request plans the deletion of the routes; the plan guard blocks it, and the routes keep reaching the deployed auth code.
   - The fast path is the Terraform environment variable `AUTH_ENABLED`. At cold start it decides whether the app mounts `/auth/*`, registers `/v1/me` and installs the CORS middleware of those paths ([CORS](../docs/auth-contract.md#cors)), so no preflight answers `204` when it is `false`.
   - A pull request that sets it to `false` is an in-place update that the guard allows. It replaces the execution environments, and the Lambda then answers every exposed route with the application 404. The exposure pull request tests both values first, including an `OPTIONS` preflight that answers 404 with `false`.
