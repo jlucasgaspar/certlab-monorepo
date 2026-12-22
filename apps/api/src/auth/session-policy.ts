@@ -80,6 +80,10 @@ class SessionRevocationError extends Error {
 export function createSessionPolicy(trustedOrigins: readonly string[]) {
   return createAuthMiddleware(async (ctx) => {
     const received: unknown = ctx.body;
+    // Admission in stage: the OAuth state never keeps client data. `additionalData` is not used, and
+    // an invite sent there would be stored with the state. It is deleted from the received body,
+    // because Better Auth merges a body returned by a hook with the received one.
+    if (ctx.path === '/sign-in/social' && isRecord(received)) delete received.additionalData;
     const query: unknown = ctx.query;
     let body = received;
     // On mutations, as the check of the library.

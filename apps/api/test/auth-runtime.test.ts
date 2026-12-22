@@ -28,7 +28,12 @@ const enabledEnv = {
 
 const databaseUrl = 'postgres://app:sentinel-db-password@127.0.0.1:5432/certlab';
 
-const secrets: Record<string, string> = { AUTH_SECRET: testSecret, DATABASE_URL: databaseUrl };
+const secrets: Record<string, string> = {
+  AUTH_SECRET: testSecret,
+  DATABASE_URL: databaseUrl,
+  GOOGLE_CLIENT_ID: 'sentinel-google-client-id',
+  GOOGLE_CLIENT_SECRET: 'sentinel-google-client-secret',
+};
 const reader = (values: Record<string, string | undefined> = secrets): SecretReader =>
   vi.fn((setting: string) => Promise.resolve(values[setting]));
 
@@ -161,10 +166,22 @@ describe('loadAuth', () => {
       secrets,
       'AUTH_TRUSTED_ORIGINS',
     ],
-    ['a missing secret', enabledEnv, { DATABASE_URL: databaseUrl }, 'AUTH_SECRET'],
+    ['a missing secret', enabledEnv, { ...secrets, AUTH_SECRET: undefined }, 'AUTH_SECRET'],
     ['an empty secret', enabledEnv, { ...secrets, AUTH_SECRET: '' }, 'AUTH_SECRET'],
     ['a short secret', enabledEnv, { ...secrets, AUTH_SECRET: 'short-sentinel' }, 'AUTH_SECRET'],
-    ['a missing database URL', enabledEnv, { AUTH_SECRET: testSecret }, 'DATABASE_URL'],
+    ['a missing database URL', enabledEnv, { ...secrets, DATABASE_URL: undefined }, 'DATABASE_URL'],
+    [
+      'a missing Google client ID',
+      enabledEnv,
+      { ...secrets, GOOGLE_CLIENT_ID: undefined },
+      'GOOGLE_CLIENT_ID',
+    ],
+    [
+      'an empty Google client secret',
+      enabledEnv,
+      { ...secrets, GOOGLE_CLIENT_SECRET: '' },
+      'GOOGLE_CLIENT_SECRET',
+    ],
     [
       'an invalid database URL',
       enabledEnv,

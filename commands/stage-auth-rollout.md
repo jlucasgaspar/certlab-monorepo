@@ -59,7 +59,7 @@ Before the tickets that need them:
 1. Create the Neon roles and the two database parameters, verify them, then replace the owner credentials.
 2. Generate the auth secret and store it as `/certlab/stage/auth/secret`.
 3. Create the SES domain identity, add its DKIM records on Cloudflare, and verify the test recipients ([stage auth email](stage-auth-email.md)).
-4. Register the Google and GitHub stage OAuth apps with the callbacks of [Credentials per consumer](../docs/auth-contract.md#credentials-per-consumer), and store their IDs and secrets in SSM.
+4. Register the Google and GitHub stage OAuth apps and store their IDs and secrets in SSM ([stage OAuth apps](stage-oauth-apps.md)).
 5. Apply in the console each reviewed widening of the execution role (SSM reads, SES send) and of the CI role (migration parameter), before the merge whose plan needs it.
 
 During and after the exposure:
@@ -70,7 +70,7 @@ During and after the exposure:
 
 ## Roll back
 
-- **Code.** Revert only the runtime code of the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay applied, so their SQL files, snapshots and journal entries stay on `main` ([Roll back](../docs/stage-api-deploy.md#roll-back)).
+- **Code.** Revert only the runtime code of the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay applied, so their SQL files, snapshots and journal entries stay on `main` ([Roll back](../docs/stage-api-deploy.md#roll-back)). Reverting a provider's OAuth code leaves the accounts created with that provider with no way to sign in, since they have no password: after such a rollback, check a sign-in with that provider, and restore a runtime that has it before those accounts need to sign in again.
 - **Exposure: turn auth off, do not revert.** Reverting the exposure pull request plans the deletion of the routes; the plan guard blocks it, and the routes keep reaching the deployed auth code.
   - The fast path is the Terraform environment variable `AUTH_ENABLED`. At cold start it decides whether the app mounts `/auth/*`, registers `/v1/me` and installs the CORS middleware of those paths ([CORS](../docs/auth-contract.md#cors)), so no preflight answers `204` when it is `false`.
   - A pull request that sets it to `false` is an in-place update that the guard allows. It replaces the execution environments, and the Lambda then answers every exposed route with the application 404. The exposure pull request tests both values first, including an `OPTIONS` preflight that answers 404 with `false`.

@@ -8,6 +8,11 @@ import { getCookies } from 'better-auth/cookies';
 
 import { sessionReader } from './session';
 import {
+  socialProviderConfig,
+  socialProviderIds,
+  type SocialCredentials,
+} from './social-providers';
+import {
   readAuthEnabled,
   readAuthSettings,
   SettingError,
@@ -41,6 +46,34 @@ async function readSecret(read: SecretReader, setting: string): Promise<string> 
   return value;
 }
 
+/**
+ * Reads several secrets at once, so the cold start waits for one round of reads, not one per
+ * secret. A failure is reported for the first setting in the given order, whatever finished first.
+ */
+async function readSecrets(read: SecretReader, settings: readonly string[]): Promise<string[]> {
+  const results = await Promise.allSettled(settings.map((setting) => readSecret(read, setting)));
+  return results.map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
+}
+
+/** The secret settings of every OAuth provider, in `socialProviderIds` order: ID, then secret. */
+const socialCredentialSettings = socialProviderIds.flatMap((id) => {
+  const { clientId, clientSecret } = socialProviderConfig[id].settings;
+  return [clientId, clientSecret];
+});
+
+/** The credentials of each provider, from the values read in `socialCredentialSettings` order. */
+function socialCredentialsOf(values: readonly string[]): SocialCredentials {
+  return Object.fromEntries(
+    socialProviderIds.map((id, index) => [
+      id,
+      { clientId: values[2 * index], clientSecret: values[2 * index + 1] },
+    ]),
+  ) as SocialCredentials;
+}
+
 /** What the app mounts for a Better Auth instance: `/auth/*` and the session check. */
 export function createAuthMount(auth: Auth, settings: AuthSettings): AuthMount {
   return {
@@ -61,7 +94,10 @@ export interface LoadedAuth {
 export interface LoadAuthOptions {
   env: Environment;
   logger: Logger;
-  /** Reads a secret by the name of its setting: `AUTH_SECRET` or `DATABASE_URL`. */
+  /**
+   * Reads a secret by the name of its setting: `AUTH_SECRET`, `DATABASE_URL` and the OAuth
+   * credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+   */
   readSecret: SecretReader;
   /**
    * Builds the email transport of the entry point: SES in the Lambda, memory locally. It may
@@ -84,11 +120,15 @@ export async function loadAuth({
     if (!readAuthEnabled(env)) return undefined;
     const settings = readAuthSettings(env);
     const email = createEmailTransport(env);
-    const authSecret = await readSecret(read, 'AUTH_SECRET');
+    const [authSecret = '', databaseUrl = '', ...socialValues] = await readSecrets(read, [
+      'AUTH_SECRET',
+      'DATABASE_URL',
+      ...socialCredentialSettings,
+    ]);
     if (authSecret.length < minimumSecretLength) throw new SettingError('AUTH_SECRET', 'invalid');
-    const databaseUrl = await readSecret(read, 'DATABASE_URL');
+    const socialCredentials = socialCredentialsOf(socialValues);
     const database = createRuntimeDatabase(databaseConnection(databaseUrl, 'DATABASE_URL'));
-    const auth = createAuth({ settings, secret: authSecret, database, logger });
+    const auth = createAuth({ settings, secret: authSecret, database, logger, socialCredentials });
 
     return {
       mount: createAuthMount(auth, settings),
