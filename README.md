@@ -91,7 +91,7 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 | [rules/](rules/CONTEXT.md) | Always-on rules: Markdown, code review, review comments, issues, PR linking |
 | [commands/](commands/CONTEXT.md) | Procedures on request: prepare a ticket, open, review and fix a PR, stage operations |
 | [AGENTS.md](AGENTS.md#where-to-find-agent-guidance) | Agent rules, commands, skills, hooks and roles |
-| [infra/README.md](infra/README.md) | Terraform layout and local commands |
+| [docs/infrastructure.md](docs/infrastructure.md) | Terraform layout and local commands |
 
 ## Project history and archived records
 

@@ -200,7 +200,7 @@ For a change that forces a replacement, a `tainted` resource or the revert of su
 - **No emergency shutdown.** A code rollback leaves the public endpoint, the invoke permission and the CI policy in place. To stop the API, the maintainer disables the workflow, waits for every running and pending run, then deletes the resources in the console, forgets them with a reviewed `removed` block and restores the previous CI policy.
 - **Removing a tag or the log retention** fails with `AccessDenied`, and the guard does not catch it: [Remove a tag or the log retention](../commands/stage-console-change.md#remove-a-tag-or-the-log-retention).
 - **Drift.** A plan that updates the federation or the execution role means the console and the code differ. Do not apply it; fix one side and plan again. The guard fails it.
-- **Redaction filter or lock.** A Terraform step whose log ends abruptly, or a run that died, can leave the native lock file: follow [infra/README.md](../infra/README.md#recovery), then read the log.
+- **Redaction filter or lock.** A Terraform step whose log ends abruptly, or a run that died, can leave the native lock file: follow [infrastructure.md](infrastructure.md#recovery), then read the log.
 
 ## HTTP contract
 

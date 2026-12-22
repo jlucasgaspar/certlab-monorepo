@@ -1,6 +1,8 @@
 # Infrastructure
 
-Terraform for Certlab. Everything in AWS is declared here, except the governance resources described in [docs/aws-organization-runbook.md](../docs/aws-organization-runbook.md). The decisions behind this layout are in [ADR-0006](../docs/adr/0006-infrastructure-aws-terraform.md), [docs/design.md](../docs/design.md) section 6 and [docs/stage-bootstrap.md](../docs/stage-bootstrap.md).
+Terraform for Certlab. Everything in AWS is declared in `infra/`, except the governance resources described in [docs/aws-organization-runbook.md](aws-organization-runbook.md). The decisions behind this layout are in [ADR-0006](adr/0006-infrastructure-aws-terraform.md), [docs/design.md](design.md) section 6 and [docs/stage-bootstrap.md](stage-bootstrap.md).
+
+File paths in this guide, such as `envs/stage/`, are relative to `infra/` ([map](../infra/CONTEXT.md)); paths under `scripts/` and `.github/` are relative to the repository root.
 
 The repository is public. It contains no account IDs, bucket names, state or credentials. Private values live in local files that Git ignores (see [Private values](#private-values)).
 
@@ -10,7 +12,7 @@ The repository is public. It contains no account IDs, bucket names, state or cre
 |---|---|
 | `modules/state-backend/` | Private, versioned, encrypted S3 bucket for Terraform state, with native lock files. |
 | `bootstrap/stage/` | Creates the stage state bucket. First applied with local state, then migrated into the bucket. |
-| `modules/github-oidc/` | GitHub Actions OIDC provider and the CI role `stage-certlab-ci-deploy`, with a least-privilege inline policy. See [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md). |
+| `modules/github-oidc/` | GitHub Actions OIDC provider and the CI role `stage-certlab-ci-deploy`, with a least-privilege inline policy. See [docs/github-oidc-runbook.md](github-oidc-runbook.md). |
 | `envs/stage/` | The stage environment. It stores state in the bucket from `bootstrap/stage` and holds the GitHub OIDC federation and the API (`api.tf`): Lambda function, log group, HTTP API with `GET /health`, and the execution role adopted by `import`. `domain.tf` holds the ACM certificate and the custom domain `api.stage.certlab.app` with its API mapping (LAB-37). |
 
 `envs/prod/` arrives in phase 3.
@@ -41,11 +43,11 @@ These files are ignored by Git. Copy each `*.example` file and replace the place
 
 The provider refuses to run when the credentials belong to another account (`allowed_account_ids`). This blocks an apply in the management account by mistake.
 
-CI does not read these files. The `Stage Terraform` workflow receives the same values from secrets of the GitHub Environment `stage` (see [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md#private-values-in-github)).
+CI does not read these files. The `Stage Terraform` workflow receives the same values from secrets of the GitHub Environment `stage` (see [docs/github-oidc-runbook.md](github-oidc-runbook.md#private-values-in-github)).
 
 ## Plan and apply the stage environment
 
-`infra/envs/stage` is planned and applied only by the `Stage Terraform` workflow (`.github/workflows/stage-terraform.yml`), through the OIDC role. It runs on every push to `main` and by manual dispatch from `main`, plans with `-out`, checks the plan with the deletion guard, and applies that same plan: always on a push, and on a dispatch only when the `apply` input is checked. The workflow builds the Lambda zip before the plan; `terraform validate` does not need it (see [docs/stage-api-deploy.md](../docs/stage-api-deploy.md#artifact-change-detection-and-rollback)). Nobody applies `envs/stage` from a laptop. The OIDC provider and the CI role are created in the console, because CI cannot create the identity it runs as; changing or recreating them is in [docs/github-oidc-runbook.md](../docs/github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator).
+`infra/envs/stage` is planned and applied only by the `Stage Terraform` workflow (`.github/workflows/stage-terraform.yml`), through the OIDC role. It runs on every push to `main` and by manual dispatch from `main`, plans with `-out`, checks the plan with the deletion guard, and applies that same plan: always on a push, and on a dispatch only when the `apply` input is checked. The workflow builds the Lambda zip before the plan; `terraform validate` does not need it (see [docs/stage-api-deploy.md](stage-api-deploy.md#artifact-change-detection-and-rollback)). Nobody applies `envs/stage` from a laptop. The OIDC provider and the CI role are created in the console, because CI cannot create the identity it runs as; changing or recreating them is in [docs/github-oidc-runbook.md](github-oidc-runbook.md#apply-a-policy-change-in-the-console-administrator).
 
 ## Bootstrap the stage state backend (maintainer, once)
 
@@ -82,7 +84,7 @@ In the bucket policy, `DenyInsecureTransport` denies every request without TLS, 
 
 ## Recovery
 
-The recovery steps below write to the state bucket, so `certlab-stage-read` cannot run them. The maintainer runs them under the temporary administrator profile exception in [docs/stage-bootstrap.md](../docs/stage-bootstrap.md), with a temporary session as `admin` and `certlab-stage-read-write` on `certlab-stage`: create a temporary profile with `aws configure sso` (the name stays private), run `aws sso login --profile <profile>`, then `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN` and `export AWS_PROFILE=<profile>` in that shell, and run the steps. Static credentials in the environment override `AWS_PROFILE`, and a leftover `AWS_PROFILE=certlab-stage-read` makes the write steps fail with `AccessDenied`. When they end, run `aws sso logout` first, then delete that profile and `unset AWS_PROFILE`, so only `certlab-stage-read` remains. Agents never run these steps. The bootstrap procedure above is not the recovery path: do not re-run it to recover state.
+The recovery steps below write to the state bucket, so `certlab-stage-read` cannot run them. The maintainer runs them under the temporary administrator profile exception in [docs/stage-bootstrap.md](stage-bootstrap.md), with a temporary session as `admin` and `certlab-stage-read-write` on `certlab-stage`: create a temporary profile with `aws configure sso` (the name stays private), run `aws sso login --profile <profile>`, then `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN` and `export AWS_PROFILE=<profile>` in that shell, and run the steps. Static credentials in the environment override `AWS_PROFILE`, and a leftover `AWS_PROFILE=certlab-stage-read` makes the write steps fail with `AccessDenied`. When they end, run `aws sso logout` first, then delete that profile and `unset AWS_PROFILE`, so only `certlab-stage-read` remains. Agents never run these steps. The bootstrap procedure above is not the recovery path: do not re-run it to recover state.
 
 - **Lost bootstrap state before the migration (step 5).** Nothing else depends on it yet. Import the six resources into a fresh `bootstrap/stage` with `terraform import`, using the bucket name for all of them, then continue from step 5. If the bucket does not exist, apply again.
 - **Lost or damaged remote state.** The bucket is versioned. List the versions of the state object with `aws s3api list-object-versions`, restore the last good one by copying it over the current key, then run `terraform plan` and check it shows no unexpected change.

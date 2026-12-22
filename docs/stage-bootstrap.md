@@ -23,7 +23,7 @@ The repository is public. No account ID, alias, e-mail, project ID, ARN, credent
   - `certlab-stage-read-write`: administrative and console work in stage and the exceptional bootstrap (`AdministratorAccess`). Allows IAM changes: use it only when the console needs it.
   - `certlab-stage-read`: everyday inspection (`ReadOnlyAccess`) plus the inline policy of [No secret values for the read profile](#no-secret-values-for-the-read-profile). The only level used from the terminal.
 - **The only AWS CLI profile is `certlab-stage-read`** (`admin`, `certlab-stage-read`, `certlab-stage`). Future accounts get `certlab-<account>-read`. No permanent profile for a `read-write` set, the management account or root. Agents use only `certlab-stage-read` ([maintainer-local-setup.md](maintainer-local-setup.md#aws-cli-profile)).
-- **Temporary administrator profile (exception).** Only for the one-time bootstrap and the recovery of the stage state backend ([infra/README.md](../infra/README.md)). Unnamed in the repository, created with `aws configure sso`, removed at the end (`aws sso logout`, delete the profile, unset `AWS_PROFILE`). Agents never use it. Every other administrative task runs in the console.
+- **Temporary administrator profile (exception).** Only for the one-time bootstrap and the recovery of the stage state backend ([infrastructure.md](infrastructure.md)). Unnamed in the repository, created with `aws configure sso`, removed at the end (`aws sso logout`, delete the profile, unset `AWS_PROFILE`). Agents never use it. Every other administrative task runs in the console.
 - If the administrator cannot open Billing and Budgets in a temporary session, enable billing access for IAM and Identity Center roles in the management account settings.
 - The management account root has MFA, no access keys, and the project e-mail. It is only for recovery and root-only tasks.
 - Member accounts use centralized root access, with no persistent root credentials.
@@ -108,7 +108,7 @@ Higher latency from Brazil is accepted for stage. Production revisits the region
 
 ## Terraform state and CI identity
 
-- The remote state lives in `certlab-stage`: an S3 bucket with versioning and native locking. No state or credentials are committed. Code, bootstrap and recovery: [infra/README.md](../infra/README.md).
+- The remote state lives in `certlab-stage`: an S3 bucket with versioning and native locking. No state or credentials are committed. Code, bootstrap and recovery: [infrastructure.md](infrastructure.md).
 - GitHub Actions uses the Environment `stage`. The trust policy is limited to the immutable subject `repo:jlucasgaspar@40281568/certlab-monorepo@1473495363:environment:stage` ([Trust](github-oidc-runbook.md#trust)).
 - Pull request workflows and forks never receive AWS credentials. A stage deploy runs from reviewed code on `main`.
 - The CI role and its permission boundary: [github-oidc-runbook.md](github-oidc-runbook.md).
