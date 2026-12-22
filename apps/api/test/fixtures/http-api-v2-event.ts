@@ -2,11 +2,12 @@ import type { handler } from '../../src/lambda';
 
 export type HttpApiEvent = Parameters<typeof handler>[0];
 
-/** HTTP API payload format 2.0 event for a GET of `path`, with placeholder identifiers. */
+/** HTTP API payload format 2.0 event for `method` (GET by default) of `path`, with placeholder identifiers. */
 export function httpApiEvent(
   path: string,
   headers: Record<string, string> = {},
   apiGatewayRequestId = 'request-id',
+  method = 'GET',
 ): HttpApiEvent {
   return {
     version: '2.0',
@@ -22,7 +23,7 @@ export function httpApiEvent(
       domainName: 'example.execute-api.us-east-1.amazonaws.com',
       domainPrefix: 'example',
       http: {
-        method: 'GET',
+        method,
         path,
         protocol: 'HTTP/1.1',
         sourceIp: '192.0.2.1',

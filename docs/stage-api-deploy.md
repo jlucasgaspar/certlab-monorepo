@@ -66,7 +66,7 @@ The role `stage-certlab-api` is created and changed by the maintainer in the con
 
 - **Logs.** Log group `/aws/lambda/stage-certlab-api`, created by Terraform before the function, 7-day retention, standard tags. Lambda format `Text`; each pino line is one JSON object with the request ID.
 - **Throttling.** 5 requests/s and burst 10 on `$default`. No reserved concurrency.
-- **Routes.** Only `GET /health`, no catch-all. Any other path gets the API Gateway 404 without invoking the Lambda.
+- **Routes.** `GET /health` and the auth routes `ANY /auth/{proxy+}`, `GET /v1/me` and `OPTIONS /v1/me` ([Exposure point](../commands/stage-auth-rollout.md#exposure-point)), no catch-all. Any other path gets the API Gateway 404 without invoking the Lambda. With `AUTH_ENABLED=false`, the auth routes reach the Lambda and get the application 404.
 
 ## Stage URL before and after the domain
 
@@ -204,7 +204,7 @@ For a change that forces a replacement, a `tainted` resource or the revert of su
 
 ## HTTP contract
 
-- `GET /health` is the liveness check, outside the `/v1` routes of the API style in [design.md](design.md). Stage exposes only this route.
+- `GET /health` is the liveness check, outside the `/v1` routes of the API style in [design.md](design.md).
 - Application errors use `{ error: { code, message, details? } }`. `code` is stable; `message` follows `Accept-Language` (`en` or `pt-BR`, fallback `en`), stated in `Content-Language`. Clients branch on `code`.
 - Local evidence: `apps/api/test/app.test.ts`, `openapi.test.ts`, `lambda.test.ts` and `request-logging.test.ts`.
 
