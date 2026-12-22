@@ -2,6 +2,7 @@ import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueInvite } from '../src/auth/invites';
+import { escapeHtml } from '../src/email/layout';
 import { EmailSendError } from '../src/email/transport';
 import {
   call,
@@ -92,13 +93,17 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
 
   function requestReset(
     email: string,
-    options: { app?: typeof harness.app; ip?: string; language?: string } = {},
+    options: { app?: typeof harness.app; language?: string } = {},
   ) {
     return call(options.app ?? harness.app, 'POST', '/auth/request-password-reset', {
       body: { email, redirectTo },
-      ...(options.ip === undefined ? {} : { ip: options.ip }),
       headers: options.language === undefined ? {} : { 'Accept-Language': options.language },
     });
+  }
+
+  /** The token of a reset link. */
+  function tokenOf(link: string) {
+    return defined(/\/reset-password\/([^?]+)\?/.exec(link)?.[1], 'the token of the link');
   }
 
   /** The link and the token of the only email sent to the address. */
@@ -107,8 +112,7 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     expect(messages).toHaveLength(1);
     const message = defined(messages[0], 'the reset email');
     const url = defined(/: (https:\S+)/.exec(message.text)?.[1], 'the link of the text part');
-    const token = defined(/\/reset-password\/([^?]+)\?/.exec(url)?.[1], 'the token of the link');
-    return { message, url, token };
+    return { message, url, token: tokenOf(url) };
   }
 
   function openLink(url: string) {
@@ -164,7 +168,7 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     expect(url).toBe(
       `${testSettings.baseURL}/auth/reset-password/${token}?callbackURL=${encodeURIComponent(redirectTo)}`,
     );
-    expect(message.html).toContain(`href="${url.replaceAll('&', '&amp;')}"`);
+    expect(message.html).toContain(`href="${escapeHtml(url)}"`);
     // Valid for 1 hour.
     expect(await resetRowsOf(userId)).toEqual([
       { identifier: `reset-password:${token}`, seconds: 3600 },
@@ -201,25 +205,24 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
   });
 
   it.each([
-    ['pt-BR,pt;q=0.9,en;q=0.8', 'Redefina sua senha da CertLab'],
-    ['pt', 'Redefina sua senha da CertLab'],
-    ['en-US,en;q=0.9', 'Reset your CertLab password'],
-    ['fr-FR,fr;q=0.9', 'Reset your CertLab password'],
-    [undefined, 'Reset your CertLab password'],
-  ])('writes the email for Accept-Language %j with the subject %j', async (language, subject) => {
-    const email = `reset-language-${String(language)}@example.test`.replaceAll(
-      /[^a-z0-9@.-]/g,
-      '-',
-    );
-    await signUp(email);
+    ['pt-BR,pt;q=0.9,en;q=0.8', 'Redefina sua senha da CertLab', 'reset-pt-br@example.test'],
+    ['pt', 'Redefina sua senha da CertLab', 'reset-pt@example.test'],
+    ['en-US,en;q=0.9', 'Reset your CertLab password', 'reset-en-us@example.test'],
+    ['fr-FR,fr;q=0.9', 'Reset your CertLab password', 'reset-fr@example.test'],
+    [undefined, 'Reset your CertLab password', 'reset-no-language@example.test'],
+  ])(
+    'writes the email for Accept-Language %j with the subject %j',
+    async (language, subject, email) => {
+      await signUp(email);
 
-    expect((await requestReset(email, language === undefined ? {} : { language })).status).toBe(
-      200,
-    );
+      expect((await requestReset(email, language === undefined ? {} : { language })).status).toBe(
+        200,
+      );
 
-    const { message } = emailedLink(email);
-    expect(message.subject).toBe(subject);
-  });
+      const { message } = emailedLink(email);
+      expect(message.subject).toBe(subject);
+    },
+  );
 
   describe('an account without a password', () => {
     it('gets the generic answer, with no token and no email', async () => {
@@ -303,7 +306,7 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(genericBody);
     const message = defined(send.mock.calls[0]?.[0], 'the attempted email');
-    const token = defined(/\/reset-password\/([^?]+)\?/.exec(message.text)?.[1], 'the token');
+    const token = tokenOf(message.text);
     expect(logs.lines()).toContainEqual(
       expect.objectContaining({ source: 'better-auth', errorType: 'EmailSendError' }),
     );
@@ -330,18 +333,14 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     }
 
     /** Requests a reset, then fails its password update; returns what is left to check. */
-    async function failedReset(email: string, transaction?: false) {
-      const app =
-        transaction === undefined
-          ? harness
-          : createAuthApp(database, { logger: logs.logger, transaction });
-      const { cookie } = await signUp(email, app.app);
-      await requestReset(email, { app: app.app });
-      const { token } = emailedLink(email, app.email.sent);
+    async function failedReset(email: string, { app, email: transport } = harness) {
+      const { cookie } = await signUp(email, app);
+      await requestReset(email, { app });
+      const { token } = emailedLink(email, transport.sent);
       await withFailingPasswordUpdate(async () => {
-        expect((await reset(token, app.app)).status).toBe(500);
+        expect((await reset(token, app)).status).toBe(500);
       });
-      return { cookie, token, app };
+      return { cookie, token };
     }
 
     it('keeps the token, the sessions and the old password; a retry works', async () => {
@@ -358,20 +357,28 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
 
     it('is detected when the adapter runs without transactions', async () => {
       // Without a real transaction the token is consumed on its own: the same check fails.
-      const { token, app } = await failedReset('reset-no-transaction@example.test', false);
+      const withoutTransactions = createAuthApp(database, {
+        logger: logs.logger,
+        transaction: false,
+      });
+      const { token } = await failedReset('reset-no-transaction@example.test', withoutTransactions);
 
-      expect((await reset(token, app.app)).status).toBe(400);
+      expect((await reset(token, withoutTransactions.app)).status).toBe(400);
     });
   });
 
   describe('rate limits', () => {
     it.each([
-      ['/auth/request-password-reset', 3, { email: 'reset-limit@example.test', redirectTo }],
-      ['/auth/reset-password', 5, { token: 'sentinel-limit-token', newPassword }],
+      [
+        '/auth/request-password-reset',
+        3,
+        { email: 'reset-limit@example.test', redirectTo },
+        '192.0.2.58',
+      ],
+      ['/auth/reset-password', 5, { token: 'sentinel-limit-token', newPassword }, '192.0.2.59'],
     ])(
       'answers the request after %s allows %i in 15 minutes with rate_limited',
-      async (path, max, body) => {
-        const ip = path.endsWith('request-password-reset') ? '192.0.2.58' : '192.0.2.59';
+      async (path, max, body, ip) => {
         const send = () => call(harness.app, 'POST', path, { ip, body });
         for (let n = 0; n < max; n += 1) expect((await send()).status).not.toBe(429);
 

@@ -1,5 +1,4 @@
 import type { GenericEndpointContext } from '@better-auth/core';
-import { getCurrentAdapter } from '@better-auth/core/context';
 import { BASE_ERROR_CODES } from '@better-auth/core/error';
 import { APIError } from 'better-auth/api';
 
@@ -17,9 +16,16 @@ export const resetPasswordPath = '/reset-password';
 const resetIdentifierPrefix = 'reset-password:';
 
 /**
+ * Whether the user has a `credential` account, read through the adapter of the current flow (the
+ * library resolves it), never a separate client.
+ */
+async function hasPassword(ctx: GenericEndpointContext, userId: string): Promise<boolean> {
+  return (await ctx.context.internalAdapter.findCredentialAccount(userId)) !== null;
+}
+
+/**
  * `databaseHooks.verification.create.before`. Vetoes (returns `false` for) a reset token whose user
  * has no `credential` account; the library then answers the same generic body and sends no email.
- * Reads through the adapter of the current flow, never a separate client.
  */
 export async function vetoResetWithoutPassword(
   verification: { identifier: string; value: string },
@@ -27,15 +33,7 @@ export async function vetoResetWithoutPassword(
 ): Promise<boolean | undefined> {
   if (!verification.identifier.startsWith(resetIdentifierPrefix)) return undefined;
   if (context === null) throw new Error('The reset token is created outside an endpoint.');
-  const adapter = await getCurrentAdapter(context.context.adapter);
-  const credential = await adapter.findOne({
-    model: 'account',
-    where: [
-      { field: 'userId', value: verification.value },
-      { field: 'providerId', value: 'credential' },
-    ],
-  });
-  return credential === null ? false : undefined;
+  return (await hasPassword(context, verification.value)) ? undefined : false;
 }
 
 /**
@@ -53,9 +51,7 @@ export async function checkPasswordReset(
   const verification = await ctx.context.internalAdapter.findVerificationValue(
     `${resetIdentifierPrefix}${token}`,
   );
-  if (verification === null) return;
-  const accounts = await ctx.context.internalAdapter.findAccounts(verification.value);
-  if (!accounts.some((account) => account.providerId === 'credential')) {
+  if (verification !== null && !(await hasPassword(ctx, verification.value))) {
     throw APIError.from('BAD_REQUEST', BASE_ERROR_CODES.INVALID_TOKEN);
   }
 }

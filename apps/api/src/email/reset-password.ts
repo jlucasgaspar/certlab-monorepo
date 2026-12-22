@@ -90,21 +90,12 @@ export function renderResetPasswordEmail({
   fontBase,
 }: ResetPasswordEmailOptions): ResetPasswordEmail {
   const c = copy[language];
+  const link = escapeHtml(url);
   const html = renderEmailLayout({
+    ...c,
     lang: language,
-    subject: c.subject,
-    preheader: c.preheader,
-    eyebrow: c.eyebrow,
-    title: c.title,
-    intro: c.intro,
-    ctaLabel: c.ctaLabel,
-    ctaUrl: escapeHtml(url),
-    details: c.details,
-    fallbackLabel: c.fallbackLabel,
-    fallbackUrl: escapeHtml(url),
-    afterNote: c.afterNote,
-    notice: c.notice,
-    footer: c.footer,
+    ctaUrl: link,
+    fallbackUrl: link,
     fontBase: escapeHtml(fontBase),
   });
   const text = [
