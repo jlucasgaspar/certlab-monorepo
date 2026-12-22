@@ -113,11 +113,55 @@ One-time move of the CI permissions from the inline policy `stage-certlab-ci-dep
 7. **Prove the managed policies alone.** Dispatch without apply: `Plan guard: pass (0 planned changes, ...)`. Dispatch with apply and that digest: the smoke test passes.
 8. **Evidence.** On LAB-66, sanitized: the run links, the `--summary` output, the verification lines and the attached-policy count. No account ID, ARN or bucket name.
 
-**Rollback**, without a gap in access and without more access than before:
+**Rollback**, without a gap in access and without more access than before. **The window stays closed** (no other merge, no other `Stage Terraform` run) until the rollback is complete.
 
 - **Steps 1 to 5:** the inline policy is still on the role. Detach and delete the seven managed policies if they are wrong. Before the merge, that is all.
-- **After step 6, on `AccessDenied` or a failed verification:** recreate the inline policy at once from `scripts/test/fixtures/stage-ci-inline-policy-before-lab-66.json`, with the real account ID and bucket, named `stage-certlab-ci-deploy` (**Add permissions → Create inline policy → JSON**). The role then has the same access as before the split. Do not change the managed policies until the cause is known.
-- **Back to the inline policy in code:** a new pull request that restores `aws_iam_role_policy.ci` and its import, and turns the attachments into a `removed` block with `destroy = false`. It follows this same window.
+- **After step 6, immediate recovery** (on `AccessDenied` or a failed verification):
+  1. Recreate the inline policy at once from `scripts/test/fixtures/stage-ci-inline-policy-before-lab-66.json`, with the real account ID and bucket, named `stage-certlab-ci-deploy` (**Add permissions → Create inline policy → JSON**). This restores every original permission, but **it is not a rollback yet**: a managed policy that differs from its rendered document still adds its extra Allows, because IAM grants the union of the attached policies.
+  2. Detach the seven managed policies from the role (**Permissions → each policy → Remove**). With the inline policy back, this never takes access away, and it removes any extra access without knowing which policy differs.
+  3. [Check the restored inline policy](#check-the-restored-inline-policy). Expected: the inline policy equivalent and no managed policy attached. The role now has exactly the access of before the split.
+  4. Keep the window closed: with the attachments still in the Terraform state, a plan would try to recreate them, which the CI role cannot do. Then either **resume**: fix the policies to their rendered documents, attach the seven again, [verify](#verify-the-policy-in-the-console) with `expected_inline='["stage-certlab-ci-deploy"]'` (seven `equivalent`, seven attached) and go on from step 6; or do the **full rollback** below.
+- **Full rollback to the inline policy**, the split in reverse order, keeping the inline policy all along:
+  1. With the inline policy restored and checked, open a pull request that restores `aws_iam_role_policy.ci` and its import, and turns the attachments into a `removed` block with `destroy = false`. Merge it: the push run stops at `Plan guard` (forget on push), as in step 3.
+  2. Dispatch `Stage Terraform` without apply. Expected plan: the import of the inline policy with no change, the forget of the attachments that are still attached (none after the immediate recovery), and no IAM create, update or delete. Anything else: stop. Dispatch with apply and that digest; the smoke test passes.
+  3. Only now, in the console, detach any managed policy still attached and delete the seven. Terraform no longer tracks them, so the next plan does not try to recreate them.
+  4. [Check the restored inline policy](#check-the-restored-inline-policy): the inline policy equivalent and `Attached managed policies: []`. Dispatch without apply: `Plan guard: pass (0 planned changes, ...)`.
+
+### Check the restored inline policy
+
+Read-only, with the same profile and masking as [Verify the policy](#verify-the-policy-in-the-console). It compares the inline policy of the role with the reference document and fails while any managed policy is still attached.
+
+```sh
+(
+  set -euo pipefail
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+  export AWS_REGION=us-east-1
+  tmp="$(mktemp -d)"
+  trap 'rm -r "$tmp"' EXIT
+  aws_read() {
+    aws --profile certlab-stage-read "$@" 2>"$tmp/error" ||
+      { scripts/compare-iam-policy.sh --mask <"$tmp/error" >&2; return 1; }
+  }
+  account="$(aws_read sts get-caller-identity --query Account --output text)"
+  bucket="$(aws_read s3api list-buckets --output text \
+    --query "Buckets[?starts_with(Name, 'stage-certlab-tfstate-')].Name")"
+  [[ "$account" =~ ^[0-9]{12}$ ]] || { echo 'FAIL: account ID not read'; exit 1; }
+  [[ "$bucket" =~ ^stage-certlab-tfstate-[a-z0-9]{8,24}$ ]] || { echo 'FAIL: expected exactly one state bucket'; exit 1; }
+  jq --arg account "$account" --arg bucket "$bucket" \
+    'walk(if type == "string" then gsub("<account-id>"; $account) | gsub("<state-bucket>"; $bucket) else . end)' \
+    scripts/test/fixtures/stage-ci-inline-policy-before-lab-66.json > "$tmp/expected-inline.json"
+  aws_read iam get-role-policy --role-name stage-certlab-ci-deploy --policy-name stage-certlab-ci-deploy \
+    --query PolicyDocument --output json > "$tmp/actual-inline.json"
+  printf 'inline: '
+  scripts/compare-iam-policy.sh "$tmp/expected-inline.json" "$tmp/actual-inline.json"
+  attached="$(aws_read iam list-attached-role-policies --role-name stage-certlab-ci-deploy \
+    --query 'AttachedPolicies[].PolicyName' --output json | jq -c sort)"
+  [[ "$attached" == '[]' ]] || { echo "FAIL: managed policies still attached: $attached"; exit 1; }
+  echo 'Attached managed policies: []'
+)
+```
+
+**Expected:** `inline: IAM policies are equivalent` and `Attached managed policies: []`.
 
 ## Recreate the federation (administrator, recovery)
 
