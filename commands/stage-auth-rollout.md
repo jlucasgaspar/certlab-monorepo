@@ -34,13 +34,16 @@ Every merge to `main` runs `Stage Terraform` one at a time (concurrency group `s
 
 ## Exposure point
 
-Stage keeps a single API Gateway route, `GET /health`, until the exposure pull request. Auth code can merge and deploy before that and stays unreachable: API Gateway answers 404 for `/auth/*` and `/v1/*` without invoking the Lambda.
+Auth opens in two pull requests, so the routes exist before auth turns on and turning it off never deletes a route:
 
-The exposure pull request adds the API Gateway routes `ANY /auth/{proxy+}`, `GET /v1/me` and `OPTIONS /v1/me` (preflight), and the matching Lambda permissions, each limited to its route by `source_arn`. `ANY` reaches the Lambda for every method; the mount allowlist answers 404 outside the matrix.
+1. **Routes pull request, auth still off.** Adds the API Gateway routes `ANY /auth/{proxy+}`, `GET /v1/me` and `OPTIONS /v1/me` (preflight), and the matching Lambda permissions, each limited to its route by `source_arn`. `AUTH_ENABLED` stays `false`, so the Lambda reads no auth secret and answers every request there, a preflight included, with the application 404. It needs no maintainer step and can merge first. Its push run proves the `false` state in stage ([Verify the rollout](#verify-the-rollout), step 1).
+2. **Activation pull request.** Sets `auth_enabled = true` in `infra/envs/stage/variables.tf`, and nothing else. This is the exposure: it merges only when every gate below holds.
+
+`ANY` reaches the Lambda for every method; the mount allowlist answers 404 outside the matrix. Both values of `AUTH_ENABLED` are tested before the activation: `apps/api/test/auth-runtime.test.ts` ("the exposed routes through the Lambda") and `infra/envs/stage/tests/auth-settings.tftest.hcl`.
 
 ## What blocks exposure
 
-The exposure pull request opens the routes only when all of these hold, each with evidence in its ticket:
+The activation pull request merges only when all of these hold, each with evidence in its ticket:
 
 - [x] The product decisions are approved ([Product decisions](../docs/auth-contract.md#product-decisions)).
 - [ ] Invite admission passes its tests for email sign-up and OAuth, and the maintainer command issues invites.
@@ -48,6 +51,7 @@ The exposure pull request opens the routes only when all of these hold, each wit
 - [ ] `certlab_app` and `certlab_migrator` exist with their grants, each consumer reads only its parameter, and the owner credentials are replaced.
 - [ ] Sign-up, sign-in, session, sign-out, cookie attributes and CORS pass their tests; the mount answers 404 outside the matrix; protected routes reject missing, invalid, expired and revoked sessions; the rate limits pass with a shared counter, path-free keys and the IP rejection.
 - [ ] The SES identity is verified and a controlled send reached a test recipient before the reset flow is smoked; the reset is refused for an OAuth-only account.
+- [ ] The auth secret `/certlab/stage/auth/secret` and the four OAuth parameters exist in SSM. With auth on, a missing one stops the cold start and the Lambda serves nothing, `GET /health` included.
 - [ ] The Google and GitHub stage apps exist with the stage callbacks, and the no-linking rule passes its tests; deletion passes its confirmation, re-authentication and cleanup tests.
 - [ ] The automated checks and the auth smoke pass, and an unexpected 5xx fails them. There is no load suite. The CloudWatch error alarms help investigate a failure; they are not a gate.
 - [ ] Only invited testers can create accounts. Opening stage to anyone else waits for the D3 review and the stage privacy notice of phase 1.5.
@@ -65,15 +69,53 @@ Before the tickets that need them:
 During and after the exposure:
 
 6. Issue one invite per tester with the maintainer command and hand each token over privately.
-7. Review and merge the exposure pull request, then confirm that its push run applied and passed the smoke.
-8. Run the auth smoke with test accounts and record sanitized evidence: which layer answered each check and the request IDs. Never tokens, invites, cookies, links or addresses.
+7. Review and merge the routes pull request, then the activation pull request once every gate holds. Confirm that each push run applied and passed the smoke.
+8. Run the auth smoke with test accounts ([Verify the rollout](#verify-the-rollout)) and record sanitized evidence: which layer answered each check and the request IDs. Never tokens, invites, cookies, links or addresses.
+
+## Verify the rollout
+
+Run each step right after the push run of its pull request, from a terminal or the browser of a test account. Agents run only the read-only checks marked **read-only**; every other check is the maintainer's, with test accounts.
+
+1. **Routes, auth off** (after the routes pull request). **Read-only.**
+   - `aws --profile certlab-stage-read apigatewayv2 get-routes --api-id "$API_ID" --query 'Items[].RouteKey'` lists exactly `GET /health`, `ANY /auth/{proxy+}`, `GET /v1/me` and `OPTIONS /v1/me`.
+   - `curl -si https://api.stage.certlab.app/health` answers 200.
+   - `GET /auth/get-session`, `GET /v1/me` and an `OPTIONS` preflight of each, with `Origin: https://stage.certlab.app`, answer the **application** 404: shared envelope with `not_found`, an `X-Request-ID` header and no `Access-Control-Allow-Origin`.
+2. **Auth on** (after the activation pull request). Run the matrix below. Any unexpected 5xx fails the rollout; turn auth off ([Roll back](#roll-back)) and diagnose with [stage diagnose](stage-diagnose.md).
+3. **Record** in the issue, per row: date, status, the layer that answered and the `X-Request-ID`. Link the push run of each pull request.
+
+**Which layer answered** ([Response classes](../docs/auth-contract.md#response-classes)):
+
+- **API Gateway:** `{"message": ...}` body, no `X-Request-ID`. A 404 here means the route is missing; a 429 is stage throttling.
+- **Better Auth:** upper-case `code` and English `message`, with `X-Request-ID`.
+- **Application:** shared envelope `{ error: { code, message } }`, with `X-Request-ID`. A 429 with `rate_limited` is the auth limiter.
+
+**Smoke matrix, auth on.** Origin `https://stage.certlab.app` unless the row says otherwise.
+
+| # | Check | Expected | Layer |
+|---|---|---|---|
+| 1 | `GET /health` | 200 `{"status":"ok"}` | Application |
+| 2 | Preflight `OPTIONS /auth/sign-in/email` and `OPTIONS /v1/me` | 204, `Access-Control-Allow-Origin` is the origin, credentials allowed | Application (CORS) |
+| 3 | Same preflight from an untrusted origin | No `Access-Control-Allow-Origin` | Application (CORS) |
+| 4 | `GET /auth/not-a-route` | 404 `not_found` | Application (allowlist) |
+| 5 | `GET /v1/me` without a cookie, with an invalid cookie, after sign-out, and with an expired session if one exists | 401 `unauthorized` | Application (session check) |
+| 6 | Sign-up by email without an invite, and with the invite of another email | 403 `SIGN_UP_NOT_ALLOWED` | Better Auth |
+| 7 | Sign-up by email with a valid invite, then sign-in | 200; cookie `__Secure-certlab-stage.*` with `Secure`, `HttpOnly`, `SameSite=Lax` and no `Domain`; no token in the body | Better Auth |
+| 8 | `GET /auth/get-session` and `GET /v1/me` with that cookie | 200: the session, then the user id | Better Auth, then Application |
+| 9 | Sign-out, then `GET /v1/me` with the old cookie | 200, then 401 | Better Auth, then Application |
+| 10 | Six wrong-password sign-ins in 60 s from one IP, on a test account | Sixth answers 429 `rate_limited` with `Retry-After` | Application (auth limiter) |
+| 11 | Google, then GitHub, first sign-in with an invite; then a sign-in with no invite on a new account | Account created and the stage callback returns to the trusted origin; without an invite, redirect with `SIGN_UP_NOT_ALLOWED`; never linked to an existing account | Better Auth |
+| 12 | Password reset of the email test account: the email arrives, the new password works, the old one fails | 200 and a received email; then 200 and 401 | Better Auth |
+| 13 | Password reset request for an OAuth-only account | Generic 200, no email sent | Better Auth |
+| 14 | Delete a test account without confirmation, then with confirmation and re-authentication | Refused, then 200; `GET /v1/me` with the old cookie answers 401 | Better Auth, then Application |
+
+Keep the volume controlled: row 10 is the only burst, at most six requests. Do not test the API Gateway throttling.
 
 ## Roll back
 
 - **Code.** Revert only the runtime code of the merge on `main` through a pull request; the push run deploys the previous code. Additive migrations stay applied, so their SQL files, snapshots and journal entries stay on `main` ([Roll back](../docs/stage-api-deploy.md#roll-back)). Reverting a provider's OAuth code leaves the accounts created with that provider with no way to sign in, since they have no password: after such a rollback, check a sign-in with that provider, and restore a runtime that has it before those accounts need to sign in again.
-- **Exposure: turn auth off, do not revert.** Reverting the exposure pull request plans the deletion of the routes; the plan guard blocks it, and the routes keep reaching the deployed auth code.
+- **Exposure: turn auth off, do not revert.** Reverting the routes pull request plans the deletion of the routes; the plan guard blocks it, and the routes keep reaching the deployed auth code.
   - The fast path is the Terraform environment variable `AUTH_ENABLED`. At cold start it decides whether the app mounts `/auth/*`, registers `/v1/me` and installs the CORS middleware of those paths ([CORS](../docs/auth-contract.md#cors)), so no preflight answers `204` when it is `false`.
-  - A pull request that sets it to `false` is an in-place update that the guard allows. It replaces the execution environments, and the Lambda then answers every exposed route with the application 404. The exposure pull request tests both values first, including an `OPTIONS` preflight that answers 404 with `false`.
+  - A pull request that sets it to `false` is an in-place update that the guard allows; the routes stay in API Gateway. It replaces the execution environments, and the Lambda then answers every exposed route with the application 404. Both values are tested before the activation, including an `OPTIONS` preflight that answers 404 with `false` ([Exposure point](#exposure-point)). After the push run, check it with step 1 of [Verify the rollout](#verify-the-rollout).
   - Removing the routes themselves is a delete: follow [Delete and recreate a resource](../docs/stage-api-deploy.md#delete-and-recreate-a-resource) for the routes and their Lambda permissions.
   - A failed migration stops every push run before the apply ([Order of a deploy](#order-of-a-deploy), step 4), so `AUTH_ENABLED=false` cannot reach the Lambda. Then the maintainer stops the API by hand ([Failure, drift and rollback limits](../docs/stage-api-deploy.md#failure-drift-and-rollback-limits)) and later follows **Resume after a manual shutdown** below.
 - **Credentials.** A leaked secret is rotated in SSM. A warm execution environment keeps the old auth secret, and keeps accepting cookies signed with it, until it is replaced. Rotating the auth secret takes three steps:

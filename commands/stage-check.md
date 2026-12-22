@@ -89,7 +89,7 @@ Passes only when `DisableExecuteApiEndpoint` is `True` and the default endpoint 
 
 ## Check routes, function and role
 
-Expect only `GET /health`, one `AWS_PROXY` integration with payload `2.0`, `AutoDeploy` true, rate 5, burst 10; `nodejs26.x`, `arm64`, 256, 10, `Text`, no reserved concurrency (`{}`); an invoke policy with one statement for `apigateway.amazonaws.com` whose `SourceArn` ends in `/*/GET/health`; the trust to `lambda.amazonaws.com`, the four tags and retention 7. The `sed` filters replace the account ID and the API ID:
+Expect only `GET /health`, `ANY /auth/{proxy+}`, `GET /v1/me` and `OPTIONS /v1/me`, one `AWS_PROXY` integration with payload `2.0`, `AutoDeploy` true, rate 5, burst 10; `nodejs26.x`, `arm64`, 256, 10, `Text`, no reserved concurrency (`{}`); an invoke policy with four statements for `apigateway.amazonaws.com` whose `SourceArn` ends in `/*/GET/health`, `/*/*/auth/*`, `/*/GET/v1/me` and `/*/OPTIONS/v1/me`; the trust to `lambda.amazonaws.com`, the four tags and retention 7. The `sed` filters replace the account ID and the API ID:
 
 ```sh
 aws --profile certlab-stage-read apigatewayv2 get-routes --api-id "$API_ID" --query 'Items[].RouteKey'
