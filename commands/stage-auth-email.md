@@ -18,6 +18,7 @@ The contract is [Email transport (decision D7)](../docs/auth-contract.md#email-t
 - It sends each message in HTML and plain text through the SES v2 API in `us-east-1` (`apps/api/src/email/ses.ts`). A failure keeps only the SES error type (for example `MessageRejected`), never its text, which can name the recipient.
 - Local runs and tests keep messages in memory and send nothing.
 - The password reset (LAB-58) sends through this transport, only to an account with a password ([Password reset](../docs/auth-contract.md#password-reset)).
+- The confirmation link of a password sign-up (LAB-74) also goes through it ([Email verification](../docs/auth-contract.md#email-verification)). In the sandbox, a sign-up by password can be confirmed only from a verified test recipient.
 
 ## Approval
 

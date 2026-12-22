@@ -114,13 +114,15 @@ The mount is an explicit allowlist. Only these rows reach Better Auth; any other
 
 | Route | Success | Better Auth errors (`{ code, message }`, English) |
 | --- | --- | --- |
-| `POST /auth/sign-up/email` | `200`, session cookie, `{ user }` | `403 SIGN_UP_NOT_ALLOWED` (no valid invite), `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, `422 FAILED_TO_CREATE_USER`, `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`, `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
-| `POST /auth/sign-in/email` | `200`, session cookie, `{ redirect, user }` | `401 INVALID_EMAIL_OR_PASSWORD` (also for an unknown email), `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
+| `POST /auth/sign-up/email` | `200`, `{ user }`, no session: emails the confirmation link ([Email verification](auth-contract.md#email-verification)). The same body when the email already has an account or has no valid invite, and then nothing is created or sent | `422 FAILED_TO_CREATE_USER`, `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`, `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
+| `POST /auth/sign-in/email` | `200`, session cookie, `{ redirect, user }` | `403 EMAIL_NOT_VERIFIED` (right password, email not confirmed; nothing is sent), `401 INVALID_EMAIL_OR_PASSWORD` (also for an unknown email), `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
 | `GET /auth/get-session` | `200`, `{ session, user }` (no `session.token`), or `null` without a valid session | none: an invalid, expired, revoked or wrongly signed cookie answers `null` |
 | `POST /auth/sign-out` | `200`, `{ success: true }`, clears the cookie | `403 INVALID_ORIGIN`, `403 MISSING_OR_NULL_ORIGIN`, `500` with an empty body when the session row cannot be deleted (the cookie is kept) |
 | `POST /auth/request-password-reset` | `200`, `{ status: true, message }`, the same for any address; emails the link only to an account with a password. Without `redirectTo`, the link leads to `/reset-password` on the first trusted origin | `403 INVALID_REDIRECT_URL` (`redirectTo` off the trusted origins), `400 VALIDATION_ERROR` |
 | `GET /auth/reset-password/:token` | `302` to `callbackURL?token=<token>` | `302` to `callbackURL?error=INVALID_TOKEN` (unknown or expired token), `403 INVALID_CALLBACK_URL` |
 | `POST /auth/reset-password` | `200`, `{ status: true }`, revokes every session | `400 INVALID_TOKEN` (unknown, expired or used token, or an account without a password), `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG` |
+| `GET /auth/verify-email` | `302` to `callbackURL` (the sign-in page by default), no session; the email is confirmed | `302` to `callbackURL?error=INVALID_TOKEN` (used, invalid or forged token) or `?error=TOKEN_EXPIRED` (over 1 hour), `403 INVALID_CALLBACK_URL` |
+| `POST /auth/send-verification-email` | `200`, `{ status: true }`, the same for any address; emails a new link only to a pending account | `429 rate_limited` (3 per IP in 15 minutes), `400 VALIDATION_ERROR` |
 
 - These responses are Better Auth's and are not in the Certlab OpenAPI document. Their `message` is always English and ignores `Accept-Language`; clients map the stable upper-case `code` to their own translation keys. The application responses of `/auth/*` (its `404` and a `500` from an exception that escapes the handler) use the shared envelope and localization ([Errors](#errors)).
 - A failure that Better Auth handles itself, such as a database error, answers `500` with an empty body.
@@ -175,6 +177,11 @@ The Lambda reads every secret with `ssm:GetParameter` at cold start, before the 
 
 2. Copy `apps/api/.env.example` to `apps/api/.env.local` (Git-ignored) and set `AUTH_SECRET` to a new random value, for example the output of `openssl rand -base64 32`. `pnpm --filter @certlab/api dev` reads that file.
 3. Issue an invite for your test address with the command of [Stage invites](#stage-invites), using the local `DATABASE_URL` as `CERTLAB_INVITE_DATABASE_URL`, and send its token in the `X-Certlab-Invite` header of the sign-up, or of the `POST /auth/sign-in/social` that starts a first OAuth sign-in.
+4. Confirm the email of a password account. A local run keeps emails in memory and sends no confirmation link ([Email verification](auth-contract.md#email-verification)), so mark your local test account as confirmed after the sign-up, then sign in:
+
+   ```sh
+   docker exec certlab-pg18-dev psql -U postgres -c "UPDATE \"user\" SET email_verified = true WHERE email = 'tester@example.com'"
+   ```
 
 ### Stage invites
 
