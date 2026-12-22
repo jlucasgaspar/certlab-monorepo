@@ -56,12 +56,14 @@ locals {
   # The function reads them at cold start; secrets stay in SSM and only their names are here.
   api_environment = merge(
     {
-      AUTH_ENABLED           = tostring(var.auth_enabled)
-      AUTH_SECRET_VERSION    = tostring(var.auth_secret_version)
-      AUTH_BASE_URL          = "https://${local.api_domain_name}"
-      AUTH_TRUSTED_ORIGINS   = "https://stage.certlab.app"
-      AUTH_COOKIE_PREFIX     = "certlab-stage"
-      AUTH_SECURE_COOKIES    = "true"
+      AUTH_ENABLED         = tostring(var.auth_enabled)
+      AUTH_SECRET_VERSION  = tostring(var.auth_secret_version)
+      AUTH_BASE_URL        = "https://${local.api_domain_name}"
+      AUTH_TRUSTED_ORIGINS = "https://stage.certlab.app"
+      AUTH_COOKIE_PREFIX   = "certlab-stage"
+      AUTH_SECURE_COOKIES  = "true"
+      # Open sign-up in stage, accepted by the maintainer (decision D3, docs/auth-contract.md).
+      AUTH_REQUIRE_INVITE    = "false"
       AUTH_SECRET_PARAMETER  = local.auth_secret_parameter_name
       DATABASE_URL_PARAMETER = local.runtime_url_parameter_name
       EMAIL_FROM             = local.email_sender

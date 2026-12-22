@@ -96,6 +96,7 @@ run "auth_is_off_by_default" {
       AUTH_TRUSTED_ORIGINS   = "https://stage.certlab.app"
       AUTH_COOKIE_PREFIX     = "certlab-stage"
       AUTH_SECURE_COOKIES    = "true"
+      AUTH_REQUIRE_INVITE    = "false"
       AUTH_SECRET_PARAMETER  = "/certlab/stage/auth/secret"
       DATABASE_URL_PARAMETER = "/certlab/stage/database/runtime-url"
       EMAIL_FROM             = "no-reply@stage.certlab.app"

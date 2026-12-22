@@ -114,7 +114,7 @@ The mount is an explicit allowlist. Only these rows reach Better Auth; any other
 
 | Route | Success | Better Auth errors (`{ code, message }`, English) |
 | --- | --- | --- |
-| `POST /auth/sign-up/email` | `200`, `{ user }`, no session: emails the confirmation link ([Email verification](auth-contract.md#email-verification)). The same body when the email already has an account or has no valid invite, and then nothing is created or sent | `422 FAILED_TO_CREATE_USER`, `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`, `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
+| `POST /auth/sign-up/email` | `200`, `{ user }`, no session: emails the confirmation link ([Email verification](auth-contract.md#email-verification)). The same body when the email already has an account or, with `AUTH_REQUIRE_INVITE=true`, has no valid invite, and then nothing is created or sent | `422 FAILED_TO_CREATE_USER`, `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`, `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
 | `POST /auth/sign-in/email` | `200`, session cookie, `{ redirect, user }` | `403 EMAIL_NOT_VERIFIED` (right password, email not confirmed; nothing is sent), `401 INVALID_EMAIL_OR_PASSWORD` (also for an unknown email), `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
 | `GET /auth/get-session` | `200`, `{ session, user }` (no `session.token`), or `null` without a valid session | none: an invalid, expired, revoked or wrongly signed cookie answers `null` |
 | `POST /auth/sign-out` | `200`, `{ success: true }`, clears the cookie | `403 INVALID_ORIGIN`, `403 MISSING_OR_NULL_ORIGIN`, `500` with an empty body when the session row cannot be deleted (the cookie is kept) |
@@ -148,6 +148,7 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](a
 | `AUTH_TRUSTED_ORIGINS` (comma-separated origins, also the CORS list) | `http://localhost:<web-port>` | `https://stage.certlab.app` |
 | `AUTH_COOKIE_PREFIX` | `certlab-local` | `certlab-stage` |
 | `AUTH_SECURE_COOKIES` | `false` | `true` |
+| `AUTH_REQUIRE_INVITE` | unset (`true`): sign-up needs an invite | `false`: open sign-up |
 | Auth secret, 32 characters or more | `AUTH_SECRET` | SSM `/certlab/stage/auth/secret`, named by `AUTH_SECRET_PARAMETER` |
 | Database URL | `DATABASE_URL` | SSM `/certlab/stage/database/runtime-url`, named by `DATABASE_URL_PARAMETER` |
 | Google OAuth client ID and secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with Google | SSM `/certlab/stage/auth/google-client-id` and `/certlab/stage/auth/google-client-secret`, named by `GOOGLE_CLIENT_ID_PARAMETER` and `GOOGLE_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../commands/stage-oauth-apps.md)) |
@@ -185,7 +186,7 @@ The Lambda reads every secret with `ssm:GetParameter` at cold start, before the 
 
 ### Stage invites
 
-Account creation needs a single-use invite for the same email (docs/auth-contract.md, [Admission in stage](auth-contract.md#admission-in-stage)). The maintainer issues one per tester:
+With `AUTH_REQUIRE_INVITE=true` (the default; stage runs with `false`), account creation needs a single-use invite for the same email (docs/auth-contract.md, [Admission in stage](auth-contract.md#admission-in-stage)). The maintainer issues one per tester:
 
 ```sh
 printf 'Invite database URL: '; stty -echo; IFS= read -r invite_url; stty echo; echo
