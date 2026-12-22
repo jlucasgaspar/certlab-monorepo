@@ -1,6 +1,6 @@
 # Change, verify or recover the CI federation
 
-Render, apply and verify the CI role policies, recreate the GitHub OIDC federation, and stop managing it. The trust and the permission boundary they apply are in [`docs/github-oidc-runbook.md`](../docs/github-oidc-runbook.md).
+Render, apply and verify the CI role policies, split the former inline policy, recreate the GitHub OIDC federation, and stop managing it. The trust and the permission boundary they apply are in [`docs/github-oidc-runbook.md`](../docs/github-oidc-runbook.md).
 
 **Who runs it:** the administrator in the console; the verification runs with the `certlab-stage-read` profile. **Result:** the console matches the code of the commit you apply.
 
@@ -9,22 +9,28 @@ Render, apply and verify the CI role policies, recreate the GitHub OIDC federati
 Never copy a policy by hand. Generate it from the commit you apply:
 
 ```sh
-scripts/render-stage-ci-policy.sh            # inline permission policy
-scripts/render-stage-ci-policy.sh --trust    # trust policy
+scripts/render-stage-ci-policy.sh                   # every managed policy: {"<name>": <document>, ...}
+scripts/render-stage-ci-policy.sh --policy <name>   # one managed policy, e.g. stage-certlab-ci-deploy-state
+scripts/render-stage-ci-policy.sh --summary         # size of each document and number of attachments
+scripts/render-stage-ci-policy.sh --trust           # trust policy
 ```
 
 - **Needs** Terraform (`infra/.terraform-version`) and `jq`. No AWS access and no credentials.
-- **Prints** the document with `<account-id>` and `<state-bucket>`. Same output on every run of the same commit.
-- **Fails** if the module call gains an unknown argument, or if the output has a 12-digit number.
+- **Prints** documents with `<account-id>` and `<state-bucket>`. Same output on every run of the same commit.
+- **Fails** if the module call gains an unknown argument, if the documents and the attachments of the role differ, or if the output has a 12-digit number.
 
 `scripts/compare-iam-policy.sh <expected.json> <actual.json>` compares two documents by meaning (statements by `Sid`, order ignored, everything else exact).
 
 ## Apply a policy change in the console (administrator)
 
+`terraform plan` does not see the content of the managed policies: Terraform adopts only their attachments, because reading a policy needs `iam:GetPolicy` and `iam:GetPolicyVersion`, which the CI role does not have. **The control is the read-only [verification](#verify-the-policy-in-the-console)**: run it after every change.
+
 1. Get the pull request that changes `infra/modules/github-oidc` reviewed.
-2. On that commit: `scripts/render-stage-ci-policy.sh > policy.json`. Replace `<account-id>` and `<state-bucket>` in that local file only. Never commit or paste it.
-3. In the console, as `admin` with `certlab-stage-read-write` on `certlab-stage`: **IAM → Roles → `stage-certlab-ci-deploy` → Permissions → `stage-certlab-ci-deploy` → Edit → JSON**. Replace the whole document and save. Delete the local file.
+2. On that commit: `scripts/render-stage-ci-policy.sh --policy <name> > policy.json` for each changed policy. Replace `<account-id>` and `<state-bucket>` in that local file only. Never commit or paste it.
+3. In the console, as `admin` with `certlab-stage-read-write` on `certlab-stage`: **IAM → Policies → `<name>` → Edit → JSON**. Replace the whole document and save, which makes it the default version. IAM keeps five versions: if five exist, delete the oldest non-default one first. Delete the local file.
 4. [Verify the policy](#verify-the-policy-in-the-console), then merge. The push run must plan no change for the federation resources.
+
+A new policy (a new key in `ci_policy_documents` of `infra/modules/github-oidc/main.tf`) is created in **IAM → Policies → Create policy** with that name and no description, attached in **IAM → Roles → `stage-certlab-ci-deploy` → Add permissions → Attach policies**, and gets its key in the attachment `import` block of `infra/envs/stage/imports.tf`. Without it, the push run plans a create and the [deletion guard](../docs/stage-api-deploy.md#deletion-guard) stops it.
 
 A trust change follows the same steps with `--trust`, in **IAM → Roles → `stage-certlab-ci-deploy` → Trust relationships**.
 
@@ -33,8 +39,8 @@ A trust change follows the same steps with `--trust`, in **IAM → Roles → `st
 Run from the repository root, in bash, with the read-only profile. The block:
 
 - drops exported AWS credentials and always reads `certlab-stage` with `certlab-stage-read`;
-- fills the real account ID and state bucket into the rendered documents and compares them with AWS, so another account or bucket shows as a difference;
-- checks that the role has only this inline policy and no attached policy;
+- fills the real account ID and state bucket into the rendered documents and compares each managed policy (its default version) and the trust policy with AWS, so another account or bucket shows as a difference;
+- checks that the role has exactly the rendered managed policies attached, the expected inline policies, and that no other role, user or group uses those policies;
 - stops at the first error and masks errors through `scripts/compare-iam-policy.sh`.
 
 After a difference, treat the output as private: read it locally and never paste it anywhere.
@@ -42,6 +48,8 @@ After a difference, treat the output as private: read it locally and never paste
 ```sh
 (
   set -euo pipefail
+  # During the LAB-66 window, before step 6 of the split: expected_inline='["stage-certlab-ci-deploy"]'
+  expected_inline='[]'
   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
   export AWS_REGION=us-east-1
   tmp="$(mktemp -d)"
@@ -62,23 +70,54 @@ After a difference, treat the output as private: read it locally and never paste
       'walk(if type == "string" then gsub("<account-id>"; $account) | gsub("<state-bucket>"; $bucket) else . end)'
   }
   scripts/render-stage-ci-policy.sh | fill > "$tmp/expected.json"
-  aws_read iam get-role-policy --role-name stage-certlab-ci-deploy --policy-name stage-certlab-ci-deploy \
-    --query PolicyDocument --output json > "$tmp/actual.json"
-  scripts/compare-iam-policy.sh "$tmp/expected.json" "$tmp/actual.json"
+  for name in $(jq -r 'keys[]' "$tmp/expected.json"); do
+    arn="arn:aws:iam::$account:policy/$name"
+    jq --arg name "$name" '.[$name]' "$tmp/expected.json" > "$tmp/expected-policy.json"
+    version="$(aws_read iam get-policy --policy-arn "$arn" --query Policy.DefaultVersionId --output text)"
+    aws_read iam get-policy-version --policy-arn "$arn" --version-id "$version" \
+      --query PolicyVersion.Document --output json > "$tmp/actual-policy.json"
+    printf '%s: ' "$name"
+    scripts/compare-iam-policy.sh "$tmp/expected-policy.json" "$tmp/actual-policy.json"
+    users="$(aws_read iam list-entities-for-policy --policy-arn "$arn" --output json \
+      --query '{roles: PolicyRoles[].RoleName, users: PolicyUsers, groups: PolicyGroups}' | jq -c .)"
+    [[ "$users" == '{"roles":["stage-certlab-ci-deploy"],"users":[],"groups":[]}' ]] ||
+      { echo "FAIL: $name must be attached to stage-certlab-ci-deploy only"; exit 1; }
+  done
   scripts/render-stage-ci-policy.sh --trust | fill > "$tmp/expected-trust.json"
   aws_read iam get-role --role-name stage-certlab-ci-deploy \
     --query Role.AssumeRolePolicyDocument --output json > "$tmp/actual-trust.json"
   scripts/compare-iam-policy.sh "$tmp/expected-trust.json" "$tmp/actual-trust.json"
-  inline="$(aws_read iam list-role-policies --role-name stage-certlab-ci-deploy --query 'PolicyNames' --output json | jq -c .)"
   attached="$(aws_read iam list-attached-role-policies --role-name stage-certlab-ci-deploy \
-    --query 'length(AttachedPolicies)' --output json)"
-  [[ "$inline" == '["stage-certlab-ci-deploy"]' && "$attached" == 0 ]] ||
-    { echo 'FAIL: expected only the inline policy stage-certlab-ci-deploy and no attached policy'; exit 1; }
-  echo 'Role policies: only the inline policy, no attached policy.'
+    --query 'AttachedPolicies[].PolicyName' --output json | jq -c sort)"
+  inline="$(aws_read iam list-role-policies --role-name stage-certlab-ci-deploy --query PolicyNames --output json | jq -c .)"
+  [[ "$attached" == "$(jq -c 'keys | sort' "$tmp/expected.json")" && "$inline" == "$expected_inline" ]] ||
+    { echo "FAIL: attached $attached, inline $inline"; exit 1; }
+  echo "Role policies: $(jq length <<<"$attached") managed policies attached, inline $inline."
 )
 ```
 
-**Expected:** `IAM policies are equivalent` twice and the role policies line.
+**Expected:** `IAM policies are equivalent` once per managed policy and once for the trust, and the role policies line.
+
+## Split the inline policy (LAB-66)
+
+One-time move of the CI permissions from the inline policy `stage-certlab-ci-deploy` to seven managed policies ([which ones](../docs/github-oidc-runbook.md#managed-policies)). Their union equals the inline policy exactly (`scripts/test/test-stage-ci-policy.sh`), so the role never has more or less access than before. The role keeps the inline policy until the managed policies are attached and verified.
+
+**Window:** no other merge to `main` and no other `Stage Terraform` run from step 3 to step 7. The push run of the merge stops at the plan guard by design, so stage gets no deploy until step 5.
+
+1. **Before the merge, create and attach.** On the reviewed head commit: `scripts/render-stage-ci-policy.sh --summary`, then for each name `scripts/render-stage-ci-policy.sh --policy <name> > policy.json`, with the real account ID and bucket in that local file only. In the console, as `admin` with `certlab-stage-read-write`: **IAM → Policies → Create policy → JSON**, paste, name `<name>`, no description. Then **IAM → Roles → `stage-certlab-ci-deploy` → Add permissions → Attach policies**: the seven policies. Keep the inline policy. Delete the local files.
+2. **Verify** with `expected_inline='["stage-certlab-ci-deploy"]'` in [Verify the policy](#verify-the-policy-in-the-console). Expected: seven `equivalent` lines, the trust `equivalent`, seven attached.
+3. **Merge.** The push run fails at `Plan guard` with `module.github_oidc.aws_iam_role_policy.ci: forget is allowed only on manual dispatch`. Nothing is applied. Any other finding: stop.
+4. **Dispatch `Stage Terraform` from `main` without apply.** Review the plan: the seven attachment imports with no change, the forget of `module.github_oidc.aws_iam_role_policy.ci`, and only the changes of the other merged commits. Nothing else in `module.github_oidc`. Copy the digest ([Reviewed plan digest](../docs/stage-api-deploy.md#reviewed-plan-digest)).
+5. **Dispatch with apply** and that digest. Expected: the apply and the smoke test pass. The inline policy stays in AWS.
+6. **Remove the inline policy.** **IAM → Roles → `stage-certlab-ci-deploy` → Permissions →** the inline policy `stage-certlab-ci-deploy` **→ Remove**. Then [Verify the policy](#verify-the-policy-in-the-console) with `expected_inline='[]'`.
+7. **Prove the managed policies alone.** Dispatch without apply: `Plan guard: pass (0 planned changes, ...)`. Dispatch with apply and that digest: the smoke test passes.
+8. **Evidence.** On LAB-66, sanitized: the run links, the `--summary` output, the verification lines and the attached-policy count. No account ID, ARN or bucket name.
+
+**Rollback**, without a gap in access and without more access than before:
+
+- **Steps 1 to 5:** the inline policy is still on the role. Detach and delete the seven managed policies if they are wrong. Before the merge, that is all.
+- **After step 6, on `AccessDenied` or a failed verification:** recreate the inline policy at once from `scripts/test/fixtures/stage-ci-inline-policy-before-lab-66.json`, with the real account ID and bucket, named `stage-certlab-ci-deploy` (**Add permissions → Create inline policy → JSON**). The role then has the same access as before the split. Do not change the managed policies until the cause is known.
+- **Back to the inline policy in code:** a new pull request that restores `aws_iam_role_policy.ci` and its import, and turns the attachments into a `removed` block with `destroy = false`. It follows this same window.
 
 ## Recreate the federation (administrator, recovery)
 
@@ -86,7 +125,7 @@ CI cannot create the identity it runs as. The administrator recreates only the m
 
 1. **IAM → Identity providers → Add provider.** OpenID Connect, URL `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`, the four tags below. If a provider for that URL exists, fix its audience and tags in place instead.
 2. **IAM → Roles.** If `stage-certlab-ci-deploy` exists, replace its trust policy with the [rendered](#generate-the-policy-documents) one if the provider was recreated, check its tags, and go to step 3. Otherwise **Create role → Custom trust policy** with the rendered trust policy and the real account ID. Skip permissions. Name `stage-certlab-ci-deploy`, description `GitHub Actions role for trusted workflows of the stage environment.`, path `/`, maximum session 1 hour, the four tags below.
-3. **The role → Permissions.** If the inline policy `stage-certlab-ci-deploy` is missing, **Add permissions → Create inline policy → JSON** with the rendered policy, real account ID and bucket, named `stage-certlab-ci-deploy`. Attach no managed policy.
+3. **The policies.** For each [rendered](#generate-the-policy-documents) managed policy missing in **IAM → Policies**, create it with the real account ID and bucket, the same name and no description. **The role → Permissions → Add permissions → Attach policies:** attach the seven. No inline policy.
 4. [Verify the policy](#verify-the-policy-in-the-console) and run the [negative check](#negative-check).
 5. Run **AWS OIDC smoke test** on `main`. Expected: `OIDC smoke test passed: stage-certlab-ci-deploy/github-<run-id>-<attempt>`.
 6. Dispatch **Stage Terraform** from `main` without apply. Expected: no change for the federation resources. If the state lost them, the plan shows their imports from `infra/envs/stage/imports.tf`; apply only that reviewed plan ([Reviewed plan digest](../docs/stage-api-deploy.md#reviewed-plan-digest)).
