@@ -17,7 +17,7 @@ import { parseTestDatabaseUrl, runDatabaseTests } from './helpers/test-database'
 // verify-grants.sql), and each role tries what it may and may not do. The owner then runs readonly.sql
 // for certlab_readonly (LAB-62), which reads the catalog and no row. Roles belong to the whole server, so CERTLAB_TEST_DATABASE_URL must name a superuser of a
 // throwaway server where certlab_app, certlab_migrator and certlab_readonly do not exist yet. The test creates them,
-// with its own owner and database, and drops them at the end. See "Database" in apps/api/README.md.
+// with its own owner and database, and drops them at the end. See "Database" in docs/api.md.
 
 const apiRoot = join(import.meta.dirname, '..');
 const migrationsFolder = join(apiRoot, 'migrations');

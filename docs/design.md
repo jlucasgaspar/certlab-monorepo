@@ -112,7 +112,7 @@ question: id, lab_id, kind, prompt, payload (jsonb), answer (jsonb), explanation
 - REST + JSON under `/v1`. Once the native app ships, a breaking change needs a new version.
 - Errors use one shape: `{ error: { code, message, details? } }`. `code` is stable and language independent; `message` follows `Accept-Language` (`en` or `pt-BR`, fallback `en`), and `Content-Language` states the language delivered.
 - Every request gets a request id, propagated to logs.
-- Every route is defined with Zod schemas from `packages/contracts`, and the OpenAPI document is generated from them ([API README](../apps/api/README.md)).
+- Every route is defined with Zod schemas from `packages/contracts`, and the OpenAPI document is generated from them ([API guide](api.md#openapi-and-swagger-ui)).
 
 ### 4.5 Authentication routes (phase 1.4)
 

@@ -9,7 +9,7 @@ import { captureLogs } from './helpers/log-capture';
 import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
 
 // The maintainer command that issues a stage invite (src/auth/issue-invite.ts), run as the
-// maintainer runs it, against a disposable PostgreSQL. See "Stage invites" in apps/api/README.md.
+// maintainer runs it, against a disposable PostgreSQL. See "Stage invites" in docs/api.md.
 
 const apiRoot = join(import.meta.dirname, '..');
 

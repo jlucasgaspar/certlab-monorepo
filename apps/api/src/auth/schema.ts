@@ -17,7 +17,7 @@ import {
 // adapter resolves; the SQL names are their snake_case form. Changing a
 // column here changes what Better Auth reads and writes. Each index cites the
 // query that uses it; the same list is in the "Database" section of
-// apps/api/README.md.
+// docs/api.md.
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),

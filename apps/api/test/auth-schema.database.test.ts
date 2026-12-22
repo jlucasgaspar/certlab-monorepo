@@ -16,7 +16,7 @@ import {
 } from './helpers/test-database';
 
 // Runs when CERTLAB_TEST_DATABASE_URL names a local PostgreSQL 18, and always in
-// CI (the `Test` job provides one). See "Database" in apps/api/README.md.
+// CI (the `Test` job provides one). See "Database" in docs/api.md.
 
 const migrationsFolder = join(import.meta.dirname, '..', 'migrations');
 const authTables = ['account', 'rate_limit', 'session', 'stage_invite', 'user', 'verification'];

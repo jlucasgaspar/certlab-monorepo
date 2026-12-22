@@ -1,6 +1,8 @@
 # @certlab/api
 
-Hono API of Certlab. One portable application (`src/app.ts`) is exposed through thin entry points: a Node server for local development (`src/node-server.ts`) and an AWS Lambda handler for an API Gateway HTTP API (`src/lambda.ts`). The application and its routes never import an adapter. See [ADR-0003](../../docs/adr/0003-backend-typescript-hono.md).
+Hono API of Certlab. One portable application (`src/app.ts`) is exposed through thin entry points: a Node server for local development (`src/node-server.ts`) and an AWS Lambda handler for an API Gateway HTTP API (`src/lambda.ts`). The application and its routes never import an adapter. See [ADR-0003](adr/0003-backend-typescript-hono.md).
+
+File paths in this guide, such as `src/app.ts`, `scripts/` or `test/`, are relative to `apps/api/` ([map](../apps/api/CONTEXT.md)).
 
 With auth off (`AUTH_ENABLED` unset or `false`, the default), the API needs no AWS credentials, Neon or database variables. Auth, which needs a database and a secret, is described in [Authentication](#authentication).
 
@@ -20,7 +22,7 @@ The server listens on `http://localhost:3000` and restarts on changes. Set `PORT
 pnpm --filter @certlab/api package:lambda
 ```
 
-`scripts/package-lambda.mjs` bundles `src/lambda.ts` with esbuild (ESM, target `node26`, one file) into `dist/lambda-package/index.mjs` and writes `dist/lambda-package/lambda.zip`. The zip is deterministic: one stored entry, fixed timestamp and permissions, so the same commit and locked dependencies produce the same SHA-256, which the script prints. The `Stage Terraform` workflow builds it before the plan and Terraform uploads it with `filename` and `source_code_hash`. The zip is never committed. The Lambda handler is `index.handler`. See [docs/stage-api-deploy.md](../../docs/stage-api-deploy.md).
+`scripts/package-lambda.mjs` bundles `src/lambda.ts` with esbuild (ESM, target `node26`, one file) into `dist/lambda-package/index.mjs` and writes `dist/lambda-package/lambda.zip`. The zip is deterministic: one stored entry, fixed timestamp and permissions, so the same commit and locked dependencies produce the same SHA-256, which the script prints. The `Stage Terraform` workflow builds it before the plan and Terraform uploads it with `filename` and `source_code_hash`. The zip is never committed. The Lambda handler is `index.handler`. See [docs/stage-api-deploy.md](stage-api-deploy.md).
 
 ## `GET /health`
 
@@ -104,7 +106,7 @@ The Lambda entry point does not serve them. The 404 documented on `GET /health` 
 
 ## Authentication
 
-[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `deletion.ts` (confirmation, re-authentication and cleanup of account deletion), `password-reset.ts` (the reset rules of D5 and its email, LAB-58), `settings.ts` and `runtime.ts` (startup).
+[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `deletion.ts` (confirmation, re-authentication and cleanup of account deletion), `password-reset.ts` (the reset rules of D5 and its email, LAB-58), `settings.ts` and `runtime.ts` (startup).
 
 ### Routes and responses
 
@@ -122,7 +124,7 @@ The mount is an explicit allowlist. Only these rows reach Better Auth; any other
 
 - These responses are Better Auth's and are not in the Certlab OpenAPI document. Their `message` is always English and ignores `Accept-Language`; clients map the stable upper-case `code` to their own translation keys. The application responses of `/auth/*` (its `404` and a `500` from an exception that escapes the handler) use the shared envelope and localization ([Errors](#errors)).
 - A failure that Better Auth handles itself, such as a database error, answers `500` with an empty body.
-- The session token stays in the signed `HttpOnly` cookie only. Better Auth 1.7.30 also puts it in these bodies (`token`, and `session.token` of get-session); the mount removes that field from a successful JSON body and keeps the rest, the status and the headers ([docs/auth-contract.md](../../docs/auth-contract.md), "Session token only in the cookie"). Without the bearer plugin, which is off, the unsigned token opens no session: `test/auth.database.test.ts` checks the three bodies and that the token, as a cookie or as an `Authorization: Bearer` header, gets no session.
+- The session token stays in the signed `HttpOnly` cookie only. Better Auth 1.7.30 also puts it in these bodies (`token`, and `session.token` of get-session); the mount removes that field from a successful JSON body and keeps the rest, the status and the headers ([docs/auth-contract.md](auth-contract.md), "Session token only in the cookie"). Without the bearer plugin, which is off, the unsigned token opens no session: `test/auth.database.test.ts` checks the three bodies and that the token, as a cookie or as an `Authorization: Bearer` header, gets no session.
 - Cookie-bearing mutations need a trusted `Origin`, and sign-up and sign-in reject an untrusted one. The mount checks this before the handler against `AUTH_TRUSTED_ORIGINS` only, without the library's own `baseURL` and its `Referer` fallback. An absolute `callbackURL` (and the other return destinations) must be on those origins too: `403 INVALID_CALLBACK_URL` before any session changes. An allowed destination with a Unicode path is passed on percent-encoded, so it can be written to `Location`. Better Auth 1.7.30 turns its origin and CSRF checks off when `NODE_ENV` is `test`; the configuration turns them on explicitly, so the tests exercise the stage behavior.
 
 ### Session and cookies
@@ -131,7 +133,7 @@ Database sessions of 7 days, refreshed once a day of use, with no cookie cache, 
 
 ### Rate limits
 
-The limiter is always on, with the per-route limits of [docs/auth-contract.md](../../docs/auth-contract.md) ("Rate limits", decision D8) in `src/auth/rate-limits.ts`. The counters live in the `rate_limit` table, shared by every instance; the key is the client IP and the route pattern, never the concrete path. At the limit, `/auth/*` answers `429` `rate_limited` in the envelope with `Retry-After` in seconds. A request without a valid `x-certlab-client-ip` answers `500` `internal_error` before Better Auth, and a failure to read or write the counter answers `500` `internal_error`, logging only the error type. In tests, `call()` of `test/helpers/auth-harness.ts` sends a new IP on every call unless the test passes `ip`, so counters never collide between tests.
+The limiter is always on, with the per-route limits of [docs/auth-contract.md](auth-contract.md) ("Rate limits", decision D8) in `src/auth/rate-limits.ts`. The counters live in the `rate_limit` table, shared by every instance; the key is the client IP and the route pattern, never the concrete path. At the limit, `/auth/*` answers `429` `rate_limited` in the envelope with `Retry-After` in seconds. A request without a valid `x-certlab-client-ip` answers `500` `internal_error` before Better Auth, and a failure to read or write the counter answers `500` `internal_error`, logging only the error type. In tests, `call()` of `test/helpers/auth-harness.ts` sends a new IP on every call unless the test passes `ip`, so counters never collide between tests.
 
 ### Settings
 
@@ -146,9 +148,9 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](.
 | `AUTH_SECURE_COOKIES` | `false` | `true` |
 | Auth secret, 32 characters or more | `AUTH_SECRET` | SSM `/certlab/stage/auth/secret`, named by `AUTH_SECRET_PARAMETER` |
 | Database URL | `DATABASE_URL` | SSM `/certlab/stage/database/runtime-url`, named by `DATABASE_URL_PARAMETER` |
-| Google OAuth client ID and secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with Google | SSM `/certlab/stage/auth/google-client-id` and `/certlab/stage/auth/google-client-secret`, named by `GOOGLE_CLIENT_ID_PARAMETER` and `GOOGLE_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../../commands/stage-oauth-apps.md)) |
-| GitHub OAuth client ID and secret | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with GitHub | SSM `/certlab/stage/auth/github-client-id` and `/certlab/stage/auth/github-client-secret`, named by `GITHUB_CLIENT_ID_PARAMETER` and `GITHUB_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../../commands/stage-oauth-apps.md)) |
-| `EMAIL_FROM` (bare sender address) | Not read: the local server keeps emails in memory | `no-reply@stage.certlab.app` ([stage auth email](../../commands/stage-auth-email.md)) |
+| Google OAuth client ID and secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with Google | SSM `/certlab/stage/auth/google-client-id` and `/certlab/stage/auth/google-client-secret`, named by `GOOGLE_CLIENT_ID_PARAMETER` and `GOOGLE_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../commands/stage-oauth-apps.md)) |
+| GitHub OAuth client ID and secret | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with GitHub | SSM `/certlab/stage/auth/github-client-id` and `/certlab/stage/auth/github-client-secret`, named by `GITHUB_CLIENT_ID_PARAMETER` and `GITHUB_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../commands/stage-oauth-apps.md)) |
+| `EMAIL_FROM` (bare sender address) | Not read: the local server keeps emails in memory | `no-reply@stage.certlab.app` ([stage auth email](../commands/stage-auth-email.md)) |
 | `AUTH_SECRET_VERSION` | — | `var.auth_secret_version`, not read by the code: changing it replaces the execution environments after a secret rotation |
 
 The Lambda reads every secret with `ssm:GetParameter` at cold start, before the first request. Its database driver is `drizzle-orm/node-postgres` with a `pg` pool, the driver the tests use; the URL must require TLS (`sslmode=require`) unless its host is loopback.
@@ -176,7 +178,7 @@ The Lambda reads every secret with `ssm:GetParameter` at cold start, before the 
 
 ### Stage invites
 
-Account creation needs a single-use invite for the same email (docs/auth-contract.md, [Admission in stage](../../docs/auth-contract.md#admission-in-stage)). The maintainer issues one per tester:
+Account creation needs a single-use invite for the same email (docs/auth-contract.md, [Admission in stage](auth-contract.md#admission-in-stage)). The maintainer issues one per tester:
 
 ```sh
 printf 'Invite database URL: '; stty -echo; IFS= read -r invite_url; stty echo; echo
@@ -187,7 +189,7 @@ unset invite_url
 Paste the URL from the password manager at the prompt, where it is not echoed. It never goes on the typed command line, so the shell history does not keep it; `unset` clears it from the shell afterwards.
 
 - The command (`src/auth/issue-invite.ts`) generates a random 32-byte token, stores the lower-cased email, the SHA-256 hash of the token and a 7-day expiry in `stage_invite`, and prints the token once. Hand it to the tester privately; it is never stored, logged or written to a ticket. It prints neither the URL, the email nor a text of the server.
-- `CERTLAB_INVITE_DATABASE_URL` is a credential that may insert into `stage_invite`. The runtime role `certlab_app` cannot (LAB-52). In stage it is the **Neon owner**: a member of `neon_superuser`, which holds `pg_write_all_data` ([Hand-offs](../../docs/neon-stage-runbook.md#hand-offs)). Use its direct URL with TLS required, taken from the password manager for one command only: never store it in `.env`, a shell profile or a ticket.
+- `CERTLAB_INVITE_DATABASE_URL` is a credential that may insert into `stage_invite`. The runtime role `certlab_app` cannot (LAB-52). In stage it is the **Neon owner**: a member of `neon_superuser`, which holds `pg_write_all_data` ([Hand-offs](neon-stage-runbook.md#hand-offs)). Use its direct URL with TLS required, taken from the password manager for one command only: never store it in `.env`, a shell profile or a ticket.
 - The sign-up sends the token in `X-Certlab-Invite`. A `databaseHooks.user.create.before` hook runs inside the transaction that creates the user and consumes the invite with one conditional update through the transaction-bound adapter (`getCurrentAdapter`), so two parallel sign-ups cannot share one invite and a later failure rolls the consumption back. The Drizzle adapter runs with `transaction: true`; `test/auth.database.test.ts` proves the rollback and also runs it once with `transaction: false` to show that the check fails without it.
 
 ### Logs
@@ -196,7 +198,7 @@ The request line logs the route pattern `/auth/*`, never the path. Better Auth's
 
 ## Database
 
-The auth tables live in `src/auth/schema.ts` (Drizzle ORM, PostgreSQL) and their versioned SQL in `migrations/`, which `drizzle-kit generate` writes. They follow [docs/auth-contract.md](../../docs/auth-contract.md). The app connects to the database only with auth on ([Authentication](#authentication)).
+The auth tables live in `src/auth/schema.ts` (Drizzle ORM, PostgreSQL) and their versioned SQL in `migrations/`, which `drizzle-kit generate` writes. They follow [docs/auth-contract.md](auth-contract.md). The app connects to the database only with auth on ([Authentication](#authentication)).
 
 | Table | Holds |
 | --- | --- |
@@ -222,7 +224,7 @@ Add an index only with the query it serves, in the schema comment and in this ta
 2. Run `pnpm --filter @certlab/api db:generate` and commit the new file under `migrations/` with the schema change. Never edit a migration that is already on `main`.
 3. `pnpm --filter @certlab/api db:check` fails while the schema has a change that no migration holds. It runs `drizzle-kit check` and generates into a temporary copy of `migrations/`; it never connects to a database. It compares the schema with the snapshots in `migrations/meta/`, not with the SQL; `test/migration-sql.database.test.ts` checks the SQL (see [Database tests](#database-tests)). The `Test` job of CI runs both.
 
-Migrations hold only statements that run inside a transaction, because the drizzle-orm migrator applies all pending ones in a single transaction and records them in `drizzle.__drizzle_migrations`. Each new migration needs a `when` newer than every migration on `main`, which `db:generate` on an up-to-date branch gives: the migration step of stage fails on a repeated or older timestamp, because the migrator would skip it. Only the `Stage Terraform` workflow migrates stage, with `db:migrate:stage` (`src/db/migrate-stage.ts`); see [Migrations](../../docs/stage-api-deploy.md#migrations).
+Migrations hold only statements that run inside a transaction, because the drizzle-orm migrator applies all pending ones in a single transaction and records them in `drizzle.__drizzle_migrations`. Each new migration needs a `when` newer than every migration on `main`, which `db:generate` on an up-to-date branch gives: the migration step of stage fails on a repeated or older timestamp, because the migrator would skip it. Only the `Stage Terraform` workflow migrates stage, with `db:migrate:stage` (`src/db/migrate-stage.ts`); see [Migrations](stage-api-deploy.md#migrations).
 
 ### Database tests
 
@@ -256,4 +258,4 @@ pnpm --filter @certlab/api typecheck
 pnpm --filter @certlab/api build
 ```
 
-The tests call the app with `app.request()`, start the Node server on a free localhost port, and invoke the Lambda handler with an HTTP API payload 2.0 event (`test/fixtures/http-api-v2-event.ts`). Bundling the Lambda artifact is part of the stage deploy work, see [docs/stage-api-deploy.md](../../docs/stage-api-deploy.md).
+The tests call the app with `app.request()`, start the Node server on a free localhost port, and invoke the Lambda handler with an HTTP API payload 2.0 event (`test/fixtures/http-api-v2-event.ts`). Bundling the Lambda artifact is part of the stage deploy work, see [docs/stage-api-deploy.md](stage-api-deploy.md).
