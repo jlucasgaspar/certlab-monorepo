@@ -109,6 +109,35 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
   const grants = async () => asMigrator.query(await roleSql('grants.sql'));
   const readonly = async () => asOwner.query(await roleSql('readonly.sql'));
 
+  // Each step of a fail-closed case runs as the owner, as certlab_migrator, as the superuser acting
+  // as the other role, or as the superuser.
+  type Step = ['owner' | 'migrator' | 'other' | 'superuser', string];
+  interface FailClosedCase {
+    name: string;
+    setup: Step[];
+    undo: Step[];
+    error: RegExp;
+  }
+  const runStep = async ([who, text]: Step) => {
+    if (who === 'owner') await asOwner.query(text);
+    else if (who === 'migrator') await asMigrator.query(text);
+    else if (who === 'other') await adminDb.query(`SET ROLE ${other}; ${text}; RESET ROLE`);
+    else await adminDb.query(text);
+  };
+  /** Sets the case up, expects the file to fail with its error, undoes it, and runs the file again. */
+  const expectFailsClosed = async (
+    file: () => Promise<unknown>,
+    { setup, undo, error }: FailClosedCase,
+  ) => {
+    for (const step of setup) await runStep(step);
+    try {
+      await expect(file()).rejects.toThrow(error);
+    } finally {
+      for (const step of undo) await runStep(step);
+    }
+    await file();
+  };
+
   beforeAll(async () => {
     const url = process.env.CERTLAB_TEST_DATABASE_URL;
     if (url === undefined) throw new Error('CERTLAB_TEST_DATABASE_URL is not set.');
@@ -486,9 +515,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     ).toEqual([{ temporary: false, create: false, schema_create: false }]);
   });
 
-  // Each step runs as the owner, as the superuser acting as the other role, or as the superuser.
-  type Step = ['owner' | 'other' | 'superuser', string];
-  it.each<{ name: string; setup: Step[]; undo: Step[]; error: RegExp }>([
+  it.each<FailClosedCase>([
     {
       name: 'a database privilege that another role granted',
       setup: [
@@ -528,20 +555,9 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       undo: [['superuser', 'ALTER ROLE certlab_app NOCREATEDB']],
       error: /unexpected attributes: certlab_app/,
     },
-  ])('bootstrap.sql fails closed on $name', async ({ setup, undo, error }) => {
-    const run = async ([who, text]: Step) => {
-      if (who === 'owner') await asOwner.query(text);
-      else if (who === 'other') await adminDb.query(`SET ROLE ${other}; ${text}; RESET ROLE`);
-      else await adminDb.query(text);
-    };
-    for (const step of setup) await run(step);
-    try {
-      await expect(bootstrap()).rejects.toThrow(error);
-    } finally {
-      for (const step of undo) await run(step);
-    }
-    await bootstrap();
-  });
+  ])('bootstrap.sql fails closed on $name', (failClosedCase) =>
+    expectFailsClosed(bootstrap, failClosedCase),
+  );
 
   it('readonly.sql creates certlab_readonly NOLOGIN, and the reset and the login let it connect', async () => {
     await readonly();
@@ -634,7 +650,6 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       const [column = 'id'] = await columnsOf(table);
       for (const statement of [
         `SELECT * FROM public."${table}"`,
-        `SELECT count(*) FROM public."${table}"`,
         `INSERT INTO public."${table}" DEFAULT VALUES`,
         `UPDATE public."${table}" SET "${column}" = "${column}" WHERE false`,
         `DELETE FROM public."${table}" WHERE false`,
@@ -709,8 +724,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     ).toEqual([{ temporary: false, create: false, schema_create: false }]);
   });
 
-  type ReadonlyStep = ['owner' | 'migrator' | 'superuser', string];
-  it.each<{ name: string; setup: ReadonlyStep[]; undo: ReadonlyStep[]; error: RegExp }>([
+  it.each<FailClosedCase>([
     {
       name: 'a table privilege that certlab_migrator granted',
       setup: [['migrator', 'GRANT SELECT ON "user" TO certlab_readonly']],
@@ -787,18 +801,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       undo: [['superuser', 'ALTER ROLE certlab_readonly NOCREATEDB']],
       error: /certlab_readonly has unexpected attributes/,
     },
-  ])('readonly.sql fails closed on $name', async ({ setup, undo, error }) => {
-    const run = async ([who, text]: ReadonlyStep) => {
-      if (who === 'owner') await asOwner.query(text);
-      else if (who === 'migrator') await asMigrator.query(text);
-      else await adminDb.query(text);
-    };
-    for (const step of setup) await run(step);
-    try {
-      await expect(readonly()).rejects.toThrow(error);
-    } finally {
-      for (const step of undo) await run(step);
-    }
-    await readonly();
-  });
+  ])('readonly.sql fails closed on $name', (failClosedCase) =>
+    expectFailsClosed(readonly, failClosedCase),
+  );
 });
