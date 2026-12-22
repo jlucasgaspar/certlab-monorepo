@@ -30,7 +30,7 @@ Every merge to `main` runs `Stage Terraform` one at a time (concurrency group `s
 | Result inconclusive (such as `08007`, `40003` or a cancelled step): the batch may have committed | Reconcile the schema first, from the `Schema revision` line of an authorized run, then decide whether SQL needs a fix |
 | Migration applied, grants or check failed: the runtime may lack a privilege; live code unchanged | Fix the cause; the next run migrates (no-op) and reruns both files before it applies |
 | Migration applied, apply skipped or failed: schema ahead of the live code, which still works because migrations are additive | The next run of the tip migrates (no-op) and applies |
-| Migration and apply passed, smoke failed | [Roll back](#roll-back) the runtime code; the migration stays on `main` |
+| Migration and apply passed, smoke failed | After the activation pull request, turn auth off with a pull request that sets `AUTH_ENABLED` to `false`; after any other, roll back the runtime code ([Roll back](#roll-back)). The migration stays on `main` |
 
 ## Exposure point
 
@@ -98,9 +98,9 @@ Run each step right after the push run of its pull request, from a terminal or t
 | 7 | Sign-up by email with a valid invite, then sign-in | 200; cookie `__Secure-certlab-stage.*` with `Secure`, `HttpOnly`, `SameSite=Lax` and no `Domain`; no token in the body | Better Auth |
 | 8 | `GET /auth/get-session` and `GET /v1/me` with that cookie | 200: the session, then the user id | Better Auth, then Application |
 | 9 | Sign-out, then `GET /v1/me` with the old cookie | 200, then 401 | Better Auth, then Application |
-| 10 | Six wrong-password sign-ins in 60 s from one IP, on a test account | Sixth answers 429 `rate_limited` with `Retry-After` | Application (auth limiter) |
-| 11 | Google, then GitHub, first sign-in with an invite; then a sign-in with no invite on a new account | Account created and the stage callback returns to the trusted origin; without an invite, redirect with `SIGN_UP_NOT_ALLOWED`; never linked to an existing account | Better Auth |
-| 12 | Password reset of the email test account: the email arrives, the new password works, the old one fails | 200 and a received email; then 200 and 401 | Better Auth |
+| 10 | Wait 60 s after the last sign-in from this IP (row 7), then six wrong-password sign-ins in 60 s on a test account. Record all six | First five 401 `INVALID_EMAIL_OR_PASSWORD`; sixth 429 `rate_limited` with `Retry-After` | Better Auth, then Application (auth limiter) |
+| 11 | Google, then GitHub, first sign-in with an invite; then a sign-in with no invite on a new account; then a sign-in with the email of the account of row 7 | Account created and the stage callback returns to the trusted origin; without an invite, redirect with `SIGN_UP_NOT_ALLOWED`; with the existing email, redirect with `error=account_not_linked` and the account of row 7 still signs in only with its password | Better Auth |
+| 12 | Password reset of the email test account: the email arrives; wait 60 s after the last attempt of row 10, then the new password works and the old one fails | 200 and a received email; then 200 and 401 | Better Auth |
 | 13 | Password reset request for an OAuth-only account | Generic 200, no email sent | Better Auth |
 | 14 | Delete a test account without confirmation, then with confirmation and re-authentication | Refused, then 200; `GET /v1/me` with the old cookie answers 401 | Better Auth, then Application |
 
