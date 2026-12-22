@@ -14,8 +14,9 @@ import { parseTestDatabaseUrl, runDatabaseTests } from './helpers/test-database'
 // way stage runs them: a database owner without superuser (like the Neon owner) runs bootstrap.sql,
 // the password reset of the console and enable-login.sql follow, certlab_migrator runs the migration
 // step of the pipeline (the real migrations with the Drizzle migrator, then grants.sql and
-// verify-grants.sql), and each role tries what it may and may not do. Roles belong to the whole server, so CERTLAB_TEST_DATABASE_URL must name a superuser of a
-// throwaway server where certlab_app and certlab_migrator do not exist yet. The test creates them,
+// verify-grants.sql), and each role tries what it may and may not do. The owner then runs readonly.sql
+// for certlab_readonly (LAB-62), which reads the catalog and no row. Roles belong to the whole server, so CERTLAB_TEST_DATABASE_URL must name a superuser of a
+// throwaway server where certlab_app, certlab_migrator and certlab_readonly do not exist yet. The test creates them,
 // with its own owner and database, and drops them at the end. See "Database" in apps/api/README.md.
 
 const apiRoot = join(import.meta.dirname, '..');
@@ -28,7 +29,12 @@ const database = `certlab_roles_${suffix}`;
 const owner = `certlab_test_owner_${suffix}`;
 const other = `certlab_test_other_${suffix}`;
 const password = () => randomBytes(24).toString('hex');
-const passwords = { owner: password(), certlab_migrator: password(), certlab_app: password() };
+const passwords = {
+  owner: password(),
+  certlab_migrator: password(),
+  certlab_app: password(),
+  certlab_readonly: password(),
+};
 
 interface TableRow {
   table: string;
@@ -63,6 +69,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
   let asOwner: pg.Client;
   let asMigrator: pg.Client;
   let asApp: pg.Client;
+  let asReadonly: pg.Client;
   let createdRoles = false;
   const clients: pg.Client[] = [];
 
@@ -100,6 +107,7 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
 
   const bootstrap = async () => asOwner.query(await roleSql('bootstrap.sql'));
   const grants = async () => asMigrator.query(await roleSql('grants.sql'));
+  const readonly = async () => asOwner.query(await roleSql('readonly.sql'));
 
   beforeAll(async () => {
     const url = process.env.CERTLAB_TEST_DATABASE_URL;
@@ -110,11 +118,12 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
 
     const existing = await rows(
       admin,
-      `SELECT rolname FROM pg_roles WHERE rolname IN ('certlab_app', 'certlab_migrator')`,
+      `SELECT rolname FROM pg_roles
+        WHERE rolname IN ('certlab_app', 'certlab_migrator', 'certlab_readonly')`,
     );
     if (existing.length > 0) {
       throw new Error(
-        'certlab_app or certlab_migrator already exists on this server. Use a fresh server.',
+        'certlab_app, certlab_migrator or certlab_readonly already exists on this server. Use a fresh server.',
       );
     }
     createdRoles = true;
@@ -135,7 +144,9 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     if (createdRoles) {
       await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
       await admin.query(`DROP DATABASE IF EXISTS ${database}_probe`);
-      await admin.query(`DROP ROLE IF EXISTS certlab_app, certlab_migrator, ${other}, ${owner}`);
+      await admin.query(
+        `DROP ROLE IF EXISTS certlab_app, certlab_migrator, certlab_readonly, ${other}, ${owner}`,
+      );
     }
     await admin.end();
   });
@@ -530,5 +541,264 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       for (const step of undo) await run(step);
     }
     await bootstrap();
+  });
+
+  it('readonly.sql creates certlab_readonly NOLOGIN, and the reset and the login let it connect', async () => {
+    await readonly();
+    await readonly();
+    expect(
+      await rows(
+        admin,
+        `SELECT rolcanlogin, rolinherit, rolsuper, rolcreaterole, rolcreatedb, rolreplication,
+            rolbypassrls, rolpassword IS NOT NULL AS has_password
+          FROM pg_authid WHERE rolname = 'certlab_readonly'`,
+      ),
+    ).toEqual([
+      {
+        rolcanlogin: false,
+        rolinherit: false,
+        rolsuper: false,
+        rolcreaterole: false,
+        rolcreatedb: false,
+        rolreplication: false,
+        rolbypassrls: false,
+        has_password: true,
+      },
+    ]);
+
+    // Stands in for the password reset in the Neon console, which keeps NOLOGIN.
+    await admin.query(`ALTER ROLE certlab_readonly PASSWORD '${passwords.certlab_readonly}'`);
+    await expect(connect('certlab_readonly', passwords.certlab_readonly)).rejects.toMatchObject({
+      code: '28000',
+    });
+    await asOwner.query('ALTER ROLE certlab_readonly LOGIN');
+    // A second run after the login keeps LOGIN.
+    await readonly();
+    asReadonly = await connect('certlab_readonly', passwords.certlab_readonly);
+
+    expect(
+      await rows(
+        adminDb,
+        `SELECT has_database_privilege('certlab_readonly', current_database(), 'CONNECT') AS connect,
+            has_database_privilege('certlab_readonly', current_database(), 'CREATE') AS create,
+            has_database_privilege('certlab_readonly', current_database(), 'TEMPORARY') AS temporary,
+            has_schema_privilege('certlab_readonly', 'public', 'USAGE') AS schema_usage,
+            has_schema_privilege('certlab_readonly', 'public', 'CREATE') AS schema_create,
+            EXISTS (SELECT FROM pg_auth_members WHERE member = 'certlab_readonly'::regrole)
+              AS member`,
+      ),
+    ).toEqual([
+      {
+        connect: true,
+        create: false,
+        temporary: false,
+        schema_usage: true,
+        schema_create: false,
+        member: false,
+      },
+    ]);
+  });
+
+  it('certlab_readonly inspects the tables, columns and indexes of public with inspect-schema.sql', async () => {
+    const inspect = async (client: pg.Client) => {
+      const results = (await client.query(
+        await roleSql('inspect-schema.sql'),
+      )) as unknown as pg.QueryResult<{ table_name: string; column_name?: string }>[];
+      return results.map((result) => result.rows);
+    };
+    const asReadonlySees = await inspect(asReadonly);
+    // The same metadata as the superuser: nothing of public is hidden from the role.
+    expect(await inspect(adminDb)).toEqual(asReadonlySees);
+
+    const [tables = [], columns = [], indexes = []] = asReadonlySees;
+    expect(tables.map((row) => row.table_name).sort()).toEqual(
+      [...runtimeTables, 'stage_invite', 'owner_fixture'].sort(),
+    );
+    for (const table of [...runtimeTables, 'stage_invite']) {
+      expect(
+        columns.filter((row) => row.table_name === table).map((row) => row.column_name),
+      ).toEqual(await columnsOf(table));
+      expect(indexes.filter((row) => row.table_name === table)).not.toEqual([]);
+    }
+    // information_schema lists only the tables on which the role holds a privilege: none.
+    expect(
+      await rows(
+        asReadonly,
+        `SELECT table_name FROM information_schema.columns WHERE table_schema = 'public'`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('certlab_readonly reads no row, writes nothing, runs no DDL and cannot become another role', async () => {
+    for (const table of [...runtimeTables, 'stage_invite', 'owner_fixture']) {
+      const [column = 'id'] = await columnsOf(table);
+      for (const statement of [
+        `SELECT * FROM public."${table}"`,
+        `SELECT count(*) FROM public."${table}"`,
+        `INSERT INTO public."${table}" DEFAULT VALUES`,
+        `UPDATE public."${table}" SET "${column}" = "${column}" WHERE false`,
+        `DELETE FROM public."${table}" WHERE false`,
+        `TRUNCATE public."${table}"`,
+      ]) {
+        await expectDenied(asReadonly, statement);
+      }
+    }
+    for (const statement of [
+      'CREATE TABLE public.lab62_probe (id int)',
+      'CREATE TEMP TABLE lab62_probe (id int)',
+      'CREATE SCHEMA lab62_probe',
+      'CREATE FUNCTION public.lab62_probe() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
+      'CREATE INDEX lab62_probe ON "user" ("id")',
+      'ALTER TABLE "user" ADD COLUMN lab62_probe int',
+      'COMMENT ON TABLE "user" IS $$probe$$',
+      'DROP TABLE "user"',
+      'GRANT SELECT ON "user" TO certlab_readonly',
+      'SET ROLE certlab_app',
+      'SET ROLE certlab_migrator',
+      `SET ROLE ${owner}`,
+      'SET SESSION AUTHORIZATION certlab_migrator',
+      'CREATE ROLE lab62_probe',
+      'ALTER ROLE certlab_readonly CREATEROLE',
+      'GRANT certlab_app TO certlab_readonly',
+      'SELECT * FROM "drizzle"."__drizzle_migrations"',
+      'SELECT rolpassword FROM pg_authid',
+      'SELECT * FROM pg_statistic',
+    ]) {
+      await expectDenied(asReadonly, statement);
+    }
+    await expect(asReadonly.query(`CREATE DATABASE ${database}_probe`)).rejects.toMatchObject({
+      code: '42501',
+    });
+
+    // The planner statistics of a column hold sample values; pg_stats shows none to the role.
+    await asApp.query(
+      `INSERT INTO "user" (id, name, email, updated_at)
+        VALUES ('lab62-user', 'Probe', 'probe@example.test', now())`,
+    );
+    try {
+      await asMigrator.query('ANALYZE "user"');
+      expect(
+        await rows(
+          adminDb,
+          `SELECT 1 FROM pg_stats WHERE schemaname = 'public' AND tablename = 'user'`,
+        ),
+      ).not.toEqual([]);
+      expect(
+        await rows(
+          asReadonly,
+          `SELECT 1 FROM pg_stats WHERE schemaname = 'public' AND tablename = 'user'`,
+        ),
+      ).toEqual([]);
+    } finally {
+      await asApp.query(`DELETE FROM "user" WHERE id = 'lab62-user'`);
+    }
+  });
+
+  it('readonly.sql removes the database and schema privileges that the owner granted', async () => {
+    await asOwner.query(`GRANT TEMPORARY, CREATE ON DATABASE ${database} TO certlab_readonly`);
+    await asOwner.query('GRANT CREATE ON SCHEMA public TO certlab_readonly');
+    await readonly();
+
+    expect(
+      await rows(
+        adminDb,
+        `SELECT has_database_privilege('certlab_readonly', current_database(), 'TEMPORARY') AS temporary,
+            has_database_privilege('certlab_readonly', current_database(), 'CREATE') AS create,
+            has_schema_privilege('certlab_readonly', 'public', 'CREATE') AS schema_create`,
+      ),
+    ).toEqual([{ temporary: false, create: false, schema_create: false }]);
+  });
+
+  type ReadonlyStep = ['owner' | 'migrator' | 'superuser', string];
+  it.each<{ name: string; setup: ReadonlyStep[]; undo: ReadonlyStep[]; error: RegExp }>([
+    {
+      name: 'a table privilege that certlab_migrator granted',
+      setup: [['migrator', 'GRANT SELECT ON "user" TO certlab_readonly']],
+      undo: [['migrator', 'REVOKE SELECT ON "user" FROM certlab_readonly']],
+      error: /unexpected privileges: .*SELECT granted on relation "user"/,
+    },
+    {
+      name: 'a column privilege',
+      setup: [['migrator', 'GRANT SELECT ("email") ON "user" TO certlab_readonly']],
+      undo: [['migrator', 'REVOKE SELECT ("email") ON "user" FROM certlab_readonly']],
+      error: /unexpected privileges: .*SELECT granted on column "user"\.email/,
+    },
+    {
+      name: 'a table privilege of PUBLIC',
+      setup: [['migrator', 'GRANT SELECT ON "stage_invite" TO PUBLIC']],
+      undo: [['migrator', 'REVOKE SELECT ON "stage_invite" FROM PUBLIC']],
+      error: /unexpected privileges: .*SELECT on stage_invite/,
+    },
+    {
+      name: 'a function that PUBLIC can execute in public',
+      setup: [
+        [
+          'migrator',
+          'CREATE FUNCTION public.lab62_fn() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
+        ],
+        ['migrator', 'GRANT EXECUTE ON FUNCTION public.lab62_fn() TO PUBLIC'],
+      ],
+      undo: [['migrator', 'DROP FUNCTION public.lab62_fn()']],
+      error: /unexpected privileges: .*EXECUTE on function lab62_fn\(\)/,
+    },
+    {
+      name: 'default privileges for the role',
+      setup: [
+        [
+          'migrator',
+          'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO certlab_readonly',
+        ],
+      ],
+      undo: [
+        [
+          'migrator',
+          'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM certlab_readonly',
+        ],
+      ],
+      error: /unexpected privileges: .*granted on default privileges of certlab_migrator/,
+    },
+    {
+      name: 'a TEMPORARY privilege of PUBLIC on the database',
+      setup: [['owner', `GRANT TEMPORARY ON DATABASE ${database} TO PUBLIC`]],
+      undo: [['owner', `REVOKE TEMPORARY ON DATABASE ${database} FROM PUBLIC`]],
+      error: /unexpected privileges: .*TEMPORARY on database/,
+    },
+    {
+      name: 'a schema outside public that PUBLIC can use',
+      setup: [['owner', 'CREATE SCHEMA lab62_extra; GRANT USAGE ON SCHEMA lab62_extra TO PUBLIC']],
+      undo: [['owner', 'DROP SCHEMA lab62_extra']],
+      error: /unexpected privileges: .*USAGE on schema lab62_extra/,
+    },
+    {
+      name: 'an object that the role owns',
+      setup: [['superuser', 'ALTER TABLE public.owner_fixture OWNER TO certlab_readonly']],
+      undo: [['superuser', `ALTER TABLE public.owner_fixture OWNER TO ${owner}`]],
+      error: /unexpected privileges: .*owns relation owner_fixture/,
+    },
+    {
+      name: 'a membership in another role',
+      setup: [['superuser', `GRANT ${other} TO certlab_readonly`]],
+      undo: [['superuser', `REVOKE ${other} FROM certlab_readonly`]],
+      error: /certlab_readonly is a member of: /,
+    },
+    {
+      name: 'an extra attribute',
+      setup: [['superuser', 'ALTER ROLE certlab_readonly CREATEDB']],
+      undo: [['superuser', 'ALTER ROLE certlab_readonly NOCREATEDB']],
+      error: /certlab_readonly has unexpected attributes/,
+    },
+  ])('readonly.sql fails closed on $name', async ({ setup, undo, error }) => {
+    const run = async ([who, text]: ReadonlyStep) => {
+      if (who === 'owner') await asOwner.query(text);
+      else if (who === 'migrator') await asMigrator.query(text);
+      else await adminDb.query(text);
+    };
+    for (const step of setup) await run(step);
+    try {
+      await expect(readonly()).rejects.toThrow(error);
+    } finally {
+      for (const step of undo) await run(step);
+    }
+    await readonly();
   });
 });

@@ -37,6 +37,7 @@ Stage consumers never use the owner credential. Each reads its own SSM `SecureSt
 | --- | --- | --- |
 | Stage Lambda | `/certlab/stage/database/runtime-url` | `certlab_app`, pooled |
 | `Migrate the stage database` step of `Stage Terraform` | `/certlab/stage/database/migration-url` | `certlab_migrator`, direct |
+| Agents, through the maintainer's local PostgreSQL MCP | No SSM parameter: the OS credential store of the maintainer's machine ([PostgreSQL MCP](maintainer-local-setup.md#postgresql-mcp-stage-metadata)) | `certlab_readonly`, pooled |
 
 The maintainer uses the owner credential only for the steps here that name it, from the password manager, never stored on disk.
 
@@ -90,6 +91,8 @@ Roles, grants and parameters for the [credentials per consumer](auth-contract.md
 | `apps/api/db/roles/enable-login.sql` | Database owner, by the maintainer | Once, after the console password reset | Allows both roles to log in |
 | `apps/api/db/roles/grants.sql` | `certlab_migrator`, in the [migration step](stage-api-deploy.md#migrations) | After every migration batch, own transaction. Safe to rerun | Revokes every table privilege of `certlab_app` on the migrator's tables, then grants the list in the file |
 | `apps/api/db/roles/verify-grants.sql` | Any role, read-only; the migration step runs it as `certlab_migrator` | Right after `grants.sql`; the step fails on any failed check | One row per runtime privilege check; every `ok` must be true |
+| `apps/api/db/roles/readonly.sql` | Database owner, by the maintainer | Once, after `bootstrap.sql`. Safe to rerun | Creates `certlab_readonly` as `NOLOGIN` with a throwaway password, grants `CONNECT` and `USAGE` on `public` only, fails on anything more ([Read-only metadata role](#read-only-metadata-role)) |
+| `apps/api/db/roles/inspect-schema.sql` | `certlab_readonly`, read-only | Whenever an agent inspects the schema | The tables, columns and indexes of `public`, from the system catalogs |
 
 ### Ownership and privileges
 
@@ -140,6 +143,29 @@ In this order. Steps 1 to 3 touch only Neon and SSM and can run during review. S
 - **Migration step.** Runs `grants.sql` and then `verify-grants.sql` as `certlab_migrator` right after the migrator ([Migrations](stage-api-deploy.md#migrations)) and fails on any failure or false check. Table evidence: [Migration evidence](stage-api-deploy.md#migration-evidence).
 - **Stage invites.** `certlab_app` cannot issue invites. The invite command uses the owner credential (a member of `neon_superuser`, which holds `pg_write_all_data`). For each run, take the owner password from the password manager and pass the direct URL, TLS required, at a prompt without echo, as [Stage invites](../apps/api/README.md#stage-invites) shows.
 - **Tests.** `apps/api/test/db-roles.database.test.ts` checks the four files in a disposable PostgreSQL with the real migrations, including that `bootstrap.sql` fails closed. It runs in `pnpm test` with the CI `Test` job's PostgreSQL ([Database tests](../apps/api/README.md#database-tests)).
+
+### Read-only metadata role
+
+`certlab_readonly` lets agents inspect the migrated schema of stage: the tables, columns and indexes of `public`. It reads no row.
+
+- **Privileges.** `CONNECT` on the database and `USAGE` on `public`, nothing else: no privilege on a table, column, sequence or function, no `CREATE` or `TEMPORARY`, no membership, no extra attribute. It cannot write, run DDL, become another role or use a schema other than `public`. The system catalogs stay readable, as for every role: they hold metadata, not application rows, and `pg_stats` hides the sample values of columns it cannot read.
+- **Checked, not trusted.** `readonly.sql` fails when the role holds anything more, through a direct grant, an owned object, default privileges or `PUBLIC`. Its error lists what to revoke.
+- **Catalog, not `information_schema`.** The `information_schema` views list only tables on which a role holds a privilege, so they list nothing here. Use `inspect-schema.sql`, or a tool built on `pg_catalog`.
+- **No other role for this access.** Never the owner, `certlab_app` or `certlab_migrator`.
+- **Tests.** `apps/api/test/db-roles.database.test.ts` runs `readonly.sql` and `inspect-schema.sql` in the same disposable PostgreSQL: the role sees the same metadata as a superuser, every read of a row, write, DDL and change of role is refused, and `readonly.sql` fails closed on each extra privilege.
+
+**Maintainer procedure.** No pull request merge or AWS change is tied to it:
+
+1. **Create the role.** As in [step 1](#maintainer-procedure), as the owner on the direct endpoint: `psql -X -v ON_ERROR_STOP=1 -1 -f apps/api/db/roles/readonly.sql`.
+2. **Set the password and allow the login.** In the Neon console, on `stage`, reset the password of `certlab_readonly`. Store the **pooled** URL of `certlab_readonly`, TLS required, only in the OS credential store of your machine ([PostgreSQL MCP](maintainer-local-setup.md#postgresql-mcp-stage-metadata)). Then, as the owner, `psql -X -v ON_ERROR_STOP=1 -c 'ALTER ROLE certlab_readonly LOGIN'`, and run `readonly.sql` again: it must succeed.
+3. **Connect the MCP** as [PostgreSQL MCP](maintainer-local-setup.md#postgresql-mcp-stage-metadata) describes.
+4. **Record the evidence** below.
+
+| Check | How | Expected |
+| --- | --- | --- |
+| The role holds nothing more | Second run of `readonly.sql` in step 2 | It succeeds |
+| The role connects and inspects | `inspect-schema.sql` through the MCP | Table count, column count and index count of `public`, matching the latest migration |
+| The role reads no row | `SELECT count(*) FROM "user";` through the MCP | `permission denied for table user` |
 
 ### Evidence to record
 

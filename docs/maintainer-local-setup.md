@@ -86,6 +86,46 @@ Agents set `export AWS_PROFILE=certlab-stage-read` and also pass `--profile cert
 
 Private to the machine and never versioned: `~/.aws/config`, `~/.aws/credentials`, `~/.aws/sso/cache`, account IDs, the Identity Center start URL, e-mails and real ARNs. `~/.aws/credentials` must hold no Certlab credentials.
 
+## PostgreSQL MCP (stage metadata)
+
+A local PostgreSQL MCP lets agents inspect the schema of stage as `certlab_readonly` ([Read-only metadata role](neon-stage-runbook.md#read-only-metadata-role)). The role is the boundary: it reads metadata only, whatever the server allows. A read-only mode of the server is an extra guard, never the only one.
+
+- **Server.** Any PostgreSQL MCP server that runs SQL queries, pinned to an exact version. Point agents at the queries of `apps/api/db/roles/inspect-schema.sql`: tools built on `information_schema` list no table for this role.
+- **Credential.** The pooled URL of `certlab_readonly`, TLS required, lives only in the OS credential store. Never in `.mcp.json`, a command argument, shell history, a `.env` file or chat. On macOS, store it at a prompt, without echo:
+
+  ```sh
+  security add-generic-password -s certlab-stage-readonly -a certlab_readonly -w
+  ```
+
+- **Launcher.** An ignored helper in `.agent-local/` reads the URL and starts the server. Pass the URL the way the server documents it through the environment:
+
+  ```sh
+  #!/bin/sh
+  # .agent-local/certlab-stage-readonly-mcp
+  url="$(security find-generic-password -s certlab-stage-readonly -w)" || exit 1
+  <URL environment variable of the server>="$url" exec <pinned server command>
+  ```
+
+- **`.mcp.json`.** Only the launcher, with no URL:
+
+  ```json
+  {
+    "mcpServers": {
+      "certlab-stage-db": { "command": "<clone>/.agent-local/certlab-stage-readonly-mcp" }
+    }
+  }
+  ```
+
+Agents use the MCP tools only. They never read the credential store item or run the launcher by hand. Check that both files stay ignored and untracked:
+
+```sh
+git check-ignore .mcp.json .agent-local/certlab-stage-readonly-mcp
+git ls-files .mcp.json .agent-local
+scripts/check-public-repo-hygiene.sh
+```
+
+The first command lists both paths, the second prints nothing and the third passes.
+
 ## Discord MCP
 
 The Discord MCP used by maintainers is a community integration, not an official Discord product. Pin its version, restrict it to an explicit guild allow-list, expose only the required toolsets, and start in read-only mode. Grant the Discord bot access only to the channels it needs.
