@@ -57,7 +57,9 @@ Terraform adopts the role with the two `import` blocks in `infra/envs/stage/impo
         "Action": "ssm:GetParameter",
         "Resource": [
           "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/google-client-id",
-          "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/google-client-secret"
+          "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/google-client-secret",
+          "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/github-client-id",
+          "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/github-client-secret"
         ]
       },
       {

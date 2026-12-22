@@ -224,6 +224,13 @@ Decision D1. Each provider uses the redirect flow of Better Auth and ends in the
 | Provider | Scopes | Email used |
 |---|---|---|
 | Google (LAB-59) | `openid email profile` (library default) | The ID token `email`, with `email_verified` as the verified flag |
+| GitHub (LAB-60) | `user:email` only. The public profile (`GET /user`) needs no scope, so the library default `read:user` is not requested | The public profile email, or else the primary address of `GET /user/emails`, with that list's `verified` flag |
+
+**GitHub email.** Most GitHub accounts keep their address private, so `GET /user` returns no email. `user:email` lets `GET /user/emails` return private addresses too:
+
+- **Private address.** The primary address is used, with its `verified` flag.
+- **Unverified address.** A new user is refused with `SIGN_UP_NOT_ALLOWED`. An address the list cannot confirm counts as unverified: when `GET /user/emails` fails, a public address is used but never verified.
+- **No address.** With no public address and an empty or unavailable list, the callback answers `email_not_found` and creates nothing.
 
 **Failures** redirect to the `errorCallbackURL` of the start, or to the error page of [Origins](#origins), with the code in `error`. A failure before the user transaction commits creates no user, account or session, and leaves an invite unconsumed. A failure of the session creation after that commit keeps the user, the account and the consumed invite.
 

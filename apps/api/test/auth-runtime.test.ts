@@ -33,6 +33,8 @@ const secrets: Record<string, string> = {
   DATABASE_URL: databaseUrl,
   GOOGLE_CLIENT_ID: 'sentinel-google-client-id',
   GOOGLE_CLIENT_SECRET: 'sentinel-google-client-secret',
+  GITHUB_CLIENT_ID: 'sentinel-github-client-id',
+  GITHUB_CLIENT_SECRET: 'sentinel-github-client-secret',
 };
 const reader = (values: Record<string, string | undefined> = secrets): SecretReader =>
   vi.fn((setting: string) => Promise.resolve(values[setting]));
@@ -181,6 +183,18 @@ describe('loadAuth', () => {
       enabledEnv,
       { ...secrets, GOOGLE_CLIENT_SECRET: '' },
       'GOOGLE_CLIENT_SECRET',
+    ],
+    [
+      'a missing GitHub client ID',
+      enabledEnv,
+      { ...secrets, GITHUB_CLIENT_ID: undefined },
+      'GITHUB_CLIENT_ID',
+    ],
+    [
+      'an empty GitHub client secret',
+      enabledEnv,
+      { ...secrets, GITHUB_CLIENT_SECRET: '' },
+      'GITHUB_CLIENT_SECRET',
     ],
     [
       'an invalid database URL',

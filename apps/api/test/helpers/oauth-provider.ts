@@ -13,13 +13,27 @@ import type { createApp } from '../../src/app';
 
 type App = ReturnType<typeof createApp>;
 
+/** One address of `GET https://api.github.com/user/emails`. */
+export interface GitHubEmail {
+  email: string;
+  primary: boolean;
+  verified: boolean;
+}
+
 /** What the provider reports about the person who signed in. */
 export interface ProviderProfile {
-  /** The provider account id: Google `sub`. */
+  /** The provider account id: Google `sub`, GitHub `id`. */
   id: string;
   email: string;
   emailVerified: boolean;
   name?: string;
+  /**
+   * GitHub only. `publicEmail` puts `email` on the public profile (`GET /user`); by default it is
+   * private (`null`), as for most accounts. `emails` replaces the default list of
+   * `GET /user/emails` (`email` as the primary address, with `emailVerified`), and `'unavailable'`
+   * makes that endpoint answer 403, as without the `user:email` scope.
+   */
+  github?: { publicEmail?: boolean; emails?: GitHubEmail[] | 'unavailable' };
 }
 
 /** An access token of the simulated provider, so tests can check it never reaches a log. */
@@ -47,6 +61,10 @@ async function formOf(input: FetchInput, init?: RequestInit) {
   return new URLSearchParams(typeof body === 'string' ? body : '');
 }
 
+function headersOf(input: FetchInput, init?: RequestInit) {
+  return input instanceof Request ? input.headers : new Headers(init?.headers);
+}
+
 function urlOf(input: FetchInput) {
   if (typeof input === 'string') return input;
   return input instanceof URL ? input.href : input.url;
@@ -60,6 +78,11 @@ function urlOf(input: FetchInput) {
 export function simulateProviders() {
   const codes = new Map<string, ProviderProfile>();
   const tokenRequests: URLSearchParams[] = [];
+  /** The profile of a GitHub access token, which is `<testAccessToken>-<code>`. */
+  const githubProfileOf = (input: FetchInput, init?: RequestInit) => {
+    const authorization = headersOf(input, init).get('Authorization') ?? '';
+    return codes.get(authorization.replace(`Bearer ${testAccessToken}-`, ''));
+  };
 
   const fetchMock = vi.fn(async (input: FetchInput, init?: RequestInit) => {
     const url = urlOf(input);
@@ -82,6 +105,35 @@ export function simulateProviders() {
           name: profile.name ?? 'Tester',
         }),
       });
+    }
+    if (url === 'https://github.com/login/oauth/access_token') {
+      const form = await formOf(input, init);
+      tokenRequests.push(form);
+      const profile = codes.get(form.get('code') ?? '');
+      // GitHub answers a refused code with 200 and an `error` field.
+      if (profile === undefined) return json({ error: 'bad_verification_code' });
+      const accessToken = `${testAccessToken}-${form.get('code') ?? ''}`;
+      return json({ access_token: accessToken, token_type: 'bearer', scope: 'user:email' });
+    }
+    if (url === 'https://api.github.com/user') {
+      const profile = githubProfileOf(input, init);
+      if (profile === undefined) return json({ message: 'Bad credentials' }, 401);
+      return json({
+        id: profile.id,
+        login: `login-${profile.id}`,
+        name: profile.name ?? 'Tester',
+        email: profile.github?.publicEmail === true ? profile.email : null,
+        avatar_url: null,
+      });
+    }
+    if (url === 'https://api.github.com/user/emails') {
+      const profile = githubProfileOf(input, init);
+      if (profile === undefined) return json({ message: 'Bad credentials' }, 401);
+      const emails = profile.github?.emails ?? [
+        { email: profile.email, primary: true, verified: profile.emailVerified },
+      ];
+      if (emails === 'unavailable') return json({ message: 'Resource not accessible' }, 403);
+      return json(emails.map((entry) => ({ ...entry, visibility: null })));
     }
     throw new Error(`Unexpected outgoing request in a test: ${url}`);
   });

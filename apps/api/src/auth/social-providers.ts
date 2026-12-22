@@ -6,7 +6,7 @@ import type { SocialProviders } from 'better-auth/social-providers';
 // provider and live in the Better Auth configuration (src/auth/auth.ts), not here.
 
 /** The providers of the route matrix, in the order the startup reads their credentials. */
-export const socialProviderIds = ['google'] as const;
+export const socialProviderIds = ['google', 'github'] as const;
 
 export type SocialProviderId = (typeof socialProviderIds)[number];
 
@@ -23,12 +23,20 @@ export type SocialCredentials = Readonly<Record<SocialProviderId, ProviderCreden
  *
  * Only the redirect flow of the route matrix signs in: the Google ID token sign-in of
  * `POST /sign-in/social` (an `idToken` body) is off, so every OAuth sign-up goes through the
- * callback, where admission reads the server-trusted invite.
+ * callback, where admission reads the server-trusted invite. GitHub has no ID token sign-in.
+ *
+ * GitHub asks only for `user:email`, not the library default `read:user user:email`: the public
+ * profile (`GET /user`) needs no scope, and `user:email` lets `GET /user/emails` return a private
+ * address with its verified flag (docs/auth-contract.md, "OAuth providers").
  */
 export const socialProviderConfig = {
   google: {
     settings: { clientId: 'GOOGLE_CLIENT_ID', clientSecret: 'GOOGLE_CLIENT_SECRET' },
     options: { disableIdTokenSignIn: true },
+  },
+  github: {
+    settings: { clientId: 'GITHUB_CLIENT_ID', clientSecret: 'GITHUB_CLIENT_SECRET' },
+    options: { disableDefaultScope: true, scope: ['user:email'] },
   },
 } as const satisfies Record<
   SocialProviderId,

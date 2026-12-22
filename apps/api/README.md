@@ -144,6 +144,7 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](.
 | Auth secret, 32 characters or more | `AUTH_SECRET` | SSM `/certlab/stage/auth/secret`, named by `AUTH_SECRET_PARAMETER` |
 | Database URL | `DATABASE_URL` | SSM `/certlab/stage/database/runtime-url`, named by `DATABASE_URL_PARAMETER` |
 | Google OAuth client ID and secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with Google | SSM `/certlab/stage/auth/google-client-id` and `/certlab/stage/auth/google-client-secret`, named by `GOOGLE_CLIENT_ID_PARAMETER` and `GOOGLE_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../../commands/stage-oauth-apps.md)) |
+| GitHub OAuth client ID and secret | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with GitHub | SSM `/certlab/stage/auth/github-client-id` and `/certlab/stage/auth/github-client-secret`, named by `GITHUB_CLIENT_ID_PARAMETER` and `GITHUB_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../../commands/stage-oauth-apps.md)) |
 | `EMAIL_FROM` (bare sender address) | Not read: the local server keeps emails in memory | `no-reply@stage.certlab.app` ([stage auth email](../../commands/stage-auth-email.md)) |
 | `AUTH_SECRET_VERSION` | — | `var.auth_secret_version`, not read by the code: changing it replaces the execution environments after a secret rotation |
 

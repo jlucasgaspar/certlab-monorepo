@@ -102,6 +102,8 @@ run "auth_is_off_by_default" {
 
       GOOGLE_CLIENT_ID_PARAMETER     = "/certlab/stage/auth/google-client-id"
       GOOGLE_CLIENT_SECRET_PARAMETER = "/certlab/stage/auth/google-client-secret"
+      GITHUB_CLIENT_ID_PARAMETER     = "/certlab/stage/auth/github-client-id"
+      GITHUB_CLIENT_SECRET_PARAMETER = "/certlab/stage/auth/github-client-secret"
     })
     error_message = "The function must get exactly the stage auth settings, with auth off and secret version 1."
   }
