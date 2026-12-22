@@ -22,7 +22,7 @@ import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpe
 
 // Better Auth with email and password on a disposable PostgreSQL 18, through node-postgres and the
 // transactional Drizzle adapter of the runtime (docs/auth-contract.md). Runs when
-// CERTLAB_TEST_DATABASE_URL is set, and always in CI. See "Database tests" in apps/api/README.md.
+// CERTLAB_TEST_DATABASE_URL is set, and always in CI. See "Database tests" in docs/api.md.
 
 const password = 'sentinel-password-7f3a9c';
 const day = 24 * 60 * 60 * 1000;

@@ -6,7 +6,7 @@
 
 Start each round, including a re-review, in a fresh session with the PR link, the base and head SHAs, the scope and the acceptance criteria. Record your findings before you compare them with earlier feedback, CI and automated reviews.
 
-1. Read the Linear issue and the PR description. Inspect the merge-base diff in a clean checkout at the head SHA. References: [architecture](../docs/design.md), [ADRs](../docs/adr/README.md), [repository security](../docs/repository-security.md).
+1. Read the Linear issue and the PR description. Inspect the merge-base diff in a clean checkout at the head SHA. References: [architecture](../docs/design.md), [ADRs](../docs/adr/CONTEXT.md), [repository security](../docs/repository-security.md).
 2. Trace the changed behavior from its entry point to each affected caller, stored record or external response, including failures that leave partial state.
 3. Check each risk area the change touches, and what proves it works:
 

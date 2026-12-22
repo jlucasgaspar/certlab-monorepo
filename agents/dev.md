@@ -15,7 +15,7 @@ Read the acceptance criteria and `AGENTS.md`. Check contracts, accepted decision
 
 Record what governs the implementation in the repository, in the same pull request:
 
-- **ADR** · Every significant architecture decision gets a numbered ADR in [`docs/adr/`](../docs/adr/README.md), with context, choice, consequences and the decision it replaces. A note on the issue alone is not enough.
+- **ADR** · Every significant architecture decision gets a numbered ADR in [`docs/adr/`](../docs/adr/CONTEXT.md), with context, choice, consequences and the decision it replaces. A note on the issue alone is not enough.
 - **Procedures in force** · A change to setup, validation, deploy, diagnosis or recovery updates its guide, runbook or command in the same pull request, so a checkout can run it without Linear.
 
 Use a Linear document linked to the issue or its parent, or a note on the issue when the context is short, only for discussion, context and history:

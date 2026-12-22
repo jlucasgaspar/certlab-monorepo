@@ -12,7 +12,7 @@ Open the failed run and read the first failed step. Before the migration nothing
 | --- | --- | --- |
 | Build the Lambda zip | Code or lock file does not build | Fix it in a pull request |
 | Assume the CI role | Trust, environment or secrets do not match | See [github-oidc-runbook.md](../docs/github-oidc-runbook.md) |
-| Terraform init or plan | Backend access, provider error or a denied read | Read the redacted log. A stuck lock: [infra/README.md](../infra/README.md#recovery) |
+| Terraform init or plan | Backend access, provider error or a denied read | Read the redacted log. A stuck lock: [docs/infrastructure.md](../docs/infrastructure.md#recovery) |
 | Plan guard | A blocked change; the step lists each address and action | `delete` or replace: [Delete and recreate a resource](stage-recover-resource.md#delete-and-recreate-a-resource). `forget` on a push: [Forget a resource](stage-recover-resource.md#forget-a-resource). Console-managed IAM: fix the console or the code. `differs from the reviewed plan` or a missing key: [Reviewed plan digest](../docs/stage-api-deploy.md#reviewed-plan-digest) |
 | Tip check, warning `Not migrated or applied: superseded` | A newer commit is the tip. Nothing ran | Confirm the newer run deployed; without one, dispatch from `main` |
 | Tip check failed | Unreadable tip, or a dispatch that is no longer the tip | Read the log. Dispatch again from `main`, first without apply |

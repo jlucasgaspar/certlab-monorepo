@@ -45,7 +45,7 @@ The role `stage-certlab-api` is created and changed by the maintainer in the con
 
 ## Auth settings and secret (phase 1.4)
 
-`infra/envs/stage/api.tf` passes the settings of [auth-contract.md](auth-contract.md#configuration-per-environment) as environment variables: `AUTH_ENABLED`, `AUTH_SECRET_VERSION`, `AUTH_BASE_URL`, `AUTH_TRUSTED_ORIGINS`, `AUTH_COOKIE_PREFIX`, `AUTH_SECURE_COOKIES`, the sender `EMAIL_FROM` ([stage auth email](../commands/stage-auth-email.md)), and the names (never the values) of `AUTH_SECRET_PARAMETER`, `DATABASE_URL_PARAMETER`, `GOOGLE_CLIENT_ID_PARAMETER`, `GOOGLE_CLIENT_SECRET_PARAMETER`, `GITHUB_CLIENT_ID_PARAMETER` and `GITHUB_CLIENT_SECRET_PARAMETER` ([apps/api/README.md](../apps/api/README.md#settings)).
+`infra/envs/stage/api.tf` passes the settings of [auth-contract.md](auth-contract.md#configuration-per-environment) as environment variables: `AUTH_ENABLED`, `AUTH_SECRET_VERSION`, `AUTH_BASE_URL`, `AUTH_TRUSTED_ORIGINS`, `AUTH_COOKIE_PREFIX`, `AUTH_SECURE_COOKIES`, the sender `EMAIL_FROM` ([stage auth email](../commands/stage-auth-email.md)), and the names (never the values) of `AUTH_SECRET_PARAMETER`, `DATABASE_URL_PARAMETER`, `GOOGLE_CLIENT_ID_PARAMETER`, `GOOGLE_CLIENT_SECRET_PARAMETER`, `GITHUB_CLIENT_ID_PARAMETER` and `GITHUB_CLIENT_SECRET_PARAMETER` ([api.md](api.md#settings)).
 
 - **`AUTH_ENABLED`** (default `false`): no secret read, no database connection, and no `/auth/*` route or CORS. Setting it back to `false` is the fast rollback ([auth-contract.md](auth-contract.md#roll-back)).
 - **With `true`**, the function reads `/certlab/stage/auth/secret`, `/certlab/stage/database/runtime-url` and the [OAuth credentials](../commands/stage-oauth-apps.md) at cold start. A missing, empty or short (under 32 characters) secret, or a denied read, stops the cold start with one log line that names the setting, never a value; the function then serves nothing, `GET /health` included. **Merge `true` only after** the [auth secret](../commands/stage-console-change.md#create-the-auth-secret) and the [OAuth credentials](../commands/stage-oauth-apps.md) exist and `ReadAuthSecret` and `ReadOAuthCredentials` are in the console.
@@ -200,7 +200,7 @@ For a change that forces a replacement, a `tainted` resource or the revert of su
 - **No emergency shutdown.** A code rollback leaves the public endpoint, the invoke permission and the CI policy in place. To stop the API, the maintainer disables the workflow, waits for every running and pending run, then deletes the resources in the console, forgets them with a reviewed `removed` block and restores the previous CI policy.
 - **Removing a tag or the log retention** fails with `AccessDenied`, and the guard does not catch it: [Remove a tag or the log retention](../commands/stage-console-change.md#remove-a-tag-or-the-log-retention).
 - **Drift.** A plan that updates the federation or the execution role means the console and the code differ. Do not apply it; fix one side and plan again. The guard fails it.
-- **Redaction filter or lock.** A Terraform step whose log ends abruptly, or a run that died, can leave the native lock file: follow [infra/README.md](../infra/README.md#recovery), then read the log.
+- **Redaction filter or lock.** A Terraform step whose log ends abruptly, or a run that died, can leave the native lock file: follow [infrastructure.md](infrastructure.md#recovery), then read the log.
 
 ## HTTP contract
 

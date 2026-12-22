@@ -5,7 +5,7 @@
 //
 // It prints the token once, for the maintainer to hand to the tester privately, and the expiry. It
 // never prints the URL, the email or a text of the server or of the driver.
-// See apps/api/README.md#stage-invites.
+// See docs/api.md#stage-invites.
 
 import { createDatabaseClient, databaseConnection } from '../db/runtime-database';
 import { errorTypeOf } from '../http/thrown-values';

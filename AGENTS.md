@@ -18,7 +18,17 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 
 **Each role's guidance lives only in `agents/<role>.md`.** There are no per-role skills: a local agent profile points to its `agents/<role>.md` and keeps only private settings (accounts, paths, chat tools). Change a role's steps there, not in a local copy.
 
-Each folder of `docs/`, `apps/` and `packages/`, and each code folder under `src/`, has a short `CONTEXT.md` that says what it is for.
+## Where documentation goes
+
+**Put each piece of documentation in one place and link to it instead of copying it.**
+
+| File | Where | What it holds |
+| --- | --- | --- |
+| `README.md` | The repository root only | The entry point: what Certlab is, setup, common commands and links to the maps. No other folder has a `README.md` |
+| `CONTEXT.md` | Each folder of `docs/`, `apps/`, `packages/` and `infra/`, each code folder under `src/`, and each agent guidance folder above | A short map of the folder: what it is for, with links to its files, subfolders and guide, and the folder's own index when it has one, such as the ADR list. Procedures and contracts go to a guide |
+| Technical guide | `docs/<topic>.md` | Contracts, settings, runbooks and contributor guides, such as [`docs/api.md`](docs/api.md) and [`docs/infrastructure.md`](docs/infrastructure.md). List each new guide in [`docs/CONTEXT.md`](docs/CONTEXT.md) |
+
+Procedures run on request go to `commands/` and always-on rules to `rules/` ([Where to find agent guidance](#where-to-find-agent-guidance)).
 
 ## Writing Markdown
 
@@ -27,18 +37,16 @@ Each folder of `docs/`, `apps/` and `packages/`, and each code folder under `src
 
 ## Setup and commands
 
-- Prerequisites: Node.js 26 (see `.nvmrc`), pnpm (version pinned by the `packageManager` field), and [gitleaks](https://github.com/gitleaks/gitleaks) on your `PATH`. See `docs/git-hooks.md`.
-- Install with `pnpm install --frozen-lockfile`; this also installs the local Git hooks.
+- Prerequisites, setup and the full command list are in [README.md](README.md#prerequisites).
 - Validate from the repository root before opening a pull request:
   - `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`
   - `pnpm lint:commits` validates every commit of your branch against `main`
   - `scripts/check-public-repo-hygiene.sh`
-- `pnpm format` rewrites files with Prettier. `pnpm test:hooks` checks that the commit message and secret-scan hooks work.
 - CI runs the same checks and is the definitive gate; see `docs/ci.md`.
 
 ## Repository layout
 
-- `apps/api` and `apps/web` are the deployable apps; `packages/{contracts,core,tokens,config}` are shared packages. `infra/` holds the Terraform code. `apps/mobile`, `packages/{ui-web,i18n}` and `content/` arrive in later roadmap phases.
+- The folder layout is in [README.md](README.md#repository-layout).
 - `packages/config` holds the shared TypeScript, ESLint, Prettier and Vitest presets. Workspaces consume them instead of redefining rules.
 - Apps may depend on packages. Packages never depend on apps. `contracts` and `core` must not depend on React, Hono, the DOM or Node-only APIs.
 

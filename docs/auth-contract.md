@@ -264,7 +264,7 @@ Decision D2. A Google or GitHub sign-in never links automatically to an existing
 
 Decision D3 waives email verification only while stage is limited to authorized testers. A list of addresses would check only what a person types, and sign-up without verification never proves ownership. So the exposure requires a server-side admission proof that the maintainer issues.
 
-- **Invite.** The maintainer issues one invite per tester with a maintainer-only command that runs outside the Lambda, with a maintainer database credential ([apps/api/README.md](../apps/api/README.md)).
+- **Invite.** The maintainer issues one invite per tester with a maintainer-only command that runs outside the Lambda, with a maintainer database credential ([api.md](api.md#stage-invites)).
   - The command takes the email, generates a random 32-byte token, prints it once for the maintainer to hand over privately, and stores a `stage_invite` row: the lower-cased email, the SHA-256 hash of the token, an expiry (7 days) and an empty consumption time.
   - The token is never stored, written in the repository, tickets, CI output or logs.
   - The runtime role reads invites and sets the consumption time only; it cannot create one.
@@ -313,7 +313,7 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 
 - **Enabled explicitly.** Better Auth turns its limiter on only when `NODE_ENV` is `production`, so the configuration sets `rateLimit.enabled: true`.
 - **Window.** As in Better Auth 1.7, the counter keeps `count` and `lastRequest` (the last accepted request). At the limit, requests are rejected until a full window has passed since `lastRequest`, and the next one restarts the counter at 1. A rejected request changes nothing. `Retry-After` is the time left until `lastRequest` plus the window when the refusal reads it, in whole seconds rounded up and at least 1.
-- **Shared counter.** The counters live in the `rate_limit` table of the same PostgreSQL ([apps/api/README.md](../apps/api/README.md#database)), shared by every Lambda instance and cold start.
+- **Shared counter.** The counters live in the `rate_limit` table of the same PostgreSQL ([api.md](api.md#database)), shared by every Lambda instance and cold start.
 - **Key without the concrete path.** `rateLimit.customStorage` (the `consume(key, rule)` interface) replaces the concrete path of the `<ip>|<path>` key with the route-matrix pattern (for example `/reset-password/:token`), so no token is stored, and checks and increments in one conditional statement.
 - **Key source.** The Lambda entry point drops any incoming `x-certlab-client-ip` header and sets it from `requestContext.http.sourceIp` (payload 2.0); the local server uses the socket address. Better Auth reads only that header (`advanced.ipAddress.ipAddressHeaders`); `X-Forwarded-For` is never trusted. A proxy in front of API Gateway would need a new decision.
 - **Missing or invalid IP.** Rejected before the handler with 500 `internal_error`, logging the reason, never the value; otherwise Better Auth would use one shared `no-trusted-ip` bucket where one client blocks everyone.

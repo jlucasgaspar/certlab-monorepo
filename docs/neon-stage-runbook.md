@@ -141,8 +141,8 @@ In this order. Steps 1 to 3 touch only Neon and SSM and can run during review. S
 ### Hand-offs
 
 - **Migration step.** Runs `grants.sql` and then `verify-grants.sql` as `certlab_migrator` right after the migrator ([Migrations](stage-api-deploy.md#migrations)) and fails on any failure or false check. Table evidence: [Migration evidence](stage-api-deploy.md#migration-evidence).
-- **Stage invites.** `certlab_app` cannot issue invites. The invite command uses the owner credential (a member of `neon_superuser`, which holds `pg_write_all_data`). For each run, take the owner password from the password manager and pass the direct URL, TLS required, at a prompt without echo, as [Stage invites](../apps/api/README.md#stage-invites) shows.
-- **Tests.** `apps/api/test/db-roles.database.test.ts` checks the four files in a disposable PostgreSQL with the real migrations, including that `bootstrap.sql` fails closed. It runs in `pnpm test` with the CI `Test` job's PostgreSQL ([Database tests](../apps/api/README.md#database-tests)).
+- **Stage invites.** `certlab_app` cannot issue invites. The invite command uses the owner credential (a member of `neon_superuser`, which holds `pg_write_all_data`). For each run, take the owner password from the password manager and pass the direct URL, TLS required, at a prompt without echo, as [Stage invites](api.md#stage-invites) shows.
+- **Tests.** `apps/api/test/db-roles.database.test.ts` checks the four files in a disposable PostgreSQL with the real migrations, including that `bootstrap.sql` fails closed. It runs in `pnpm test` with the CI `Test` job's PostgreSQL ([Database tests](api.md#database-tests)).
 
 ### Read-only metadata role
 
