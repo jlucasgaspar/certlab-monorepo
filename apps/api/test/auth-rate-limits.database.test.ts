@@ -294,6 +294,8 @@ describe.skipIf(!runDatabaseTests)('every D8 limit', () => {
     '/delete-user': ['POST', '/delete-user'],
     '/sign-in/social': ['POST', '/sign-in/social'],
     '/callback/:providerId': ['GET', '/callback/github'],
+    '/verify-email': ['GET', '/verify-email?token=sentinel-verification-token'],
+    '/send-verification-email': ['POST', '/send-verification-email'],
   };
 
   it.each(authRateLimitPolicy.map((entry) => [entry.path, entry.rule ?? defaultAuthRateLimit]))(

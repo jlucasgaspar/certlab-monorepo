@@ -35,6 +35,8 @@ export const authRateLimitPolicy: readonly { path: string; rule?: RateLimitRule 
   { path: '/delete-user', rule: { window: 10 * 60, max: 3 } },
   { path: '/sign-in/social', rule: { window: 60, max: 10 } },
   { path: '/callback/:providerId', rule: { window: 60, max: 10 } },
+  { path: '/verify-email' },
+  { path: '/send-verification-email', rule: { window: 15 * 60, max: 3 } },
 ];
 
 /** A path under `/auth` that no entry of the policy covers. */

@@ -14,6 +14,7 @@ import {
   testSettings,
   trustedOrigin,
   untrustedOrigin,
+  signUpConfirmed,
 } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
 import {
@@ -65,17 +66,14 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
   });
 
   /** Signs up an invited user with a password; returns its session cookie and id. */
-  async function signUp(email: string, app = harness.app) {
+  async function signUp(email: string, subject: Pick<typeof harness, 'app' | 'email'> = harness) {
     const { token } = await issueInvite(database.pool, email);
-    const response = await call(app, 'POST', '/auth/sign-up/email', {
-      body: { name: 'Tester', email, password },
-      invite: token,
-    });
-    expect(response.status).toBe(200);
-    return {
-      cookie: defined(sessionCookie(response), 'a session cookie'),
-      userId: await userIdOf(email),
-    };
+    const cookie = await signUpConfirmed(
+      subject,
+      { name: 'Tester', email, password },
+      { invite: token },
+    );
+    return { cookie, userId: await userIdOf(email) };
   }
 
   async function userIdOf(email: string) {
@@ -117,9 +115,15 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     return defined(/\/reset-password\/([^?]+)\?/.exec(link)?.[1], 'the token of the link');
   }
 
-  /** The link and the token of the only email sent to the address. */
+  /** The reset emails sent so far, without the confirmation emails of the sign-ups (LAB-74). */
+  function resetEmails(sent = harness.email.sent) {
+    return sent.filter((message) => message.text.includes('/reset-password/'));
+  }
+
+  /** The link and the token of the only reset email sent to the address. */
   function emailedLink(email: string, sent = harness.email.sent) {
-    const messages = sent.filter((message) => message.to === email);
+    // The confirmation email of the sign-up goes to the same address first (LAB-74).
+    const messages = resetEmails(sent).filter((message) => message.to === email);
     expect(messages).toHaveLength(1);
     const message = defined(messages[0], 'the reset email');
     const url = defined(/: (https:\S+)/.exec(message.text)?.[1], 'the link of the text part');
@@ -253,7 +257,7 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
 
     expect(unknown.status).toBe(known.status);
     expect(await unknown.json()).toEqual(await known.json());
-    expect(harness.email.sent.map((message) => message.to)).toEqual(['reset-known@example.test']);
+    expect(resetEmails().map((message) => message.to)).toEqual(['reset-known@example.test']);
   });
 
   it.each([
@@ -376,7 +380,7 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
 
       expect(response.status).toBe(403);
       expect(await codeOf(response)).toBe('INVALID_REDIRECT_URL');
-      expect(harness.email.sent).toEqual([]);
+      expect(resetEmails()).toEqual([]);
     });
   });
 
@@ -424,7 +428,7 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
 
     /** Requests a reset, then fails its password update; returns what is left to check. */
     async function failedReset(email: string, { app, email: transport } = harness) {
-      const { cookie } = await signUp(email, app);
+      const { cookie } = await signUp(email, { app, email: transport });
       await requestReset(email, { app });
       const { token } = emailedLink(email, transport.sent);
       await withFailingPasswordUpdate(async () => {

@@ -3,6 +3,12 @@ import { APIError, createAuthMiddleware, signOut } from 'better-auth/api';
 
 import { checkAccountDeletion, deleteUserPath } from './deletion';
 import {
+  checkEmailVerification,
+  sendVerificationEmailPath,
+  verifyEmailPath,
+  signInPagePath,
+} from './email-verification';
+import {
   checkPasswordReset,
   requestPasswordResetPath,
   resetPagePath,
@@ -120,6 +126,35 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
       (body.redirectTo === undefined || body.redirectTo === '')
     ) {
       body = { ...body, redirectTo: `${webOrigin}${resetPagePath}` };
+    }
+    // Email verification: a link without a destination would end on the API, so a missing or empty
+    // `callbackURL` of a sign-up or a resend becomes the sign-in page of the Web UI.
+    if (
+      (ctx.path === '/sign-up/email' || ctx.path === sendVerificationEmailPath) &&
+      webOrigin !== undefined &&
+      isRecord(body) &&
+      (body.callbackURL === undefined || body.callbackURL === '')
+    ) {
+      body = { ...body, callbackURL: `${webOrigin}${signInPagePath}` };
+    }
+    // A confirmation link works once: the destination passes the origin rules, then only the open
+    // that moves the account from pending to confirmed succeeds.
+    // The confirmation uses the checked destination, and a relative one passes the rules of the
+    // library here, before the account changes: the received value, since encoding a Unicode path
+    // drops the host of `//host`.
+    if (ctx.path === verifyEmailPath && isRecord(query)) {
+      const { callbackURL } = query;
+      if (
+        typeof callbackURL === 'string' &&
+        callbackURL !== '' &&
+        !URL.canParse(callbackURL) &&
+        !isSafeRelativePath(callbackURL)
+      ) {
+        throw APIError.from('FORBIDDEN', BASE_ERROR_CODES.INVALID_CALLBACK_URL);
+      }
+      const checked = checkedDestinations(query, trustedOrigins);
+      const answer = await checkEmailVerification(ctx, checked);
+      if (answer !== undefined) return answer;
     }
     // D6: confirmation and re-authentication before the endpoint deletes anything.
     if (ctx.path === deleteUserPath) await checkAccountDeletion(ctx, isRecord(body) ? body : {});

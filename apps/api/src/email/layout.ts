@@ -1,3 +1,5 @@
+import type { SupportedLanguage } from '../http/language';
+
 // The base layout of the transactional emails, approved by the maintainer on 2026-12-21 (LAB-58):
 // the `base.html` of the design system email kit, with its slots as fields. It has no images, no
 // tracking and no remote content other than the fonts; clients without web fonts use the system
@@ -138,4 +140,73 @@ export function renderEmailLayout(s: EmailLayoutSlots): string {
 </body>
 </html>
 `;
+}
+
+/** The copy of an email that carries one link, in one language. */
+export interface LinkEmailCopy {
+  subject: string;
+  preheader: string;
+  eyebrow: string;
+  title: string;
+  intro: string;
+  ctaLabel: string;
+  /** HTML. */
+  details: string;
+  detailsText: string;
+  afterNote: string;
+  fallbackLabel: string;
+  /** HTML. */
+  notice: string;
+  noticeText: string;
+  footer: string;
+  signoff: string;
+}
+
+export interface LinkEmail {
+  subject: string;
+  html: string;
+  text: string;
+}
+
+export interface LinkEmailOptions {
+  language: SupportedLanguage;
+  /** The link of the button and of the fallback. */
+  url: string;
+  /** Where the woff2 files of the fonts are, without a trailing slash. */
+  fontBase: string;
+}
+
+/** The subject and both parts of an email that carries one link, in the given language. */
+export function renderLinkEmail(
+  copy: Record<SupportedLanguage, LinkEmailCopy>,
+  { language, url, fontBase }: LinkEmailOptions,
+): LinkEmail {
+  const c = copy[language];
+  const link = escapeHtml(url);
+  const html = renderEmailLayout({
+    ...c,
+    lang: language,
+    ctaUrl: link,
+    fallbackUrl: link,
+    fontBase: escapeHtml(fontBase),
+  });
+  const text = [
+    c.title.toUpperCase(),
+    '',
+    c.intro,
+    '',
+    `${c.ctaLabel}: ${url}`,
+    '',
+    c.detailsText,
+    '',
+    c.afterNote,
+    '',
+    c.noticeText,
+    '',
+    c.signoff,
+    '--',
+    c.footer,
+    '',
+  ].join('\n');
+  return { subject: c.subject, html, text };
 }

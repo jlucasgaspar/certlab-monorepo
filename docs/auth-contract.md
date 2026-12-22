@@ -15,7 +15,7 @@ How Better Auth runs in `apps/api`, and the order that turns authentication on i
 | Responses | Three layers, each with its own shape ([Response classes](#response-classes)) |
 | Cookies | Host-only, `Secure`, `HttpOnly`, `SameSite=Lax`, prefix per environment |
 | Origins and CORS | Stage trusts `https://stage.certlab.app` only; CORS in the application |
-| Session | Database sessions, 7 days, refreshed daily (D4) |
+| Session | Database sessions, 7 days, refreshed daily (D4); a password account gets one only after its email is confirmed (D3) |
 | Rate limits | Per trusted IP and route pattern, in PostgreSQL (D8) |
 | Admission | Single-use maintainer invite per email (D3); OAuth never links automatically (D2) |
 | Deletion | Immediate, confirmed and re-authenticated (D6) |
@@ -45,7 +45,7 @@ The Better Auth handler is mounted under `/auth/*`, with `basePath: '/auth'`. Li
 | Method and path | Owner | Session | Purpose |
 |---|---|---|---|
 | `GET /health` | Application | — | Liveness, unchanged |
-| `POST /auth/sign-up/email` | Better Auth | — | Create an account with email and password, only with a valid invite for that email ([Admission](#admission-in-stage)) |
+| `POST /auth/sign-up/email` | Better Auth | — | Create an account with email and password, only with a valid invite for that email ([Admission](#admission-in-stage)). Opens no session: it emails the confirmation link ([Email verification](#email-verification)) |
 | `POST /auth/sign-in/email` | Better Auth | — | Sign in with email and password |
 | `GET /auth/get-session` | Better Auth | Cookie | Read the current session |
 | `POST /auth/sign-out` | Better Auth | Cookie | Revoke the current session |
@@ -55,6 +55,8 @@ The Better Auth handler is mounted under `/auth/*`, with `basePath: '/auth'`. Li
 | `POST /auth/sign-in/social` | Better Auth | — | Start Google or GitHub sign-in. A first sign-in carries the invite ([Admission](#admission-in-stage)) |
 | `GET /auth/callback/:providerId` | Better Auth | — | OAuth callback for `google` and `github`. Creates an account only with a valid invite and a provider-verified email, never links to an existing account ([OAuth account linking](#oauth-account-linking)) |
 | `POST /auth/delete-user` | Better Auth | Cookie | Delete the signed-in account, with explicit confirmation and re-authentication ([Account deletion](#account-deletion)) |
+| `GET /auth/verify-email` | Better Auth | — | Link target: confirms the email of a password account once and redirects to the sign-in page, without a session ([Email verification](#email-verification)) |
+| `POST /auth/send-verification-email` | Better Auth | — | Send the confirmation link again to a pending account; the same answer for any address ([Email verification](#email-verification)) |
 | `GET /v1/me` | Application | Required | Minimal protected route: returns the authenticated user id |
 
 `GET /v1/me` is an application route under `/v1`, documented in OpenAPI with its session requirement ([Session check](#session-check)).
@@ -146,7 +148,7 @@ The API sets the cookie on `api.stage.certlab.app`. The Web UI on `stage.certlab
 
 | Event | Behavior |
 |---|---|
-| Sign-up or sign-in | Creates a database session row and sets the cookie. Password sign-up needs no email verification while [admission](#admission-in-stage) limits stage to invited testers (D3). The short session of the library (`rememberMe: false`) is not offered: the option is set back to `true`, so every session follows D4 |
+| Sign-up or sign-in | Sign-in creates a database session row and sets the cookie. A password sign-up opens no session, and a password sign-in answers 403 `EMAIL_NOT_VERIFIED` until the email is confirmed ([Email verification](#email-verification), D3). An OAuth sign-up or sign-in opens one at once: the provider verified the email. The short session of the library (`rememberMe: false`) is not offered: the option is set back to `true`, so every session follows D4 |
 | Use | `expiresIn` 7 days, refreshed once a day of use (`updateAge` 1 day), so an active session slides (D4). `cookieCache` stays off, so a revoked session fails on the next request |
 | Sign-out | Deletes the session row and clears the cookie. A body that fails the endpoint schema answers 400 and keeps the session. When the delete fails, it logs only the error type, answers 500 with an empty body and keeps the cookie, so the client can repeat the sign-out |
 | Password reset | Revokes every session of the user (`revokeSessionsOnPasswordReset: true`) |
@@ -199,6 +201,22 @@ The [route rate limits](#policy-decision-d8) apply to steps 1 and 4.
 - **Parts.** HTML and plain text. The button and the fallback link carry the same link. Both parts state the 1-hour validity and the single use, that every session ends after the change, and what to do without a request.
 - **Look.** No images, tracking or remote content other than the fonts. Bricolage Grotesque, Instrument Sans and DM Mono load through `@font-face` from `/fonts` on the first trusted origin (`https://stage.certlab.app/fonts/` in stage), which the Web UI serves from phase 1.6. Until then, and in clients without web fonts, the system stack applies with the same layout.
 - **Tests.** `test/reset-password-email.test.ts` compares both parts with copies of the approved previews; `test/password-reset.database.test.ts` runs the flow on PostgreSQL with the memory transport.
+
+## Email verification
+
+Decision D3 (LAB-74). A password account proves that it owns its email before it gets a session. Google and GitHub accounts are unaffected: the provider verified the email ([OAuth providers](#oauth-providers)).
+
+1. **Sign-up.** `POST /auth/sign-up/email` creates the account with `emailVerified: false`, sets no cookie and answers `200` with the library's generic body (`{ user }`). That body is the same when the email already has an account or the [admission](#admission-in-stage) refuses it, so the answer never tells whether an address has an account; then no account is created and no email is sent. A missing or empty `callbackURL` becomes the sign-in page, `/sign-in` on the first trusted origin; an absolute one must be on a trusted origin (`403 INVALID_CALLBACK_URL`).
+2. **The link.** The API emails `https://api.stage.certlab.app/auth/verify-email?token=<token>&callbackURL=<callbackURL>`. The token is a JWT that Better Auth signs with the auth secret, with the email and the user id, valid for 1 hour (`emailVerification.expiresIn`).
+3. **Confirmation.** Opening the link confirms that account only and redirects to `callbackURL`, with no session (`autoSignInAfterVerification: false`). The person then signs in with email and password.
+4. **Single use.** Better Auth 1.7.30 accepts a valid token again after the confirmation. A `hooks.before` check on `GET /verify-email` (`src/auth/email-verification.ts`) verifies the token, then confirms the email in one conditional update that only a pending account matches, so every link works once, even when it is opened twice at the same time. A used, invalid or forged token redirects to `callbackURL` with `error=INVALID_TOKEN`, an expired one with `error=TOKEN_EXPIRED`, and the email stays as it was. A destination off the trusted origins, or a relative one to another host such as `//host`, answers `403 INVALID_CALLBACK_URL` before the email changes.
+5. **Pending sign-in.** `POST /auth/sign-in/email` with the right password answers `403 EMAIL_NOT_VERIFIED` and sends nothing (`sendOnSignIn: false`).
+6. **Resend.** `POST /auth/send-verification-email` with `{ email, callbackURL? }` sends a new link to a pending account. It answers `200 { status: true }` for any address, with or without a session cookie, after at least 500 ms, and sends nothing to an unknown or confirmed one. The limit is 3 per IP in 15 minutes ([Policy](#policy-decision-d8)); above it, `429 rate_limited` with `Retry-After`.
+7. **Failures.** A failed send at sign-up or at a resend keeps the account pending and the answer unchanged, and only the error types are logged; a later resend recovers it. The link and the token never appear in logs, CI output or tickets. In stage, SES stays in the sandbox, so links reach only verified test recipients ([Email transport](#email-transport-decision-d7)).
+
+**The email** (`src/email/verify-email.ts`, from `verify-email.json` of the design system email kit): the layout, the language rule and the fonts of the [reset email](#password-reset). Subjects: `Confirme seu e-mail na CertLab` and `Confirm your CertLab email`. Both parts state the 1-hour validity, the single use and that the person signs in afterwards.
+
+**Tests.** `test/email-verification.database.test.ts` runs the flow on PostgreSQL with the memory transport; `test/verify-email.test.ts` compares both parts with copies of the approved previews.
 
 ## Account deletion
 
@@ -262,7 +280,7 @@ Decision D2. A Google or GitHub sign-in never links automatically to an existing
 
 ## Admission in stage
 
-Decision D3 waives email verification only while stage is limited to authorized testers. A list of addresses would check only what a person types, and sign-up without verification never proves ownership. So the exposure requires a server-side admission proof that the maintainer issues.
+A list of addresses would check only what a person types, so the admission is a server-side proof that the maintainer issues. A password account also confirms its email ([Email verification](#email-verification)).
 
 - **Invite.** The maintainer issues one invite per tester with a maintainer-only command that runs outside the Lambda, with a maintainer database credential ([api.md](api.md#stage-invites)).
   - The command takes the email, generates a random 32-byte token, prints it once for the maintainer to hand over privately, and stores a `stage_invite` row: the lower-cased email, the SHA-256 hash of the token, an expiry (7 days) and an empty consumption time.
@@ -275,7 +293,7 @@ Decision D3 waives email verification only while stage is limited to authorized 
 
   It consumes the row in the same transaction with a conditional update (consumption time still empty, one row affected), so two concurrent sign-ups cannot use one invite and a later failure rolls the consumption back. Both writes use the transaction-bound adapter ([Database transactions](#database-transactions)). Otherwise it throws a Better Auth `APIError` 403 with `SIGN_UP_NOT_ALLOWED`; on the OAuth path the callback redirects to the error URL with that code.
 - Signing in to an existing account is unaffected. An unused invite expires, or the maintainer deletes it. Removing an existing tester means deleting the account.
-- Opening stage beyond invited testers needs the D3 review (email verification) and the stage privacy notice of phase 1.5.
+- Whether stage keeps the invites is decided in the rollout (LAB-64).
 
 ## Rate limits
 
@@ -302,6 +320,8 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 | `POST /auth/reset-password` (not exposed yet) | `<ip>\|/reset-password` | 5 | 15 min | Better Auth limiter | Same |
 | `GET /auth/reset-password/:token` (not exposed yet) | `<ip>\|/reset-password/:token` | 100 | 10 s (default) | Better Auth limiter | Same |
 | `POST /auth/delete-user` | `<ip>\|/delete-user` | 3 | 10 min | Better Auth limiter | Same |
+| `POST /auth/send-verification-email` | `<ip>\|/send-verification-email` | 3 | 15 min | Better Auth limiter | Same |
+| `GET /auth/verify-email` | `<ip>\|/verify-email` | 100 | 10 s (default) | Better Auth limiter | Same |
 | `POST /auth/sign-in/social` (not exposed yet) | `<ip>\|/sign-in/social` | 10 | 60 s | Better Auth limiter | Same |
 | `GET /auth/callback/:providerId` (not exposed yet) | `<ip>\|/callback/:providerId` | 10 | 60 s | Better Auth limiter | Same |
 | Any request to `/auth/*` without a trusted IP | None (never counted) | — | — | Mount, before the handler | 500 `internal_error` |
@@ -373,7 +393,7 @@ Approved by the maintainer. A change goes through the ticket it affects and an u
 |---|---|
 | D1 | OAuth with Google and GitHub; Sign in with Apple in phase 3 |
 | D2 | Never link an OAuth sign-in to an existing email automatically ([OAuth account linking](#oauth-account-linking)) |
-| D3 | No email verification while invites limit stage to testers ([Admission in stage](#admission-in-stage)); reviewed before access opens |
+| D3 | A password account confirms its email with a single-use link, valid for 1 hour, before it gets a session; the resend is limited ([Email verification](#email-verification)) |
 | D4 | Sessions last 7 days, refreshed once a day of use, no cookie cache |
 | D5 | Reset token valid 1 hour, single use; a reset revokes every session ([Password reset](#password-reset)) |
 | D6 | Immediate deletion with confirmation and re-authentication, no confirmation email ([Account deletion](#account-deletion)) |

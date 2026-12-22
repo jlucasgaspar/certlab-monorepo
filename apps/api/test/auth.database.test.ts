@@ -15,6 +15,8 @@ import {
   testSettings,
   trustedOrigin,
   untrustedOrigin,
+  confirmationPathOf,
+  signUpConfirmed,
 } from './helpers/auth-harness';
 import { withConsumptionBarrier } from './helpers/consumption-barrier';
 import { captureLogs } from './helpers/log-capture';
@@ -66,19 +68,19 @@ function tokenOf(cookie: string) {
   );
 }
 
-async function signUp(app: ReturnType<typeof createAuthApp>['app'], email: string) {
+/** A confirmed password account, signed in; returns its session cookie. */
+async function signUp(
+  harness: Pick<ReturnType<typeof createAuthApp>, 'app' | 'email'>,
+  email: string,
+) {
   const { token } = await issueInvite(database.pool, email);
-  const response = await call(app, 'POST', '/auth/sign-up/email', {
-    body: signUpBody(email),
-    invite: token,
-  });
-  expect(response.status).toBe(200);
-  return defined(sessionCookie(response), 'a session cookie');
+  return await signUpConfirmed(harness, signUpBody(email), { invite: token });
 }
 
 describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => {
   let logs: ReturnType<typeof captureLogs>;
   let app: ReturnType<typeof createAuthApp>['app'];
+  let mail: ReturnType<typeof createAuthApp>['email'];
 
   beforeAll(async () => {
     database = await createTestDatabase();
@@ -91,22 +93,29 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
   beforeEach(() => {
     logs = captureLogs();
-    ({ app } = createAuthApp(database, { logger: logs.logger }));
+    ({ app, email: mail } = createAuthApp(database, { logger: logs.logger }));
   });
 
   describe('sign-up with an invite', () => {
-    it('creates the account, consumes the invite and sets the session cookie', async () => {
+    it('creates the account and consumes the invite; the session waits for the confirmation', async () => {
       const email = 'valid@example.test';
       const { token } = await issueInvite(database.pool, 'Valid@Example.test ');
 
-      const response = await call(app, 'POST', '/auth/sign-up/email', {
+      const signUpResponse = await call(app, 'POST', '/auth/sign-up/email', {
         body: signUpBody(email),
         invite: token,
       });
 
-      expect(response.status).toBe(200);
+      expect(signUpResponse.status).toBe(200);
+      expect(signUpResponse.headers.getSetCookie()).toEqual([]);
       expect(await count('user', email)).toBe(1);
       expect(await inviteState(email)).toEqual([true]);
+
+      expect((await call(app, 'GET', confirmationPathOf(mail.sent, email))).status).toBe(302);
+      const response = await call(app, 'POST', '/auth/sign-in/email', {
+        body: { email, password: signUpBody(email).password },
+      });
+      expect(response.status).toBe(200);
       // Host-only (no Domain), Secure, HttpOnly, SameSite=Lax, 7 days, prefixed per environment.
       const header = response.headers
         .getSetCookie()
@@ -121,23 +130,27 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       ['no invite', undefined, 'none@example.test', 'none@example.test'],
       ['a wrong token', 'wrong-token', 'wrong@example.test', 'wrong@example.test'],
       ['a token issued for another email', 'issued', 'other@example.test', 'owner@example.test'],
-    ])('refuses %s with SIGN_UP_NOT_ALLOWED and no user', async (_case, token, email, invited) => {
-      const issued = await issueInvite(database.pool, invited);
+    ])(
+      'refuses %s with no user, as a success would answer',
+      async (_case, token, email, invited) => {
+        const issued = await issueInvite(database.pool, invited);
 
-      const response = await call(app, 'POST', '/auth/sign-up/email', {
-        body: signUpBody(email),
-        ...(token === undefined ? {} : { invite: token === 'issued' ? issued.token : token }),
-      });
+        const response = await call(app, 'POST', '/auth/sign-up/email', {
+          body: signUpBody(email),
+          ...(token === undefined ? {} : { invite: token === 'issued' ? issued.token : token }),
+        });
 
-      expect(response.status).toBe(403);
-      expect(await response.json()).toEqual({
-        code: 'SIGN_UP_NOT_ALLOWED',
-        message: 'Sign-up is not allowed.',
-      });
-      expect(response.headers.getSetCookie()).toEqual([]);
-      expect(await count('user', email)).toBe(0);
-      expect(await inviteState(invited)).toEqual([false]);
-    });
+        // With email verification, Better Auth 1.7.30 answers a refused sign-up with the generic
+        // body of a success, so the answer does not tell whether the email has an account. No user
+        // is created and no email is sent.
+        expect(response.status).toBe(200);
+        expect(Object.keys((await response.json()) as object)).toEqual(['user']);
+        expect(response.headers.getSetCookie()).toEqual([]);
+        expect(await count('user', email)).toBe(0);
+        expect(mail.sent.filter((message) => message.to === email)).toEqual([]);
+        expect(await inviteState(invited)).toEqual([false]);
+      },
+    );
 
     it('refuses an expired invite', async () => {
       const email = 'expired@example.test';
@@ -148,7 +161,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
         invite: token,
       });
 
-      expect(response.status).toBe(403);
+      expect(response.status).toBe(200);
       expect(await count('user', email)).toBe(0);
     });
 
@@ -166,7 +179,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
         invite: token,
       });
 
-      expect(again.status).toBe(403);
+      expect(again.status).toBe(200);
       expect(await count('user', email)).toBe(0);
     });
 
@@ -181,7 +194,8 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
         ),
       );
 
-      expect(responses.map((response) => response.status).sort()).toEqual([200, 403]);
+      // Both answer the generic 200; only one creates the account.
+      expect(responses.map((response) => response.status)).toEqual([200, 200]);
       expect(await count('user', email)).toBe(1);
       expect(await inviteState(email)).toEqual([true]);
     });
@@ -250,7 +264,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
   describe('sign-in, session and sign-out', () => {
     it('signs in with the right password and refuses a wrong one', async () => {
       const email = 'signin@example.test';
-      await signUp(app, email);
+      await signUp({ app, email: mail }, email);
 
       const ok = await call(app, 'POST', '/auth/sign-in/email', { body: { email, password } });
       expect(ok.status).toBe(200);
@@ -270,7 +284,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('reads the session of the cookie, and none without one', async () => {
       const email = 'session@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
 
       const response = await call(app, 'GET', '/auth/get-session', { cookie, origin: '' });
       const body = (await response.json()) as {
@@ -291,7 +305,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('refreshes the session once a day of use and treats an expired one as none', async () => {
       const email = 'refresh@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
       const expiry = async () => {
         const { rows } = await database.pool.query<{ expires_at: Date }>(
           `SELECT s.expires_at FROM session s JOIN "user" u ON u.id = s.user_id WHERE u.email = $1`,
@@ -324,7 +338,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('revokes the session on sign-out', async () => {
       const email = 'signout@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
 
       const response = await call(app, 'POST', '/auth/sign-out', { cookie });
 
@@ -343,7 +357,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('answers an error and keeps the session when the revocation fails, then revokes on a retry', async () => {
       const email = 'signout-failure@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
       // The database error carries the session token and a sentinel, as an adapter error can.
       await database.pool.query(`
         CREATE FUNCTION test_fail_session_delete() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -418,7 +432,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('applies the trusted origins before the handler, where the library is wider', async () => {
       const email = 'origin-policy@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
 
       // Better Auth 1.7.30 alone trusts its own baseURL, and falls back to Referer without Origin.
       for (const [origin, headers, code] of [
@@ -453,7 +467,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('keeps the session when the sign-out body is invalid', async () => {
       const email = 'signout-invalid@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
 
       const rejected = await call(app, 'POST', '/auth/sign-out', {
         cookie,
@@ -469,7 +483,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('accepts only return destinations on the trusted origins, before the session changes', async () => {
       const email = 'destination@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
       const refused = { code: 'INVALID_CALLBACK_URL', message: 'Invalid callbackURL' };
       const signIn = (callbackURL: string) =>
         call(app, 'POST', '/auth/sign-in/email', { body: { email, password, callbackURL } });
@@ -553,7 +567,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       ['true', true],
       ['false', false],
     ])(
-      'gives a 7-day session that refreshes with rememberMe %s, on sign-up and sign-in',
+      'gives a 7-day session that refreshes with rememberMe %s on sign-in',
       async (name, rememberMe) => {
         const email = `remember-${name}@example.test`;
         const option = rememberMe === undefined ? {} : { rememberMe };
@@ -562,29 +576,26 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
           body: { ...signUpBody(email), ...option },
           invite: token,
         });
+        expect(signedUp.headers.getSetCookie()).toEqual([]);
+        await call(app, 'GET', confirmationPathOf(mail.sent, email));
         const signedIn = await call(app, 'POST', '/auth/sign-in/email', {
           body: { email, password, ...option },
         });
 
-        for (const response of [signedUp, signedIn]) {
-          expect(response.status).toBe(200);
-          // A persistent cookie of 7 days, and no `dont_remember` cookie that stops the refresh.
-          expect(
-            response.headers
-              .getSetCookie()
-              .find((value) => value.startsWith(`${sessionCookieName}=`)),
-          ).toMatch(/; Max-Age=604800;/);
-          expect(
-            response.headers
-              .getSetCookie()
-              .some((value) => (value.split('=')[0] ?? '').includes('dont_remember')),
-          ).toBe(false);
-        }
+        expect(signedIn.status).toBe(200);
+        // A persistent cookie of 7 days, and no `dont_remember` cookie that stops the refresh.
+        const cookies = signedIn.headers.getSetCookie();
+        expect(cookies.find((value) => value.startsWith(`${sessionCookieName}=`))).toMatch(
+          /; Max-Age=604800;/,
+        );
+        expect(cookies.some((value) => (value.split('=')[0] ?? '').includes('dont_remember'))).toBe(
+          false,
+        );
         const rows = await sessionRows(email);
-        expect(rows).toHaveLength(2);
-        for (const row of rows) {
-          expect(row.expires_at.getTime() - Date.now()).toBeGreaterThan(7 * day - 60_000);
-        }
+        expect(rows).toHaveLength(1);
+        expect(
+          defined(rows[0], 'the session row').expires_at.getTime() - Date.now(),
+        ).toBeGreaterThan(7 * day - 60_000);
 
         // Used two days after the last refresh, the session slides to 7 days from now.
         const cookie = defined(sessionCookie(signedIn), 'a session cookie');
@@ -602,7 +613,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('rejects a cookie-bearing mutation without a trusted Origin', async () => {
       const email = 'origin@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
 
       for (const origin of [untrustedOrigin, '']) {
         const response = await call(app, 'POST', '/auth/sign-out', { cookie, origin });
@@ -615,7 +626,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
 
     it('rejects a sign-in from an untrusted Origin', async () => {
       const email = 'untrusted@example.test';
-      await signUp(app, email);
+      await signUp({ app, email: mail }, email);
 
       const response = await call(app, 'POST', '/auth/sign-in/email', {
         body: { email, password },
@@ -634,6 +645,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
         body: signUpBody(email),
         invite: token,
       });
+      await call(app, 'GET', confirmationPathOf(mail.sent, email));
       const signInResponse = await call(app, 'POST', '/auth/sign-in/email', {
         body: { email, password },
       });
@@ -683,7 +695,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
   describe('rotation of the auth secret', () => {
     it('returns no session for a cookie issued before the secret changed', async () => {
       const email = 'rotation@example.test';
-      const cookie = await signUp(app, email);
+      const cookie = await signUp({ app, email: mail }, email);
       expect(
         await (await call(app, 'GET', '/auth/get-session', { cookie, origin: '' })).json(),
       ).not.toBeNull();
@@ -708,11 +720,23 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
         body: signUpBody(email),
         invite: token,
       });
-      const cookie = defined(sessionCookie(signUpResponse), 'a session cookie');
-      const bodies = [await signUpResponse.text()];
+      const confirmationPath = confirmationPathOf(mail.sent, email);
+      const confirmationToken = defined(
+        new URL(confirmationPath, testSettings.baseURL).searchParams.get('token') ?? undefined,
+        'the confirmation token',
+      );
+      const confirmation = await call(app, 'GET', confirmationPath);
+      const signInResponse = await call(app, 'POST', '/auth/sign-in/email', {
+        body: { email, password },
+      });
+      const cookie = defined(sessionCookie(signInResponse), 'a session cookie');
+      const bodies = [
+        await signUpResponse.text(),
+        await confirmation.text(),
+        await signInResponse.text(),
+      ];
       for (const response of [
         await call(app, 'POST', '/auth/sign-up/email', { body: signUpBody(email), invite: token }),
-        await call(app, 'POST', '/auth/sign-in/email', { body: { email, password } }),
         await call(app, 'POST', '/auth/sign-in/email', {
           body: { email, password: 'wrong-secret-9' },
         }),
@@ -730,6 +754,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
         'wrong-secret-9',
         token,
         createHash('sha256').update(token).digest('hex'),
+        confirmationToken,
         cookieValue,
         decodeURIComponent(cookieValue),
         email,
@@ -743,7 +768,7 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
       }
       // Every request line has the route pattern, never the path.
       const lines = logs.lines().filter((line) => line.msg === 'request completed');
-      expect(lines.map((line) => line.route)).toEqual(Array(7).fill('/auth/*'));
+      expect(lines.map((line) => line.route)).toEqual(Array(8).fill('/auth/*'));
     });
 
     it('answers a database failure with a 500 that carries no detail', async () => {
