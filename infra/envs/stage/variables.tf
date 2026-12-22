@@ -34,7 +34,7 @@ variable "lambda_package_path" {
 variable "auth_enabled" {
   description = "AUTH_ENABLED of the API. true mounts /auth/* and its CORS; false leaves them unmounted, so they answer the application 404 and the function reads no auth secret. Changed only by a reviewed pull request (docs/auth-contract.md#roll-back)."
   type        = bool
-  default     = false
+  default     = true
   nullable    = false
 }
 

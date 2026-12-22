@@ -143,7 +143,7 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](a
 
 | Setting | Local | Stage (Terraform) |
 | --- | --- | --- |
-| `AUTH_ENABLED` | `true` to work on auth | `var.auth_enabled`, `false` until LAB-64 |
+| `AUTH_ENABLED` | `true` to work on auth | `var.auth_enabled`, `true` since LAB-64 |
 | `AUTH_BASE_URL` | `http://localhost:3000` | `https://api.stage.certlab.app` |
 | `AUTH_TRUSTED_ORIGINS` (comma-separated origins, also the CORS list) | `http://localhost:<web-port>` | `https://stage.certlab.app` |
 | `AUTH_COOKIE_PREFIX` | `certlab-local` | `certlab-stage` |
