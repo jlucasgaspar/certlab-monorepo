@@ -3,7 +3,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { isAPIError } from 'better-auth/api';
 
 import type { RuntimeDatabase } from '../db/runtime-database';
-import type { EmailTransport } from '../email/transport';
+import { EmailSendError, type EmailTransport } from '../email/transport';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
 import { admitUser, stageAdmission } from './admission';
@@ -41,7 +41,8 @@ export interface AuthOptions {
 /**
  * Routes the Better Auth logger to the application logger at `warn` and above. Messages and
  * arguments can hold an email address or a database error with values, so only the level, a fixed
- * message and the type of an error argument are logged.
+ * message and the type of an error argument are logged, with the provider error type of a failed
+ * email send (D7).
  */
 function libraryLogger(logger: Logger) {
   return {
@@ -53,6 +54,7 @@ function libraryLogger(logger: Logger) {
         {
           source: 'better-auth',
           ...(error === undefined ? {} : { errorType: errorTypeOf(error) }),
+          ...(error instanceof EmailSendError ? { causeType: error.causeType } : {}),
         },
         'auth library message',
       );

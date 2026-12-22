@@ -1,4 +1,5 @@
 import { errorEnvelopeSchema } from '@certlab/contracts/errors';
+import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueInvite } from '../src/auth/invites';
@@ -15,7 +16,12 @@ import {
   untrustedOrigin,
 } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
-import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
+import {
+  createTestDatabase,
+  parseTestDatabaseUrl,
+  runDatabaseTests,
+  type TestDatabase,
+} from './helpers/test-database';
 
 // Password reset (docs/auth-contract.md, "Password reset", decision D5) on fictitious accounts in a
 // disposable PostgreSQL 18, with the memory transport: no email leaves. Runs when
@@ -30,6 +36,11 @@ const genericBody = {
 };
 
 let database: TestDatabase;
+
+/** The server of CERTLAB_TEST_DATABASE_URL, for a connection outside the pool of the app. */
+function testServer() {
+  return parseTestDatabaseUrl(defined(process.env.CERTLAB_TEST_DATABASE_URL, 'the test server'));
+}
 
 describe.skipIf(!runDatabaseTests)('password reset', () => {
   let logs: ReturnType<typeof captureLogs>;
@@ -193,6 +204,47 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     expect(logs.raw()).not.toContain(token);
   });
 
+  it('lets only one of two concurrent resets spend the same token', async () => {
+    const email = 'reset-concurrent@example.test';
+    await signUp(email);
+    await requestReset(email);
+    const { token } = emailedLink(email);
+
+    // The barrier, on its own connection: a lock on the token row holds the resets at the
+    // consumption, so both are in flight before the token is spent.
+    const barrier = new pg.Client({ ...testServer(), database: database.name });
+    await barrier.connect();
+    try {
+      await barrier.query('BEGIN');
+      await barrier.query('SELECT 1 FROM verification WHERE identifier = $1 FOR UPDATE', [
+        `reset-password:${token}`,
+      ]);
+      const both = Promise.all([reset(token), reset(token)]);
+      await vi.waitFor(
+        async () => {
+          const { rows } = await barrier.query<{ waiting: boolean }>(
+            'SELECT count(*) > 0 AS waiting FROM pg_locks WHERE NOT granted',
+          );
+          expect(rows[0]?.waiting).toBe(true);
+        },
+        { timeout: 3_000 },
+      );
+      await barrier.query('ROLLBACK');
+
+      const responses = await both;
+      expect(responses.map((response) => response.status).sort((a, b) => a - b)).toEqual([
+        200, 400,
+      ]);
+      const refused = defined(
+        responses.find((response) => response.status === 400),
+        'the refused reset',
+      );
+      expect(await codeOf(refused)).toBe('INVALID_TOKEN');
+    } finally {
+      await barrier.end();
+    }
+  });
+
   it('answers an unknown address as a known one, and sends nothing', async () => {
     await signUp('reset-known@example.test');
 
@@ -342,7 +394,11 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
     const message = defined(send.mock.calls[0]?.[0], 'the attempted email');
     const token = tokenOf(message.text);
     expect(logs.lines()).toContainEqual(
-      expect.objectContaining({ source: 'better-auth', errorType: 'EmailSendError' }),
+      expect.objectContaining({
+        source: 'better-auth',
+        errorType: 'EmailSendError',
+        causeType: 'MessageRejected',
+      }),
     );
     expect(logs.raw()).not.toContain(token);
     expect(logs.raw()).not.toContain(email);

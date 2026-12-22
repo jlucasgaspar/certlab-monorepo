@@ -192,7 +192,7 @@ Paste the URL from the password manager at the prompt, where it is not echoed. I
 
 ### Logs
 
-The request line logs the route pattern `/auth/*`, never the path. Better Auth's own messages go to the application logger at `warn` and above as a fixed `auth library message` line with only `source` and, for an error, `errorType`: library messages can hold an email address or a database error with values. `test/auth.database.test.ts` checks with sentinel values that no password, invite token or hash, session cookie or email reaches the logs.
+The request line logs the route pattern `/auth/*`, never the path. Better Auth's own messages go to the application logger at `warn` and above as a fixed `auth library message` line with only `source` and, for an error, `errorType` (plus `causeType`, the SES error type, for a failed email send): library messages can hold an email address or a database error with values. `test/auth.database.test.ts` checks with sentinel values that no password, invite token or hash, session cookie or email reaches the logs.
 
 ## Database
 
