@@ -68,7 +68,18 @@ describe('auth settings', () => {
       trustedOrigins: ['https://web.certlab.test'],
       cookiePrefix: 'certlab-test',
       secureCookies: true,
+      requireInvite: true,
     });
+  });
+
+  it.each([
+    [undefined, true],
+    ['true', true],
+    ['false', false],
+  ])('reads AUTH_REQUIRE_INVITE=%s as %s', (value, expected) => {
+    expect(readAuthSettings({ ...enabledEnv, AUTH_REQUIRE_INVITE: value }).requireInvite).toBe(
+      expected,
+    );
   });
 
   it.each([
@@ -78,6 +89,7 @@ describe('auth settings', () => {
     ['AUTH_TRUSTED_ORIGINS', 'https://web.certlab.test/', 'invalid'],
     ['AUTH_TRUSTED_ORIGINS', '*', 'invalid'],
     ['AUTH_COOKIE_PREFIX', 'Certlab Test', 'invalid'],
+    ['AUTH_REQUIRE_INVITE', 'no', 'invalid'],
     ['AUTH_SECURE_COOKIES', undefined, 'missing'],
     ['AUTH_SECURE_COOKIES', 'on', 'invalid'],
   ] as const)('refuses %s=%j', (setting, value, reason) => {

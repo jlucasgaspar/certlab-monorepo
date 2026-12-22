@@ -28,6 +28,11 @@ export interface AuthSettings {
   cookiePrefix: string;
   /** Marks cookies `Secure` and adds the `__Secure-` prefix. On in stage and production. */
   secureCookies: boolean;
+  /**
+   * `AUTH_REQUIRE_INVITE`: `true` (the default) creates an account only with a maintainer invite;
+   * `false` lets anyone sign up (docs/auth-contract.md, "Admission in stage").
+   */
+  requireInvite: boolean;
 }
 
 function required(env: Environment, setting: string): string {
@@ -82,5 +87,6 @@ export function readAuthSettings(env: Environment): AuthSettings {
     trustedOrigins,
     cookiePrefix,
     secureCookies: flag(env, 'AUTH_SECURE_COOKIES'),
+    requireInvite: flag(env, 'AUTH_REQUIRE_INVITE', true),
   };
 }

@@ -172,6 +172,30 @@ describe.skipIf(!runDatabaseTests).each(socialProviderIds)('OAuth sign-in with %
     });
   });
 
+  describe('a first sign-in with AUTH_REQUIRE_INVITE=false', () => {
+    beforeEach(() => {
+      ({ app } = createAuthApp(database, { logger: logs.logger, requireInvite: false }));
+    });
+
+    it('creates the account without an invite and opens a session', async () => {
+      const email = `open-${provider}@example.test`;
+
+      const response = await signIn(profile(email));
+
+      expect(response.status).toBe(302);
+      expect(response.headers.get('Location')).toBe(`${trustedOrigin}/home`);
+      expect(await users(email)).toBe(1);
+      expect(await accountsOf(email)).toEqual([provider]);
+      expect(sessionCookie(response)).toBeDefined();
+    });
+
+    it('refuses an email that the provider did not verify', async () => {
+      const email = `open-unverified-${provider}@example.test`;
+
+      await expectSignUpRefused(await signIn(profile(email, { emailVerified: false })), email);
+    });
+  });
+
   describe('a first sign-in with an invite', () => {
     it('creates the account, consumes the invite and opens a session; the next one needs none', async () => {
       const email = `new-${provider}@example.test`;

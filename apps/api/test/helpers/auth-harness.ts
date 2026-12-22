@@ -27,6 +27,7 @@ export const testSettings: AuthSettings = {
   trustedOrigins: ['https://web.certlab.test'],
   cookiePrefix: 'certlab-test',
   secureCookies: true,
+  requireInvite: true,
 };
 
 export const trustedOrigin = defined(testSettings.trustedOrigins[0], 'a trusted origin');
@@ -65,13 +66,16 @@ export interface HarnessOptions {
   logger: Logger;
   secret?: string;
   transaction?: boolean;
+  /** `AUTH_REQUIRE_INVITE`; `true` unless a test turns invites off. */
+  requireInvite?: boolean;
 }
 
 /** The app on the database, with a memory transport whose `sent` holds every email. */
 export function createAuthApp(database: TestDatabase, options: HarnessOptions) {
   const email = createMemoryTransport();
+  const settings = { ...testSettings, requireInvite: options.requireInvite ?? true };
   const auth = createAuth({
-    settings: testSettings,
+    settings,
     secret: options.secret ?? testSecret,
     database: runtimeDatabaseOn(database.pool),
     logger: options.logger,

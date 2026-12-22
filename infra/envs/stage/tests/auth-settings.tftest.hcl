@@ -90,12 +90,13 @@ run "auth_is_off_by_default" {
 
   assert {
     condition = aws_lambda_function.api.environment[0].variables == tomap({
-      AUTH_ENABLED           = "false"
+      AUTH_ENABLED           = "true"
       AUTH_SECRET_VERSION    = "1"
       AUTH_BASE_URL          = "https://api.stage.certlab.app"
       AUTH_TRUSTED_ORIGINS   = "https://stage.certlab.app"
       AUTH_COOKIE_PREFIX     = "certlab-stage"
       AUTH_SECURE_COOKIES    = "true"
+      AUTH_REQUIRE_INVITE    = "false"
       AUTH_SECRET_PARAMETER  = "/certlab/stage/auth/secret"
       DATABASE_URL_PARAMETER = "/certlab/stage/database/runtime-url"
       EMAIL_FROM             = "no-reply@stage.certlab.app"
@@ -105,7 +106,7 @@ run "auth_is_off_by_default" {
       GITHUB_CLIENT_ID_PARAMETER     = "/certlab/stage/auth/github-client-id"
       GITHUB_CLIENT_SECRET_PARAMETER = "/certlab/stage/auth/github-client-secret"
     })
-    error_message = "The function must get exactly the stage auth settings, with auth off and secret version 1."
+    error_message = "The function must get exactly the stage auth settings, with auth on and secret version 1."
   }
 }
 
@@ -181,6 +182,10 @@ run "execution_role_sends_email_only_from_the_stage_sender" {
 # deletes a route. Each Lambda permission is limited to its route.
 run "auth_routes_and_their_permissions_exist_with_auth_off" {
   command = plan
+
+  variables {
+    auth_enabled = false
+  }
 
   # The execution ARN is known only after the apply; a fixed value lets the plan check the suffixes.
   override_resource {

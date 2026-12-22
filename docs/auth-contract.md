@@ -17,7 +17,7 @@ How Better Auth runs in `apps/api`, and the order that turns authentication on i
 | Origins and CORS | Stage trusts `https://stage.certlab.app` only; CORS in the application |
 | Session | Database sessions, 7 days, refreshed daily (D4); a password account gets one only after its email is confirmed (D3) |
 | Rate limits | Per trusted IP and route pattern, in PostgreSQL (D8) |
-| Admission | Single-use maintainer invite per email (D3); OAuth never links automatically (D2) |
+| Admission | Open sign-up in stage (`AUTH_REQUIRE_INVITE=false`, D3); the single-use invite per email applies when the setting is `true`; OAuth never links automatically (D2) |
 | Deletion | Immediate, confirmed and re-authenticated (D6) |
 | Credentials | SSM `SecureString` per consumer |
 | Rollout | Migrate between two tip checks, then apply and smoke; the routes arrive with auth off, and auth opens only in the activation pull request |
@@ -45,15 +45,15 @@ The Better Auth handler is mounted under `/auth/*`, with `basePath: '/auth'`. Li
 | Method and path | Owner | Session | Purpose |
 |---|---|---|---|
 | `GET /health` | Application | — | Liveness, unchanged |
-| `POST /auth/sign-up/email` | Better Auth | — | Create an account with email and password, only with a valid invite for that email ([Admission](#admission-in-stage)). Opens no session: it emails the confirmation link ([Email verification](#email-verification)) |
+| `POST /auth/sign-up/email` | Better Auth | — | Create an account with email and password; with `AUTH_REQUIRE_INVITE=true`, only with a valid invite for that email ([Admission](#admission-in-stage)). Opens no session: it emails the confirmation link ([Email verification](#email-verification)) |
 | `POST /auth/sign-in/email` | Better Auth | — | Sign in with email and password |
 | `GET /auth/get-session` | Better Auth | Cookie | Read the current session |
 | `POST /auth/sign-out` | Better Auth | Cookie | Revoke the current session |
 | `POST /auth/request-password-reset` | Better Auth | — | Send a reset link, only to an account with a password ([Password reset](#password-reset)) |
 | `GET /auth/reset-password/:token` | Better Auth | — | Link target: checks the token and redirects to the trusted reset page |
 | `POST /auth/reset-password` | Better Auth | — | Set a new password with a token, only on an account that already has a password |
-| `POST /auth/sign-in/social` | Better Auth | — | Start Google or GitHub sign-in. A first sign-in carries the invite ([Admission](#admission-in-stage)) |
-| `GET /auth/callback/:providerId` | Better Auth | — | OAuth callback for `google` and `github`. Creates an account only with a valid invite and a provider-verified email, never links to an existing account ([OAuth account linking](#oauth-account-linking)) |
+| `POST /auth/sign-in/social` | Better Auth | — | Start Google or GitHub sign-in. With `AUTH_REQUIRE_INVITE=true`, a first sign-in carries the invite ([Admission](#admission-in-stage)) |
+| `GET /auth/callback/:providerId` | Better Auth | — | OAuth callback for `google` and `github`. Creates an account only with a provider-verified email and, with `AUTH_REQUIRE_INVITE=true`, a valid invite, never links to an existing account ([OAuth account linking](#oauth-account-linking)) |
 | `POST /auth/delete-user` | Better Auth | Cookie | Delete the signed-in account, with explicit confirmation and re-authentication ([Account deletion](#account-deletion)) |
 | `GET /auth/verify-email` | Better Auth | — | Link target: confirms the email of a password account once and redirects to the sign-in page, without a session ([Email verification](#email-verification)) |
 | `POST /auth/send-verification-email` | Better Auth | — | Send the confirmation link again to a pending account; the same answer for any address ([Email verification](#email-verification)) |
@@ -170,7 +170,7 @@ Non-secret values are Lambda environment variables declared in Terraform. Secret
 | GitHub client ID and secret | Optional local OAuth app | `/certlab/stage/auth/github-client-id`, `/certlab/stage/auth/github-client-secret` | SSM |
 | Database | Disposable PostgreSQL 18 | `/certlab/stage/database/runtime-url` | SSM ([Neon handoff](neon-stage-runbook.md#handoff-to-phase-14)) |
 | Email transport | Test transport that keeps messages in memory | SES, sender `no-reply@stage.certlab.app` (D7) | Terraform environment variable `EMAIL_FROM` for the sender |
-| Admission invites | Test fixtures | Rows of the `stage_invite` table: email, token hash, expiry, consumption time (never the token) | Database, issued by the maintainer |
+| Admission (`AUTH_REQUIRE_INVITE`) | `true` by default; test fixtures for invites | `false`: open sign-up. With `true`, rows of the `stage_invite` table: email, token hash, expiry, consumption time (never the token) | Terraform environment variable; invites in the database, issued by the maintainer |
 
 Tests never use stage values. A missing or empty required setting stops the Lambda at cold start with a log line that names the setting, never its value.
 
@@ -242,7 +242,7 @@ Decision D6. Better Auth 1.7 accepts `POST /auth/delete-user` without a password
 
 Decision D1. Each provider uses the redirect flow of Better Auth and ends in the same database session as email sign-in.
 
-1. **Start.** `POST /auth/sign-in/social` with `provider` and the return destinations ([Origins](#origins)). A first sign-in also sends the invite ([Admission](#admission-in-stage)). It answers `200` `{ url, redirect: true }` with `Location` set to the provider, and a signed state cookie `<prefix>.state` (5 minutes). The state (PKCE verifier, destinations, invite hash) is a `verification` row that expires after 10 minutes.
+1. **Start.** `POST /auth/sign-in/social` with `provider` and the return destinations ([Origins](#origins)). With `AUTH_REQUIRE_INVITE=true`, a first sign-in also sends the invite ([Admission](#admission-in-stage)). It answers `200` `{ url, redirect: true }` with `Location` set to the provider, and a signed state cookie `<prefix>.state` (5 minutes). The state (PKCE verifier, destinations, invite hash) is a `verification` row that expires after 10 minutes.
 2. **Callback.** `GET /auth/callback/<provider>`, the URL registered in the provider app. It needs the state row and the cookie of the browser that started the flow, deletes the row, and exchanges the code on the server. On success it sets the session cookie and redirects to `callbackURL` (`newUserCallbackURL` on a first sign-in).
 3. **Redirect flow only.** The ID token sign-in of the library (an `idToken` body) is off and answers `404` `ID_TOKEN_NOT_SUPPORTED`, so every account creation passes the callback admission.
 
@@ -266,7 +266,7 @@ Decision D1. Each provider uses the redirect flow of Better Auth and ends in the
 | `invalid_code` | The provider refused the code exchange |
 | `email_not_found` | The provider returned no email |
 | `account_not_linked` | The email belongs to an existing account ([OAuth account linking](#oauth-account-linking)) |
-| `SIGN_UP_NOT_ALLOWED` | A new user without a valid invite or without a verified email ([Admission](#admission-in-stage)) |
+| `SIGN_UP_NOT_ALLOWED` | A new user without a verified email, or, with `AUTH_REQUIRE_INVITE=true`, without a valid invite ([Admission](#admission-in-stage)) |
 | `unable_to_create_user` | The user transaction failed and rolled back |
 
 The tests replace `fetch` with simulated providers, so no test reaches a provider. The real sign-in is part of the stage smoke (LAB-64).
@@ -280,7 +280,13 @@ Decision D2. A Google or GitHub sign-in never links automatically to an existing
 
 ## Admission in stage
 
-A list of addresses would check only what a person types, so the admission is a server-side proof that the maintainer issues. A password account also confirms its email ([Email verification](#email-verification)).
+**Stage sign-up is open.** The maintainer chose to let anyone create an account in stage, as in production, without an invite. `AUTH_REQUIRE_INVITE` is `false` in stage:
+
+- Email sign-up creates a pending account, which gets a session only after it confirms its email ([Email verification](#email-verification), D3). An OAuth first sign-in creates the account only when the provider reported the email as verified; any other path that creates a user is refused with `SIGN_UP_NOT_ALLOWED`.
+- SES stays in the sandbox, so the confirmation link reaches only verified recipients; an account for any other address stays pending. Accepted risk: stage holds accounts before the privacy notice of phase 1.5.
+- The invite admission below stays in the code and runs when `AUTH_REQUIRE_INVITE` is `true` (the default outside stage). Turning it back on is a pull request that sets the stage value to `"true"` and, in the same pull request, the expected `AUTH_REQUIRE_INVITE` of `auth_is_off_by_default` (`infra/envs/stage/tests/auth-settings.tftest.hcl`) to `"true"`.
+
+With invites on, a server-side admission proof that the maintainer issues limits sign-up, since a list of addresses would check only what a person types:
 
 - **Invite.** The maintainer issues one invite per tester with a maintainer-only command that runs outside the Lambda, with a maintainer database credential ([api.md](api.md#stage-invites)).
   - The command takes the email, generates a random 32-byte token, prints it once for the maintainer to hand over privately, and stores a `stage_invite` row: the lower-cased email, the SHA-256 hash of the token, an expiry (7 days) and an empty consumption time.
@@ -293,7 +299,7 @@ A list of addresses would check only what a person types, so the admission is a 
 
   It consumes the row in the same transaction with a conditional update (consumption time still empty, one row affected), so two concurrent sign-ups cannot use one invite and a later failure rolls the consumption back. Both writes use the transaction-bound adapter ([Database transactions](#database-transactions)). Otherwise it throws a Better Auth `APIError` 403 with `SIGN_UP_NOT_ALLOWED`; on the OAuth path the callback redirects to the error URL with that code.
 - Signing in to an existing account is unaffected. An unused invite expires, or the maintainer deletes it. Removing an existing tester means deleting the account.
-- Whether stage keeps the invites is decided in the rollout (LAB-64).
+- Leaving the SES sandbox, so that any address receives the confirmation link, is a later issue.
 
 ## Rate limits
 
@@ -393,7 +399,7 @@ Approved by the maintainer. A change goes through the ticket it affects and an u
 |---|---|
 | D1 | OAuth with Google and GitHub; Sign in with Apple in phase 3 |
 | D2 | Never link an OAuth sign-in to an existing email automatically ([OAuth account linking](#oauth-account-linking)) |
-| D3 | A password account confirms its email with a single-use link, valid for 1 hour, before it gets a session; the resend is limited ([Email verification](#email-verification)) |
+| D3 | A password account confirms its email with a single-use link, valid for 1 hour, before it gets a session; the resend is limited ([Email verification](#email-verification)). Stage sign-up is open (`AUTH_REQUIRE_INVITE=false`), as an exception accepted by the maintainer before the privacy notice of phase 1.5 ([Admission in stage](#admission-in-stage)) |
 | D4 | Sessions last 7 days, refreshed once a day of use, no cookie cache |
 | D5 | Reset token valid 1 hour, single use; a reset revokes every session ([Password reset](#password-reset)) |
 | D6 | Immediate deletion with confirmation and re-authentication, no confirmation email ([Account deletion](#account-deletion)) |
