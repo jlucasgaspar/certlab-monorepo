@@ -250,16 +250,35 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
     const withDestination = (destination: string) =>
       link.replace(/callbackURL=[^&]+/, `callbackURL=${encodeURIComponent(destination)}`);
 
-    const refused = await call(harness.app, 'GET', withDestination('//untrusted.example'));
+    for (const destination of ['//untrusted.example', '//untrusted.example/entrar-ção']) {
+      const refused = await call(harness.app, 'GET', withDestination(destination));
 
-    expect(refused.status).toBe(403);
-    expect(((await refused.json()) as { code: string }).code).toBe('INVALID_CALLBACK_URL');
-    expect(await verified(email)).toEqual([false]);
+      expect(refused.status).toBe(403);
+      expect(((await refused.json()) as { code: string }).code).toBe('INVALID_CALLBACK_URL');
+      expect(sessionCookie(refused)).toBeUndefined();
+      expect(await verified(email)).toEqual([false]);
+    }
 
     const accepted = await call(harness.app, 'GET', withDestination('/sign-in'));
 
     expect(accepted.status).toBe(302);
     expect(accepted.headers.get('Location')).toBe('/sign-in');
+    expect(await verified(email)).toEqual([true]);
+  });
+
+  it('confirms on a relative destination with Unicode, redirecting to its encoded form', async () => {
+    const email = 'relative-unicode@example.test';
+    await signUp(email);
+    const path = confirmationPathOf(harness.email.sent, email).replace(
+      /callbackURL=[^&]+/,
+      `callbackURL=${encodeURIComponent('/entrar-ção')}`,
+    );
+
+    const response = await call(harness.app, 'GET', path);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location')).toBe('/entrar-%C3%A7%C3%A3o');
+    expect(sessionCookie(response)).toBeUndefined();
     expect(await verified(email)).toEqual([true]);
   });
 

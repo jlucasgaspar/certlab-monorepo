@@ -140,10 +140,10 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
     // A confirmation link works once: the destination passes the origin rules, then only the open
     // that moves the account from pending to confirmed succeeds.
     // The confirmation uses the checked destination, and a relative one passes the rules of the
-    // library here, before the account changes.
+    // library here, before the account changes: the received value, since encoding a Unicode path
+    // drops the host of `//host`.
     if (ctx.path === verifyEmailPath && isRecord(query)) {
-      const checked = checkedDestinations(query, trustedOrigins);
-      const { callbackURL } = checked;
+      const { callbackURL } = query;
       if (
         typeof callbackURL === 'string' &&
         callbackURL !== '' &&
@@ -152,6 +152,7 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
       ) {
         throw APIError.from('FORBIDDEN', BASE_ERROR_CODES.INVALID_CALLBACK_URL);
       }
+      const checked = checkedDestinations(query, trustedOrigins);
       const answer = await checkEmailVerification(ctx, checked);
       if (answer !== undefined) return answer;
     }
