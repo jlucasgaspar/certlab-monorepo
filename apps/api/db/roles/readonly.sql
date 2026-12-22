@@ -57,8 +57,11 @@ GRANT USAGE ON SCHEMA public TO certlab_readonly;
 
 -- Fail closed on anything else, which the REVOKE above cannot remove when another role granted it:
 -- a direct grant on any object, an object that the role owns, and any privilege that it holds through
--- PUBLIC on the database, on a schema, or on a relation or function of a schema it can use. The
--- system catalogs stay readable, as for every role: they hold metadata, not rows of the application.
+-- PUBLIC on the database, on a schema, or on a relation or function of a schema it can use. Default
+-- privileges count too, for the role or for PUBLIC, globally or in public, since they open the
+-- objects created later; only the built-in defaults of PostgreSQL for PUBLIC (EXECUTE on functions,
+-- USAGE on types) are left, which the checks of existing objects below still cover. The system
+-- catalogs stay readable, as for every role: they hold metadata, not rows of the application.
 DO $privileges$
 DECLARE
   offending text;
@@ -95,6 +98,16 @@ BEGIN
     WHERE a.grantee = me.oid
       AND (acls.object, a.privilege_type) NOT IN (
         ('database ' || current_database(), 'CONNECT'), ('schema public', 'USAGE'))
+    UNION
+    SELECT a.privilege_type || ' granted to PUBLIC by default privileges of '
+      || pg_get_userbyid(d.defaclrole)
+      || CASE WHEN d.defaclnamespace = 0 THEN '' ELSE ' in schema ' || n.nspname END
+    FROM pg_default_acl AS d
+      LEFT JOIN pg_namespace AS n ON n.oid = d.defaclnamespace,
+      aclexplode(d.defaclacl) AS a
+    WHERE a.grantee = 0
+      AND (d.defaclnamespace = 0 OR n.nspname = 'public')
+      AND (d.defaclobjtype, a.privilege_type) NOT IN (('f', 'EXECUTE'), ('T', 'USAGE'))
     UNION
     SELECT 'owns ' || kind || ' ' || name
     FROM (

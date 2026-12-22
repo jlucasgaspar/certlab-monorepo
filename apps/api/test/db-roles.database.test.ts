@@ -772,6 +772,23 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       error: /unexpected privileges: .*granted on default privileges of certlab_migrator/,
     },
     {
+      name: 'global default privileges for PUBLIC',
+      setup: [['owner', 'ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC']],
+      undo: [['owner', 'ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM PUBLIC']],
+      error: /unexpected privileges: .*SELECT granted to PUBLIC by default privileges of \S+(;|$)/,
+    },
+    {
+      name: 'default privileges for PUBLIC in public',
+      setup: [
+        ['owner', 'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC'],
+      ],
+      undo: [
+        ['owner', 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM PUBLIC'],
+      ],
+      error:
+        /unexpected privileges: .*SELECT granted to PUBLIC by default privileges of \S+ in schema public/,
+    },
+    {
       name: 'a TEMPORARY privilege of PUBLIC on the database',
       setup: [['owner', `GRANT TEMPORARY ON DATABASE ${database} TO PUBLIC`]],
       undo: [['owner', `REVOKE TEMPORARY ON DATABASE ${database} FROM PUBLIC`]],
@@ -804,4 +821,19 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
   ])('readonly.sql fails closed on $name', (failClosedCase) =>
     expectFailsClosed(readonly, failClosedCase),
   );
+
+  it('readonly.sql accepts the built-in defaults that a default privileges row keeps for PUBLIC', async () => {
+    // The row starts from the built-in defaults: EXECUTE on functions for PUBLIC stays in it.
+    await asOwner.query(`ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${other}`);
+    try {
+      const { rows } = await asOwner.query<{ public_execute: boolean }>(
+        `SELECT bool_or(a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_execute
+         FROM pg_default_acl AS d, aclexplode(d.defaclacl) AS a WHERE d.defaclobjtype = 'f'`,
+      );
+      expect(rows[0]?.public_execute).toBe(true);
+      await readonly();
+    } finally {
+      await asOwner.query(`ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM ${other}`);
+    }
+  });
 });
