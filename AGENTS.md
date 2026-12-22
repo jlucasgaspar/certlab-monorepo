@@ -25,10 +25,10 @@ See `README.md` for setup and commands, `docs/vision.md` for the product vision,
 | File | Where | What it holds |
 | --- | --- | --- |
 | `README.md` | The repository root only | The entry point: what Certlab is, setup, common commands and links to the maps. No other folder has a `README.md` |
-| `CONTEXT.md` | Each folder of `docs/`, `apps/`, `packages/` and `infra/`, each code folder under `src/`, and each agent guidance folder above | A short map of the folder: what it is for, with links to its files, subfolders and guide. No procedures or contracts |
+| `CONTEXT.md` | Each folder of `docs/`, `apps/`, `packages/` and `infra/`, each code folder under `src/`, and each agent guidance folder above | A short map of the folder: what it is for, with links to its files, subfolders and guide, and the folder's own index when it has one, such as the ADR list. Procedures and contracts go to a guide |
 | Technical guide | `docs/<topic>.md` | Contracts, settings, runbooks and contributor guides, such as [`docs/api.md`](docs/api.md) and [`docs/infrastructure.md`](docs/infrastructure.md). List each new guide in [`docs/CONTEXT.md`](docs/CONTEXT.md) |
 
-Procedures run on request go to `commands/` and always-on rules to `rules/` (table above).
+Procedures run on request go to `commands/` and always-on rules to `rules/` ([Where to find agent guidance](#where-to-find-agent-guidance)).
 
 ## Writing Markdown
 
@@ -46,7 +46,7 @@ Procedures run on request go to `commands/` and always-on rules to `rules/` (tab
 
 ## Repository layout
 
-- The folder layout is in [README.md](README.md#repository-layout), and each folder's `CONTEXT.md` says what it holds ([Where documentation goes](#where-documentation-goes)).
+- The folder layout is in [README.md](README.md#repository-layout).
 - `packages/config` holds the shared TypeScript, ESLint, Prettier and Vitest presets. Workspaces consume them instead of redefining rules.
 - Apps may depend on packages. Packages never depend on apps. `contracts` and `core` must not depend on React, Hono, the DOM or Node-only APIs.
 

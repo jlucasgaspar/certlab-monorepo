@@ -4,8 +4,8 @@ import { startNodeServer } from './node-server';
 import { createLogger } from './observability/logger';
 
 // Local development. Auth is off unless AUTH_ENABLED=true; then AUTH_SECRET and DATABASE_URL come
-// from the environment (a Git-ignored apps/api/.env.local, see docs/api.md). Emails stay in
-// memory: nothing is sent from a local run.
+// from the environment (a Git-ignored apps/api/.env.local, see docs/api.md#run-locally-with-auth).
+// Emails stay in memory: nothing is sent from a local run.
 const auth = await loadAuth({
   env: process.env,
   logger: createLogger(),

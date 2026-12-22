@@ -2,7 +2,7 @@
 
 Terraform for Certlab. Everything in AWS is declared in `infra/`, except the governance resources described in [docs/aws-organization-runbook.md](aws-organization-runbook.md). The decisions behind this layout are in [ADR-0006](adr/0006-infrastructure-aws-terraform.md), [docs/design.md](design.md) section 6 and [docs/stage-bootstrap.md](stage-bootstrap.md).
 
-File paths in this guide, such as `envs/stage/`, are relative to `infra/` ([map](../infra/CONTEXT.md)); paths under `scripts/` and `.github/` are relative to the repository root.
+Short file paths in this guide, such as `envs/stage/`, are relative to `infra/` ([map](../infra/CONTEXT.md)); paths that start with `infra/`, `scripts/` or `.github/` are relative to the repository root.
 
 The repository is public. It contains no account IDs, bucket names, state or credentials. Private values live in local files that Git ignores (see [Private values](#private-values)).
 

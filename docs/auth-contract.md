@@ -264,7 +264,7 @@ Decision D2. A Google or GitHub sign-in never links automatically to an existing
 
 Decision D3 waives email verification only while stage is limited to authorized testers. A list of addresses would check only what a person types, and sign-up without verification never proves ownership. So the exposure requires a server-side admission proof that the maintainer issues.
 
-- **Invite.** The maintainer issues one invite per tester with a maintainer-only command that runs outside the Lambda, with a maintainer database credential ([api.md](api.md)).
+- **Invite.** The maintainer issues one invite per tester with a maintainer-only command that runs outside the Lambda, with a maintainer database credential ([api.md](api.md#stage-invites)).
   - The command takes the email, generates a random 32-byte token, prints it once for the maintainer to hand over privately, and stores a `stage_invite` row: the lower-cased email, the SHA-256 hash of the token, an expiry (7 days) and an empty consumption time.
   - The token is never stored, written in the repository, tickets, CI output or logs.
   - The runtime role reads invites and sets the consumption time only; it cannot create one.

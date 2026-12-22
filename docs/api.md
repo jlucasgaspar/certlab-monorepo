@@ -2,7 +2,7 @@
 
 Hono API of Certlab. One portable application (`src/app.ts`) is exposed through thin entry points: a Node server for local development (`src/node-server.ts`) and an AWS Lambda handler for an API Gateway HTTP API (`src/lambda.ts`). The application and its routes never import an adapter. See [ADR-0003](adr/0003-backend-typescript-hono.md).
 
-File paths in this guide, such as `src/app.ts`, `scripts/` or `test/`, are relative to `apps/api/` ([map](../apps/api/CONTEXT.md)).
+Short file paths in this guide, such as `src/app.ts`, `scripts/` or `test/`, are relative to `apps/api/` ([map](../apps/api/CONTEXT.md)); paths that start with `apps/` or `docs/` are relative to the repository root.
 
 With auth off (`AUTH_ENABLED` unset or `false`, the default), the API needs no AWS credentials, Neon or database variables. Auth, which needs a database and a secret, is described in [Authentication](#authentication).
 
