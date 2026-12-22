@@ -161,7 +161,7 @@ rendered="$(jq -s --arg role "$role_name" '
   [.[] | select(.type == "test_state") | .. | objects | select(.address? | type == "string")] as $all
   | {
       trust: ($all | map(select(.address == "module.github_oidc.data.aws_iam_policy_document.trust"))
-        | first | .values.json),
+        | first | .values.json | fromjson),
       policies: ($all
         | map(select(.address | test("^module\\.github_oidc\\.data\\.aws_iam_policy_document\\.[a-z_]+$")))
         | map(select(.name != "trust"))
@@ -178,7 +178,7 @@ if [[ "$(jq -c '.policies | keys' <<<"$rendered")" != "$(jq -c '.attachments' <<
   printf 'render-stage-ci-policy: the policy documents and the attachments of the role differ.\n' >&2
   exit 1
 fi
-if ! jq -e '(.trust | fromjson | .Statement | length > 0) and (.policies | length > 0)
+if ! jq -e '(.trust.Statement | length > 0) and (.policies | length > 0)
     and all(.policies[]; .Statement | length > 0)' <<<"$rendered" >/dev/null; then
   printf 'render-stage-ci-policy: a document was not rendered.\n' >&2
   exit 1
@@ -190,7 +190,7 @@ fi
 
 case "$mode" in
   all) jq '.policies' <<<"$rendered" ;;
-  trust) jq '.trust | fromjson' <<<"$rendered" ;;
+  trust) jq '.trust' <<<"$rendered" ;;
   policy)
     jq -e --arg name "$policy" '.policies | has($name)' <<<"$rendered" >/dev/null ||
       { printf 'render-stage-ci-policy: no managed policy named %s.\n' "$policy" >&2; exit 2; }
