@@ -139,7 +139,7 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](a
 
 ### Settings
 
-`AUTH_ENABLED` is read once at startup. `false` (or unset) mounts nothing: `/auth/*` and its CORS do not exist, every request there, a preflight included, answers the application `404`, and no secret or database is read. `true` mounts the routes and the CORS of the contract, and every setting below is required: a missing, empty or invalid one stops the startup with one log line that names the setting, never its value.
+`AUTH_ENABLED` is read once at startup. `false` (or unset) mounts nothing: `/auth/*` and its CORS do not exist, every request there, a preflight included, answers the application `404`, and no secret or database is read. `true` mounts the routes and the CORS of the contract, and every setting below is required, except `AUTH_REQUIRE_INVITE`, which is `true` when unset or empty: a missing, empty or invalid one stops the startup with one log line that names the setting, never its value.
 
 | Setting | Local | Stage (Terraform) |
 | --- | --- | --- |

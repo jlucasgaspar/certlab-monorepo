@@ -242,7 +242,7 @@ Decision D6. Better Auth 1.7 accepts `POST /auth/delete-user` without a password
 
 Decision D1. Each provider uses the redirect flow of Better Auth and ends in the same database session as email sign-in.
 
-1. **Start.** `POST /auth/sign-in/social` with `provider` and the return destinations ([Origins](#origins)). A first sign-in also sends the invite ([Admission](#admission-in-stage)). It answers `200` `{ url, redirect: true }` with `Location` set to the provider, and a signed state cookie `<prefix>.state` (5 minutes). The state (PKCE verifier, destinations, invite hash) is a `verification` row that expires after 10 minutes.
+1. **Start.** `POST /auth/sign-in/social` with `provider` and the return destinations ([Origins](#origins)). With `AUTH_REQUIRE_INVITE=true`, a first sign-in also sends the invite ([Admission](#admission-in-stage)). It answers `200` `{ url, redirect: true }` with `Location` set to the provider, and a signed state cookie `<prefix>.state` (5 minutes). The state (PKCE verifier, destinations, invite hash) is a `verification` row that expires after 10 minutes.
 2. **Callback.** `GET /auth/callback/<provider>`, the URL registered in the provider app. It needs the state row and the cookie of the browser that started the flow, deletes the row, and exchanges the code on the server. On success it sets the session cookie and redirects to `callbackURL` (`newUserCallbackURL` on a first sign-in).
 3. **Redirect flow only.** The ID token sign-in of the library (an `idToken` body) is off and answers `404` `ID_TOKEN_NOT_SUPPORTED`, so every account creation passes the callback admission.
 
@@ -266,7 +266,7 @@ Decision D1. Each provider uses the redirect flow of Better Auth and ends in the
 | `invalid_code` | The provider refused the code exchange |
 | `email_not_found` | The provider returned no email |
 | `account_not_linked` | The email belongs to an existing account ([OAuth account linking](#oauth-account-linking)) |
-| `SIGN_UP_NOT_ALLOWED` | A new user without a valid invite or without a verified email ([Admission](#admission-in-stage)) |
+| `SIGN_UP_NOT_ALLOWED` | A new user without a verified email, or, with `AUTH_REQUIRE_INVITE=true`, without a valid invite ([Admission](#admission-in-stage)) |
 | `unable_to_create_user` | The user transaction failed and rolled back |
 
 The tests replace `fetch` with simulated providers, so no test reaches a provider. The real sign-in is part of the stage smoke (LAB-64).
@@ -284,7 +284,7 @@ Decision D2. A Google or GitHub sign-in never links automatically to an existing
 
 - Email sign-up creates a pending account, which gets a session only after it confirms its email ([Email verification](#email-verification), D3). An OAuth first sign-in creates the account only when the provider reported the email as verified; any other path that creates a user is refused with `SIGN_UP_NOT_ALLOWED`.
 - SES stays in the sandbox, so the confirmation link reaches only verified recipients; an account for any other address stays pending. Accepted risk: stage holds accounts before the privacy notice of phase 1.5.
-- The invite admission below stays in the code and runs when `AUTH_REQUIRE_INVITE` is `true` (the default outside stage). Turning it back on is a pull request that sets the stage value to `"true"`.
+- The invite admission below stays in the code and runs when `AUTH_REQUIRE_INVITE` is `true` (the default outside stage). Turning it back on is a pull request that sets the stage value to `"true"` and, in the same pull request, the expected `AUTH_REQUIRE_INVITE` of `auth_is_off_by_default` (`infra/envs/stage/tests/auth-settings.tftest.hcl`) to `"true"`.
 
 With invites on, a server-side admission proof that the maintainer issues limits sign-up, since a list of addresses would check only what a person types:
 
