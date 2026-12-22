@@ -823,6 +823,32 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
       undo: [['superuser', `ALTER TABLE public.owner_fixture OWNER TO ${owner}`]],
       error: /unexpected privileges: .*owns relation owner_fixture/,
     },
+    ...(['SELECT', 'UPDATE'] as const).map((privilege) => ({
+      name: `${privilege} of PUBLIC on a large object`,
+      setup: [
+        ['owner', `SELECT lo_create(62001); GRANT ${privilege} ON LARGE OBJECT 62001 TO PUBLIC`],
+      ] satisfies Step[],
+      undo: [['owner', 'SELECT lo_unlink(62001)']] satisfies Step[],
+      error: new RegExp(`unexpected privileges: .*${privilege} on large object 62001`),
+    })),
+    {
+      name: 'USAGE on public with a grant option from another grantor',
+      setup: [
+        ['owner', `GRANT USAGE ON SCHEMA public TO ${other} WITH GRANT OPTION`],
+        ['other', 'GRANT USAGE ON SCHEMA public TO certlab_readonly WITH GRANT OPTION'],
+      ],
+      undo: [['owner', `REVOKE USAGE ON SCHEMA public FROM ${other} CASCADE`]],
+      error: /unexpected privileges: .*USAGE granted on schema public/,
+    },
+    {
+      name: 'CONNECT with a grant option from another grantor',
+      setup: [
+        ['owner', `GRANT CONNECT ON DATABASE ${database} TO ${other} WITH GRANT OPTION`],
+        ['other', `GRANT CONNECT ON DATABASE ${database} TO certlab_readonly WITH GRANT OPTION`],
+      ],
+      undo: [['owner', `REVOKE CONNECT ON DATABASE ${database} FROM ${other} CASCADE`]],
+      error: new RegExp(`unexpected privileges: .*CONNECT granted on database ${database}`),
+    },
     {
       name: 'a membership in another role',
       setup: [['superuser', `GRANT ${other} TO certlab_readonly`]],
@@ -837,6 +863,49 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
     },
   ])('readonly.sql fails closed on $name', (failClosedCase) =>
     expectFailsClosed(readonly, failClosedCase),
+  );
+
+  it('readonly.sql accepts USAGE on public and CONNECT from another grantor without a grant option', async () => {
+    await asOwner.query(`GRANT USAGE ON SCHEMA public TO ${other} WITH GRANT OPTION`);
+    await asOwner.query(`GRANT CONNECT ON DATABASE ${database} TO ${other} WITH GRANT OPTION`);
+    try {
+      await runStep(['other', 'GRANT USAGE ON SCHEMA public TO certlab_readonly']);
+      await runStep(['other', `GRANT CONNECT ON DATABASE ${database} TO certlab_readonly`]);
+      await readonly();
+    } finally {
+      await asOwner.query(`REVOKE USAGE ON SCHEMA public FROM ${other} CASCADE`);
+      await asOwner.query(`REVOKE CONNECT ON DATABASE ${database} FROM ${other} CASCADE`);
+    }
+  });
+
+  it.each([
+    {
+      kind: 'large object',
+      create: 'SELECT lo_create(62002)',
+      alter: 'ALTER LARGE OBJECT 62002',
+      drop: 'SELECT lo_unlink(62002)',
+      error: /unexpected privileges: .*owns large object 62002/,
+    },
+    {
+      kind: 'type',
+      create: `CREATE TYPE public.lab62_type AS ENUM ('a')`,
+      alter: 'ALTER TYPE public.lab62_type',
+      drop: 'DROP TYPE public.lab62_type',
+      error: /unexpected privileges: .*owns type lab62_type/,
+    },
+  ])(
+    'readonly.sql fails while the role owns a $kind with no ACL, and passes once the owner changes',
+    async ({ create, alter, drop, error }) => {
+      await adminDb.query(create);
+      try {
+        await adminDb.query(`${alter} OWNER TO certlab_readonly`);
+        await expect(readonly()).rejects.toThrow(error);
+        await adminDb.query(`${alter} OWNER TO ${owner}`);
+        await readonly();
+      } finally {
+        await adminDb.query(drop);
+      }
+    },
   );
 
   it('readonly.sql accepts the built-in defaults that a default privileges row keeps for PUBLIC', async () => {

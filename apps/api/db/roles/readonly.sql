@@ -56,8 +56,10 @@ REVOKE ALL ON SCHEMA public FROM certlab_readonly;
 GRANT USAGE ON SCHEMA public TO certlab_readonly;
 
 -- Fail closed on anything else, which the REVOKE above cannot remove when another role granted it:
--- a direct grant on any object, an object that the role owns, and any privilege that it holds through
--- PUBLIC on the database, on a schema, or on a relation or function of a schema it can use. Default
+-- a direct grant on any object (a grant option too, even on CONNECT and USAGE on public), an object
+-- that the role owns, and any privilege that it holds through PUBLIC on the database, on a schema, on
+-- a relation or function of a schema it can use, on a large object, a foreign data wrapper or server,
+-- a tablespace or a parameter. USAGE of PUBLIC on types and languages stays, as built in. Default
 -- privileges count too, for the role or for PUBLIC, globally or in public, since they open the
 -- objects created later. Only a global row may keep the built-in defaults of PostgreSQL for PUBLIC
 -- (EXECUTE on functions, USAGE on types), which the checks of existing objects below still cover; a
@@ -97,8 +99,8 @@ BEGIN
     SELECT a.privilege_type || ' granted on ' || acls.object AS finding
     FROM acls, aclexplode(acls.acl) AS a, me
     WHERE a.grantee = me.oid
-      AND (acls.object, a.privilege_type) NOT IN (
-        ('database ' || current_database(), 'CONNECT'), ('schema public', 'USAGE'))
+      AND (a.is_grantable OR (acls.object, a.privilege_type) NOT IN (
+        ('database ' || current_database(), 'CONNECT'), ('schema public', 'USAGE')))
     UNION
     SELECT a.privilege_type || ' granted to PUBLIC by default privileges of '
       || pg_get_userbyid(d.defaclrole)
@@ -117,6 +119,8 @@ BEGIN
       UNION ALL SELECT 'schema', nspname, nspowner FROM pg_namespace
       UNION ALL SELECT 'function', oid::regprocedure::text, proowner FROM pg_proc
       UNION ALL SELECT 'database', datname, datdba FROM pg_database
+      UNION ALL SELECT 'type', oid::regtype::text, typowner FROM pg_type
+      UNION ALL SELECT 'large object', oid::text, lomowner FROM pg_largeobject_metadata
     ) AS owned, me
     WHERE owned.owner = me.oid
     UNION
@@ -149,6 +153,26 @@ BEGIN
     SELECT 'EXECUTE on function ' || f.oid::regprocedure::text
     FROM pg_proc AS f JOIN usable ON usable.oid = f.pronamespace, me
     WHERE has_function_privilege(me.oid, f.oid, 'EXECUTE')
+    UNION
+    SELECT p.privilege || ' on large object ' || l.oid::text
+    FROM pg_largeobject_metadata AS l, me, unnest(ARRAY['SELECT', 'UPDATE']) AS p (privilege)
+    WHERE has_largeobject_privilege(me.oid, l.oid, p.privilege)
+    UNION
+    SELECT 'USAGE on foreign data wrapper ' || w.fdwname
+    FROM pg_foreign_data_wrapper AS w, me
+    WHERE has_foreign_data_wrapper_privilege(me.oid, w.oid, 'USAGE')
+    UNION
+    SELECT 'USAGE on foreign server ' || s.srvname
+    FROM pg_foreign_server AS s, me
+    WHERE has_server_privilege(me.oid, s.oid, 'USAGE')
+    UNION
+    SELECT 'CREATE on tablespace ' || t.spcname
+    FROM pg_tablespace AS t, me
+    WHERE has_tablespace_privilege(me.oid, t.oid, 'CREATE')
+    UNION
+    SELECT p.privilege || ' on parameter ' || c.parname
+    FROM pg_parameter_acl AS c, me, unnest(ARRAY['SET', 'ALTER SYSTEM']) AS p (privilege)
+    WHERE has_parameter_privilege(me.oid, c.parname, p.privilege)
   )
   SELECT string_agg(finding, '; ' ORDER BY finding) INTO offending FROM findings;
   IF offending IS NOT NULL THEN
