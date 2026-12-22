@@ -12,6 +12,7 @@
     "package:lambda": "node scripts/package-lambda.mjs",
     "auth:invite": "tsx src/auth/issue-invite.ts",
     "db:check": "drizzle-kit check && node scripts/check-migration-drift.mjs",
+    "db:diagram": "tsx src/db/write-schema-diagram.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "tsx src/db/migrate-local.ts",
     "db:migrate:stage": "tsx src/db/migrate-stage.ts",
