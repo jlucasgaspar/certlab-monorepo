@@ -106,6 +106,22 @@ async function inviteHashOf(
 }
 
 /**
+ * `databaseHooks.user.create.before` with `AUTH_REQUIRE_INVITE=false`: admits an email sign-up, and
+ * an OAuth callback only when the provider reported the email as verified. Any other path that
+ * creates a user is refused, as with invites.
+ */
+export function admitUserWithoutInvite(
+  user: { emailVerified?: boolean | null },
+  context: GenericEndpointContext | null,
+): Promise<void> {
+  if (context === null) refuse();
+  if (context.path === emailSignUpPath) return Promise.resolve();
+  if (context.path.startsWith('/callback/') && user.emailVerified === true)
+    return Promise.resolve();
+  refuse();
+}
+
+/**
  * `databaseHooks.user.create.before`, on both admission paths. Accepts the new user only when the
  * invite hash (see `inviteHashOf`) matches an invite for the same email that is not expired and not
  * consumed, and consumes it with one conditional update (consumption time still empty, exactly one

@@ -261,6 +261,21 @@ describe.skipIf(!runDatabaseTests)('Better Auth with email and password', () => 
     });
   });
 
+  describe('sign-up with AUTH_REQUIRE_INVITE=false', () => {
+    it('creates the account without an invite and sets the session cookie', async () => {
+      const email = 'open@example.test';
+      ({ app } = createAuthApp(database, { logger: logs.logger, requireInvite: false }));
+
+      const response = await call(app, 'POST', '/auth/sign-up/email', { body: signUpBody(email) });
+
+      expect(response.status).toBe(200);
+      expect(await count('user', email)).toBe(1);
+      expect(
+        response.headers.getSetCookie().some((value) => value.startsWith(`${sessionCookieName}=`)),
+      ).toBe(true);
+    });
+  });
+
   describe('sign-in, session and sign-out', () => {
     it('signs in with the right password and refuses a wrong one', async () => {
       const email = 'signin@example.test';

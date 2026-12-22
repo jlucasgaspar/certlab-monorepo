@@ -6,7 +6,7 @@ import type { RuntimeDatabase } from '../db/runtime-database';
 import { EmailSendError, type EmailTransport } from '../email/transport';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
-import { admitUser, stageAdmission } from './admission';
+import { admitUser, admitUserWithoutInvite, stageAdmission } from './admission';
 import { deleteUserVerifications } from './deletion';
 import { verificationEmailSender, verificationTokenExpiresIn } from './email-verification';
 import { resetPasswordSender, vetoResetWithoutPassword } from './password-reset';
@@ -166,7 +166,11 @@ export function createAuth({
     },
     hooks: { before: createSessionPolicy(settings.trustedOrigins) },
     databaseHooks: {
-      user: { create: { before: admitUser }, delete: { before: deleteUserVerifications } },
+      user: {
+        // Admission in stage: an invite per email, unless `AUTH_REQUIRE_INVITE` is `false`.
+        create: { before: settings.requireInvite ? admitUser : admitUserWithoutInvite },
+        delete: { before: deleteUserVerifications },
+      },
       // D5: no reset token for an account without a password.
       verification: { create: { before: vetoResetWithoutPassword } },
     },
