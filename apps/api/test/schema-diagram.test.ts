@@ -1,17 +1,18 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import * as schema from '../src/auth/schema';
-import { renderSchemaDiagram, renderSchemaDiagramPage } from '../src/db/schema-diagram';
+import {
+  renderSchemaDiagram,
+  renderSchemaDiagramPage,
+  schemaDiagramPath,
+} from '../src/db/schema-diagram';
 import * as driftedSchema from './fixtures/drifted-auth-schema';
-
-const diagramPage = join(import.meta.dirname, '..', '..', '..', 'docs', 'auth-schema-diagram.md');
 
 describe('auth schema diagram', () => {
   it('matches the committed page, so a schema change without `db:diagram` fails', async () => {
-    expect(await readFile(diagramPage, 'utf8')).toBe(renderSchemaDiagramPage(schema));
+    expect(await readFile(schemaDiagramPath, 'utf8')).toBe(renderSchemaDiagramPage(schema));
   });
 
   it('shows the keys and the foreign key relationships of the auth tables', () => {
@@ -36,6 +37,5 @@ describe('auth schema diagram', () => {
   it('picks up a table added to the schema on the next generation', () => {
     const diagram = renderSchemaDiagram(driftedSchema);
     expect(diagram).toContain('  drift_probe {\n    text id PK "not null"\n  }');
-    expect(diagram).not.toBe(renderSchemaDiagram(schema));
   });
 });

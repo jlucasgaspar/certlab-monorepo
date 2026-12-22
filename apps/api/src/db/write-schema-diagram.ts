@@ -4,12 +4,9 @@
 //   pnpm --filter @certlab/api db:diagram
 
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 
 import * as schema from '../auth/schema';
-import { renderSchemaDiagramPage } from './schema-diagram';
+import { renderSchemaDiagramPage, schemaDiagramPath } from './schema-diagram';
 
-const repoRoot = join(import.meta.dirname, '..', '..', '..', '..');
-
-await writeFile(join(repoRoot, 'docs', 'auth-schema-diagram.md'), renderSchemaDiagramPage(schema));
+await writeFile(schemaDiagramPath, renderSchemaDiagramPage(schema));
 process.stdout.write('Wrote docs/auth-schema-diagram.md.\n');

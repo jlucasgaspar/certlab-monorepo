@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { getTableName, is } from 'drizzle-orm';
 import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 
@@ -7,25 +9,33 @@ import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 // objects, so it needs no database. Tables, columns and relationships are
 // sorted, so the same schema always gives the same text.
 
-/** Mermaid attribute types are one word: `timestamp with time zone` becomes `timestamp_with_time_zone`. */
-function mermaidType(sqlType: string): string {
-  return sqlType.replaceAll(' ', '_');
-}
+/** The committed page, written by `db:diagram` and compared by test/schema-diagram.test.ts. */
+export const schemaDiagramPath = join(
+  import.meta.dirname,
+  '..',
+  '..',
+  '..',
+  '..',
+  'docs',
+  'auth-schema-diagram.md',
+);
 
 export function renderSchemaDiagram(schema: Record<string, unknown>): string {
   const tables = Object.values(schema)
     .filter((value): value is PgTable => is(value, PgTable))
     .map((table) => getTableConfig(table))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    // Code-unit order, as `relationships.sort()`, so the text does not depend on the locale.
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
 
   const entities: string[] = [];
   const relationships: string[] = [];
 
   for (const table of tables) {
     const primary = new Set(table.primaryKeys.flatMap((key) => key.columns.map((c) => c.name)));
-    const unique = new Set(
-      table.uniqueConstraints.flatMap((key) => key.columns.map((c) => c.name)),
-    );
+    const unique = new Set([
+      ...table.columns.filter((c) => c.isUnique).map((c) => c.name),
+      ...table.uniqueConstraints.flatMap((key) => key.columns.map((c) => c.name)),
+    ]);
     const foreign = new Set<string>();
 
     for (const foreignKey of table.foreignKeys) {
@@ -34,7 +44,7 @@ export function renderSchemaDiagram(schema: Record<string, unknown>): string {
       columns.forEach((name) => foreign.add(name));
       // `||` when every referencing column is required, `|o` when one may be empty.
       const parent = reference.columns.every((c) => c.notNull) ? '||' : '|o';
-      const child = reference.columns.every((c) => c.isUnique) ? 'o|' : 'o{';
+      const child = columns.every((name) => unique.has(name)) ? 'o|' : 'o{';
       const label = `${columns.join(', ')} to ${reference.foreignColumns.map((c) => c.name).join(', ')}, on delete ${foreignKey.onDelete ?? 'no action'}`;
       relationships.push(
         `  ${getTableName(reference.foreignTable)} ${parent}--${child} ${table.name} : "${label}"`,
@@ -45,11 +55,12 @@ export function renderSchemaDiagram(schema: Record<string, unknown>): string {
       const keys = [
         column.primary || primary.has(column.name) ? 'PK' : undefined,
         foreign.has(column.name) ? 'FK' : undefined,
-        column.isUnique || unique.has(column.name) ? 'UK' : undefined,
+        unique.has(column.name) ? 'UK' : undefined,
       ].filter((key) => key !== undefined);
       const notNull = column.notNull ? ' "not null"' : '';
       const keyList = keys.length > 0 ? ` ${keys.join(', ')}` : '';
-      return `    ${mermaidType(column.getSQLType())} ${column.name}${keyList}${notNull}`;
+      // Mermaid types are one word: `timestamp with time zone` becomes `timestamp_with_time_zone`.
+      return `    ${column.getSQLType().replaceAll(' ', '_')} ${column.name}${keyList}${notNull}`;
     });
     entities.push(`  ${table.name} {`, ...lines, '  }');
   }
