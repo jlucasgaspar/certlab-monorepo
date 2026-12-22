@@ -789,6 +789,23 @@ describe.skipIf(!runDatabaseTests)('database roles and grants', { timeout: 30_00
         /unexpected privileges: .*SELECT granted to PUBLIC by default privileges of \S+ in schema public/,
     },
     {
+      name: 'default EXECUTE for PUBLIC on functions in public',
+      setup: [
+        [
+          'migrator',
+          'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO PUBLIC',
+        ],
+      ],
+      undo: [
+        [
+          'migrator',
+          'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+        ],
+      ],
+      error:
+        /unexpected privileges: .*EXECUTE granted to PUBLIC by default privileges of certlab_migrator in schema public/,
+    },
+    {
       name: 'a TEMPORARY privilege of PUBLIC on the database',
       setup: [['owner', `GRANT TEMPORARY ON DATABASE ${database} TO PUBLIC`]],
       undo: [['owner', `REVOKE TEMPORARY ON DATABASE ${database} FROM PUBLIC`]],
