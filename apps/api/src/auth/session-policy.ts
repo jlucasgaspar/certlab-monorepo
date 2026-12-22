@@ -2,6 +2,12 @@ import { BASE_ERROR_CODES } from '@better-auth/core/error';
 import { APIError, createAuthMiddleware, signOut } from 'better-auth/api';
 
 import { checkAccountDeletion, deleteUserPath } from './deletion';
+import {
+  checkPasswordReset,
+  requestPasswordResetPath,
+  resetPagePath,
+  resetPasswordPath,
+} from './password-reset';
 
 // Session rules that the Better Auth 1.7.30 endpoints do not enforce on their own
 // (docs/auth-contract.md, "Session lifecycle" and "Origins"). Runs as a `hooks.before` middleware,
@@ -78,6 +84,8 @@ class SessionRevocationError extends Error {
 }
 
 export function createSessionPolicy(trustedOrigins: readonly string[]) {
+  // The Web UI is the first trusted origin, as for the OAuth error page.
+  const [webOrigin] = trustedOrigins;
   return createAuthMiddleware(async (ctx) => {
     const received: unknown = ctx.body;
     // Admission in stage: the OAuth state never keeps client data. `additionalData` is not used, and
@@ -103,8 +111,22 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
     if (sessionEntryPaths.has(ctx.path) && isRecord(body) && body.rememberMe === false) {
       body = { ...body, rememberMe: true };
     }
+    // D5: a link without a destination would end on the API, never on the reset page, so a missing
+    // or empty `redirectTo` becomes the reset page of the Web UI.
+    if (
+      ctx.path === requestPasswordResetPath &&
+      webOrigin !== undefined &&
+      isRecord(body) &&
+      (body.redirectTo === undefined || body.redirectTo === '')
+    ) {
+      body = { ...body, redirectTo: `${webOrigin}${resetPagePath}` };
+    }
     // D6: confirmation and re-authentication before the endpoint deletes anything.
     if (ctx.path === deleteUserPath) await checkAccountDeletion(ctx, isRecord(body) ? body : {});
+    // D5: a reset never creates a password on an account without one.
+    if (ctx.path === resetPasswordPath) {
+      await checkPasswordReset(ctx, isRecord(body) ? body : {}, isRecord(query) ? query : {});
+    }
     // The sign-out endpoint logs a failed delete and still answers success, clearing the cookie.
     // The session row is deleted here first, once the body passes the schema of the endpoint (an
     // invalid one gets its 400 and keeps the session). A failure is logged through the library

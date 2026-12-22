@@ -3,10 +3,12 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { isAPIError } from 'better-auth/api';
 
 import type { RuntimeDatabase } from '../db/runtime-database';
+import { EmailSendError, type EmailTransport } from '../email/transport';
 import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
 import { admitUser, stageAdmission } from './admission';
 import { deleteUserVerifications } from './deletion';
+import { resetPasswordSender, vetoResetWithoutPassword } from './password-reset';
 import { authRateLimit } from './rate-limits';
 import { authBasePath, clientIpHeader, disabledLibraryPaths } from './routes';
 import * as authSchema from './schema';
@@ -27,6 +29,8 @@ export interface AuthOptions {
   logger: Logger;
   /** Client ID and secret of each OAuth provider, read from SSM in stage. */
   socialCredentials: SocialCredentials;
+  /** The transactional email transport (D7): SES in stage, memory locally and in tests. */
+  email: EmailTransport;
   /**
    * Runs each flow in a real database transaction. Always `true`; the tests turn it off once to
    * prove that the rollback test detects an adapter without transactions.
@@ -37,7 +41,8 @@ export interface AuthOptions {
 /**
  * Routes the Better Auth logger to the application logger at `warn` and above. Messages and
  * arguments can hold an email address or a database error with values, so only the level, a fixed
- * message and the type of an error argument are logged.
+ * message and the type of an error argument are logged, with the provider error type of a failed
+ * email send (D7).
  */
 function libraryLogger(logger: Logger) {
   return {
@@ -49,6 +54,7 @@ function libraryLogger(logger: Logger) {
         {
           source: 'better-auth',
           ...(error === undefined ? {} : { errorType: errorTypeOf(error) }),
+          ...(error instanceof EmailSendError ? { causeType: error.causeType } : {}),
         },
         'auth library message',
       );
@@ -61,9 +67,23 @@ function libraryLogger(logger: Logger) {
  * `https://stage.certlab.app/auth/error` in stage. The code goes in the `error` query parameter.
  */
 function oauthErrorURL(settings: Pick<AuthSettings, 'trustedOrigins'>): string {
+  return `${webOrigin(settings)}/auth/error`;
+}
+
+/** The first trusted origin, the Web UI, such as `https://stage.certlab.app` in stage. */
+function webOrigin(settings: Pick<AuthSettings, 'trustedOrigins'>): string {
   const [origin] = settings.trustedOrigins;
-  if (origin === undefined) throw new Error('No trusted origin for the OAuth error page.');
-  return `${origin}/auth/error`;
+  if (origin === undefined) throw new Error('No trusted origin for the Web UI.');
+  return origin;
+}
+
+/**
+ * Where the emails load their fonts from: the `/fonts` folder of the Web UI, which serves the woff2
+ * files of the design system (docs/auth-contract.md, "Password reset"). A client that cannot load
+ * them uses the system stack.
+ */
+function emailFontBase(settings: Pick<AuthSettings, 'trustedOrigins'>): string {
+  return `${webOrigin(settings)}/fonts`;
 }
 
 export function createAuth({
@@ -72,6 +92,7 @@ export function createAuth({
   database,
   logger,
   socialCredentials,
+  email,
   transaction = true,
 }: AuthOptions) {
   const log = libraryLogger(logger);
@@ -84,8 +105,15 @@ export function createAuth({
     secret,
     trustedOrigins: [...settings.trustedOrigins],
     database: drizzleAdapter(database.db, { provider: 'pg', schema: authSchema, transaction }),
-    // Email and password only. No email verification while stage sign-up needs an invite (D3).
-    emailAndPassword: { enabled: true, requireEmailVerification: false },
+    // Email and password. No email verification while stage sign-up needs an invite (D3). A reset
+    // token lasts 1 hour and works once, and a reset revokes every session of the user (D5).
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: false,
+      sendResetPassword: resetPasswordSender(email, emailFontBase(settings)),
+      resetPasswordTokenExpiresIn: 60 * 60,
+      revokeSessionsOnPasswordReset: true,
+    },
     // Google (and GitHub) sign-in through the redirect flow only (D1).
     socialProviders: socialProviders(socialCredentials),
     // An OAuth sign-in never links to an existing account with the same email (D2): the callback
@@ -127,6 +155,8 @@ export function createAuth({
     hooks: { before: createSessionPolicy(settings.trustedOrigins) },
     databaseHooks: {
       user: { create: { before: admitUser }, delete: { before: deleteUserVerifications } },
+      // D5: no reset token for an account without a password.
+      verification: { create: { before: vetoResetWithoutPassword } },
     },
     plugins: [stageAdmission],
   });

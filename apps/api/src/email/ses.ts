@@ -29,13 +29,13 @@ export function readEmailSender(env: Environment): string {
   return value;
 }
 
-/** Sends one plain-text message through SES. A failure keeps only the type of the SES error. */
+/** Sends one message, HTML and plain text, through SES. A failure keeps only the type of the SES error. */
 export function createSesTransport(
   sender: string,
   client = new SESv2Client({ region: sesRegion }),
 ): EmailTransport {
   return {
-    async send({ to, subject, text }) {
+    async send({ to, subject, html, text }) {
       const { MessageId: messageId } = await client
         .send(
           new SendEmailCommand({
@@ -44,7 +44,10 @@ export function createSesTransport(
             Content: {
               Simple: {
                 Subject: { Data: subject, Charset: 'UTF-8' },
-                Body: { Text: { Data: text, Charset: 'UTF-8' } },
+                Body: {
+                  Html: { Data: html, Charset: 'UTF-8' },
+                  Text: { Data: text, Charset: 'UTF-8' },
+                },
               },
             },
           }),

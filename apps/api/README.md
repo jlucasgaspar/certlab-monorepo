@@ -104,7 +104,7 @@ The Lambda entry point does not serve them. The 404 documented on `GET /health` 
 
 ## Authentication
 
-[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `deletion.ts` (confirmation, re-authentication and cleanup of account deletion), `settings.ts` and `runtime.ts` (startup).
+[Better Auth](https://www.better-auth.com) 1.7.30 (pinned) answers under `/auth/*`, outside `/v1`, with the policy of [docs/auth-contract.md](../../docs/auth-contract.md). Phase 1.4 enables email and password only (LAB-54). The setup is in `src/auth/`: `auth.ts` (Better Auth options), `routes.ts` (mount, allowlist and CORS), `session.ts` (session check of application routes such as `GET /v1/me` in `src/me/`), `admission.ts` (stage invites), `deletion.ts` (confirmation, re-authentication and cleanup of account deletion), `password-reset.ts` (the reset rules of D5 and its email, LAB-58), `settings.ts` and `runtime.ts` (startup).
 
 ### Routes and responses
 
@@ -116,6 +116,9 @@ The mount is an explicit allowlist. Only these rows reach Better Auth; any other
 | `POST /auth/sign-in/email` | `200`, session cookie, `{ redirect, user }` | `401 INVALID_EMAIL_OR_PASSWORD` (also for an unknown email), `400 INVALID_EMAIL`, `403 INVALID_ORIGIN` |
 | `GET /auth/get-session` | `200`, `{ session, user }` (no `session.token`), or `null` without a valid session | none: an invalid, expired, revoked or wrongly signed cookie answers `null` |
 | `POST /auth/sign-out` | `200`, `{ success: true }`, clears the cookie | `403 INVALID_ORIGIN`, `403 MISSING_OR_NULL_ORIGIN`, `500` with an empty body when the session row cannot be deleted (the cookie is kept) |
+| `POST /auth/request-password-reset` | `200`, `{ status: true, message }`, the same for any address; emails the link only to an account with a password. Without `redirectTo`, the link leads to `/reset-password` on the first trusted origin | `403 INVALID_REDIRECT_URL` (`redirectTo` off the trusted origins), `400 VALIDATION_ERROR` |
+| `GET /auth/reset-password/:token` | `302` to `callbackURL?token=<token>` | `302` to `callbackURL?error=INVALID_TOKEN` (unknown or expired token), `403 INVALID_CALLBACK_URL` |
+| `POST /auth/reset-password` | `200`, `{ status: true }`, revokes every session | `400 INVALID_TOKEN` (unknown, expired or used token, or an account without a password), `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG` |
 
 - These responses are Better Auth's and are not in the Certlab OpenAPI document. Their `message` is always English and ignores `Accept-Language`; clients map the stable upper-case `code` to their own translation keys. The application responses of `/auth/*` (its `404` and a `500` from an exception that escapes the handler) use the shared envelope and localization ([Errors](#errors)).
 - A failure that Better Auth handles itself, such as a database error, answers `500` with an empty body.
@@ -189,7 +192,7 @@ Paste the URL from the password manager at the prompt, where it is not echoed. I
 
 ### Logs
 
-The request line logs the route pattern `/auth/*`, never the path. Better Auth's own messages go to the application logger at `warn` and above as a fixed `auth library message` line with only `source` and, for an error, `errorType`: library messages can hold an email address or a database error with values. `test/auth.database.test.ts` checks with sentinel values that no password, invite token or hash, session cookie or email reaches the logs.
+The request line logs the route pattern `/auth/*`, never the path. Better Auth's own messages go to the application logger at `warn` and above as a fixed `auth library message` line with only `source` and, for an error, `errorType` (plus `causeType`, the SES error type, for a failed email send): library messages can hold an email address or a database error with values. `test/auth.database.test.ts` checks with sentinel values that no password, invite token or hash, session cookie or email reaches the logs.
 
 ## Database
 

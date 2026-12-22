@@ -18,6 +18,7 @@ import { captureLogs } from './helpers/log-capture';
 const message = {
   to: 'sentinel-recipient@certlab.test',
   subject: 'Sentinel subject',
+  html: '<p>Sentinel HTML with a sentinel-token-5f2a</p>',
   text: 'Sentinel text with a sentinel-token-5f2a',
 };
 const sentinel = /sentinel/i;
@@ -38,7 +39,7 @@ describe('the memory transport', () => {
 });
 
 describe('the SES transport', () => {
-  it('sends one plain-text message from the sender to the recipient', async () => {
+  it('sends one message with both parts from the sender to the recipient', async () => {
     const { client, send } = sesClient(() => Promise.resolve({ MessageId: 'ses-message-id' }));
 
     const sent = await createSesTransport('no-reply@stage.certlab.test', client).send(message);
@@ -52,7 +53,10 @@ describe('the SES transport', () => {
       Content: {
         Simple: {
           Subject: { Data: message.subject, Charset: 'UTF-8' },
-          Body: { Text: { Data: message.text, Charset: 'UTF-8' } },
+          Body: {
+            Html: { Data: message.html, Charset: 'UTF-8' },
+            Text: { Data: message.text, Charset: 'UTF-8' },
+          },
         },
       },
     });
