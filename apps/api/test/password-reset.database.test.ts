@@ -237,20 +237,36 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
       expect(harness.email.sent).toEqual([]);
     });
 
-    it('cannot get a password from a token inserted for it', async () => {
-      const userId = await oauthOnlyUser('reset-oauth-token@example.test');
-      await database.pool.query(
-        `INSERT INTO verification (id, identifier, value, expires_at)
-         VALUES ('verification-oauth', 'reset-password:sentinel-oauth-token', $1, now() + interval '1 hour')`,
-        [userId],
-      );
+    // Every way the endpoint accepts a token: the body one, or the query one when the body one is
+    // missing or empty.
+    it.each([
+      ['in the body', 'body', ''],
+      ['in the query', 'none', 'query'],
+      ['in the query, with an empty body token', 'empty', 'query'],
+      ['in the body and the query', 'body', 'query'],
+      ['in the body, with an empty query token', 'body', 'empty'],
+    ] as const)(
+      'cannot get a password from a token inserted for it, %s',
+      async (_, inBody, inQuery) => {
+        const token = `sentinel-oauth-token-${inBody}-${inQuery}`;
+        const userId = await oauthOnlyUser(`reset-${inBody}-${inQuery || 'none'}@example.test`);
+        await database.pool.query(
+          `INSERT INTO verification (id, identifier, value, expires_at)
+         VALUES ($1, $2, $3, now() + interval '1 hour')`,
+          [`verification-${token}`, `reset-password:${token}`, userId],
+        );
+        const value = (where: string) => (where === 'empty' ? '' : token);
+        const query = inQuery === '' ? '' : `?token=${value(inQuery)}`;
 
-      const response = await reset('sentinel-oauth-token');
+        const response = await call(harness.app, 'POST', `/auth/reset-password${query}`, {
+          body: { newPassword, ...(inBody === 'none' ? {} : { token: value(inBody) }) },
+        });
 
-      expect(response.status).toBe(400);
-      expect(await codeOf(response)).toBe('INVALID_TOKEN');
-      expect(await credentialsOf(userId)).toBe(0);
-    });
+        expect(response.status).toBe(400);
+        expect(await codeOf(response)).toBe('INVALID_TOKEN');
+        expect(await credentialsOf(userId)).toBe(0);
+      },
+    );
   });
 
   describe('a token that does not work', () => {
@@ -279,6 +295,24 @@ describe.skipIf(!runDatabaseTests)('password reset', () => {
         expect((await signIn(email, password)).status).toBe(200);
       },
     );
+
+    it.each([
+      ['missing', {}],
+      ['empty', { redirectTo: '' }],
+    ])('leads to the reset page of the Web UI when the destination is %s', async (kind, extra) => {
+      const email = `reset-destination-${kind}@example.test`;
+      await signUp(email);
+
+      const response = await call(harness.app, 'POST', '/auth/request-password-reset', {
+        body: { email, ...extra },
+      });
+
+      expect(response.status).toBe(200);
+      const { url, token } = emailedLink(email);
+      const opened = await openLink(url);
+      expect(opened.status).toBe(302);
+      expect(opened.headers.get('Location')).toBe(`${trustedOrigin}/reset-password?token=${token}`);
+    });
 
     it('is never issued for a destination outside the trusted origins', async () => {
       const email = 'reset-untrusted@example.test';

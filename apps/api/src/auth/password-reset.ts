@@ -13,6 +13,11 @@ import { negotiateLanguage } from '../http/language';
 
 export const resetPasswordPath = '/reset-password';
 
+export const requestPasswordResetPath = '/request-password-reset';
+
+/** The reset page of the Web UI, on the first trusted origin (phase 1.6). */
+export const resetPagePath = '/reset-password';
+
 const resetIdentifierPrefix = 'reset-password:';
 
 /**
@@ -40,13 +45,15 @@ export async function vetoResetWithoutPassword(
  * The check of `POST /reset-password`, run by the `hooks.before` middleware before the endpoint:
  * a token whose user has no `credential` account answers `INVALID_TOKEN`, so the library never
  * creates one. An unknown, expired or used token is left to the endpoint, which rejects it too.
+ * The token is selected as the endpoint selects it: the body one, or the query one when the body
+ * one is missing or empty.
  */
 export async function checkPasswordReset(
   ctx: GenericEndpointContext,
   body: Record<string, unknown>,
   query: Record<string, unknown>,
 ) {
-  const token = body.token ?? query.token;
+  const token = typeof body.token === 'string' && body.token !== '' ? body.token : query.token;
   if (typeof token !== 'string' || token === '') return;
   const verification = await ctx.context.internalAdapter.findVerificationValue(
     `${resetIdentifierPrefix}${token}`,
