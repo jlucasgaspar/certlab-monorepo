@@ -1,4 +1,5 @@
-# The stage API: a Lambda function behind an HTTP API (API Gateway v2) with a single route.
+# The stage API: a Lambda function behind an HTTP API (API Gateway v2) with the routes of
+# docs/auth-contract.md: GET /health and, for auth, ANY /auth/{proxy+}, GET /v1/me and OPTIONS /v1/me.
 # The contract is in docs/stage-api-deploy.md and the IAM matrix in docs/github-oidc-runbook.md.
 
 data "aws_caller_identity" "current" {}
@@ -217,11 +218,31 @@ resource "aws_apigatewayv2_integration" "api" {
   payload_format_version = "2.0"
 }
 
-# The only route. There is no catch-all, so any other request gets the API Gateway 404 and never
+# There is no catch-all, so a request outside these routes gets the API Gateway 404 and never
 # reaches the function.
 resource "aws_apigatewayv2_route" "health" {
   api_id    = aws_apigatewayv2_api.api.id
   route_key = "GET /health"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+# LAB-64. The auth routes. With AUTH_ENABLED=false they reach the function and get the application
+# 404, so turning auth off never deletes a route (commands/stage-auth-rollout.md#exposure-point).
+resource "aws_apigatewayv2_route" "auth" {
+  api_id    = aws_apigatewayv2_api.api.id
+  route_key = "ANY /auth/{proxy+}"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_apigatewayv2_route" "me_get" {
+  api_id    = aws_apigatewayv2_api.api.id
+  route_key = "GET /v1/me"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_apigatewayv2_route" "me_options" {
+  api_id    = aws_apigatewayv2_api.api.id
+  route_key = "OPTIONS /v1/me"
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
@@ -236,12 +257,37 @@ resource "aws_apigatewayv2_stage" "default" {
   }
 }
 
-# API Gateway may invoke the function only for GET /health of this API. IAM cannot enforce the
-# source ARN for the CI role, so this value is what limits the invocation.
+# API Gateway may invoke the function only for the routes above, one permission per route. IAM
+# cannot enforce the source ARN for the CI role, so these values are what limit the invocation.
 resource "aws_lambda_permission" "api_gateway_health" {
   statement_id  = "AllowHttpApiGetHealth"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.api.function_name
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/GET/health"
+}
+
+# LAB-64. Any method of /auth/*: the method segment is a wildcard because the route is ANY.
+resource "aws_lambda_permission" "api_gateway_auth" {
+  statement_id  = "AllowHttpApiAuth"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/*/auth/*"
+}
+
+resource "aws_lambda_permission" "api_gateway_me_get" {
+  statement_id  = "AllowHttpApiGetMe"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/GET/v1/me"
+}
+
+resource "aws_lambda_permission" "api_gateway_me_options" {
+  statement_id  = "AllowHttpApiOptionsMe"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/OPTIONS/v1/me"
 }

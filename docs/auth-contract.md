@@ -20,7 +20,7 @@ How Better Auth runs in `apps/api`, and the order that turns authentication on i
 | Admission | Single-use maintainer invite per email (D3); OAuth never links automatically (D2) |
 | Deletion | Immediate, confirmed and re-authenticated (D6) |
 | Credentials | SSM `SecureString` per consumer |
-| Rollout | Migrate between two tip checks, then apply and smoke; routes open only in the exposure pull request |
+| Rollout | Migrate between two tip checks, then apply and smoke; the routes arrive with auth off, and auth opens only in the activation pull request |
 
 ## Common error contract
 
@@ -349,8 +349,8 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 Run it with [`commands/stage-auth-rollout.md`](../commands/stage-auth-rollout.md). The rules in force:
 
 - Every merge to `main` runs `Stage Terraform` one at a time: build, plan and guard, tip check, migrate, tip check, apply, smoke. The migration is the first write, and migrations are additive.
-- Stage keeps a single API Gateway route, `GET /health`, until the exposure pull request. That pull request adds `ANY /auth/{proxy+}`, `GET /v1/me` and `OPTIONS /v1/me`, each Lambda permission limited to its route by `source_arn`.
-- Turn auth off with `AUTH_ENABLED=false` in a pull request. Never revert the exposure pull request: the plan guard blocks the route deletion.
+- A routes pull request adds `ANY /auth/{proxy+}`, `GET /v1/me` and `OPTIONS /v1/me` beside `GET /health`, each Lambda permission limited to its route by `source_arn`, with `AUTH_ENABLED` still `false`. The activation pull request then sets it to `true` ([Exposure point](../commands/stage-auth-rollout.md#exposure-point)).
+- Turn auth off with `AUTH_ENABLED=false` in a pull request; the routes stay. Never revert the routes pull request: the plan guard blocks the route deletion.
 - Rotate the auth secret in SSM, then raise `AUTH_SECRET_VERSION` in a pull request, so every execution environment reads the new value.
 
 ### Order of a deploy
@@ -359,7 +359,7 @@ The seven steps and what happens after a partial run: [Order of a deploy](../com
 
 ### What blocks exposure
 
-The exposure pull request opens the routes only when every gate holds, each with evidence in its ticket: [What blocks exposure](../commands/stage-auth-rollout.md#what-blocks-exposure).
+The activation pull request turns auth on only when every gate holds, each with evidence in its ticket: [What blocks exposure](../commands/stage-auth-rollout.md#what-blocks-exposure).
 
 ### Roll back
 

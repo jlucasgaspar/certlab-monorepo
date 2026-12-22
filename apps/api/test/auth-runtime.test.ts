@@ -1,4 +1,5 @@
 import { GetParameterCommand, type SSMClient } from '@aws-sdk/client-ssm';
+import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import type { Context } from 'aws-lambda';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +10,7 @@ import { databaseConnection } from '../src/db/runtime-database';
 import { createMemoryTransport } from '../src/email/transport';
 import { startLambda } from '../src/lambda';
 import { httpApiEvent } from './fixtures/http-api-v2-event';
-import { testSecret } from './helpers/auth-harness';
+import { testSecret, trustedOrigin } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
 
 // Startup of auth (docs/auth-contract.md, "Configuration per environment" and "Roll back"). Test
@@ -288,11 +289,12 @@ describe('the Lambda startup', () => {
       logger: captureLogs().logger,
       readSecret: reader(),
     });
-    const event = httpApiEvent('/auth/sign-in/email', {
-      origin: 'https://web.certlab.test',
-      'access-control-request-method': 'POST',
-    });
-    (event.requestContext as { http: { method: string } }).http.method = 'OPTIONS';
+    const event = httpApiEvent(
+      '/auth/sign-in/email',
+      { origin: 'https://web.certlab.test', 'access-control-request-method': 'POST' },
+      'request-id',
+      'OPTIONS',
+    );
 
     const result = await handler(event, lambdaContext);
 
@@ -333,5 +335,76 @@ describe('the Lambda startup', () => {
       }),
     ).rejects.toThrow('AUTH_SECRET_PARAMETER is not set.');
     expect(logs.lines()).toEqual([expect.objectContaining({ setting: 'AUTH_SECRET_PARAMETER' })]);
+  });
+});
+
+// LAB-64. The routes that stage exposes (ANY /auth/{proxy+}, GET and OPTIONS /v1/me), through the
+// Lambda entry point with each value of AUTH_ENABLED (commands/stage-auth-rollout.md).
+describe('the exposed routes through the Lambda', () => {
+  const event = (method: string, path: string) =>
+    httpApiEvent(
+      path,
+      method === 'OPTIONS'
+        ? { origin: trustedOrigin, 'access-control-request-method': 'GET' }
+        : { origin: trustedOrigin },
+      'request-id',
+      method,
+    );
+
+  describe('with AUTH_ENABLED=false', () => {
+    it.each([
+      ['OPTIONS', '/auth/get-session'],
+      ['POST', '/auth/sign-in/email'],
+      ['GET', '/v1/me'],
+      ['OPTIONS', '/v1/me'],
+    ])('answers %s %s with the application 404 and no CORS', async (method, path) => {
+      const read = reader();
+      const handler = await startLambda({
+        env: { AUTH_ENABLED: 'false' },
+        logger: captureLogs().logger,
+        readSecret: read,
+      });
+
+      const result = await handler(event(method, path), lambdaContext);
+
+      expect(result.statusCode).toBe(404);
+      expect(errorEnvelopeSchema.parse(JSON.parse(result.body)).error.code).toBe('not_found');
+      expect(result.headers['access-control-allow-origin']).toBeUndefined();
+      expect(result.headers['x-request-id']).toBeTruthy();
+      expect(read).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('with AUTH_ENABLED=true', () => {
+    const start = () =>
+      startLambda({
+        env: enabledEnv,
+        logger: captureLogs().logger,
+        readSecret: reader(),
+        createEmailTransport,
+      });
+
+    it('answers the preflight of /v1/me for a trusted origin', async () => {
+      const result = await (await start())(event('OPTIONS', '/v1/me'), lambdaContext);
+
+      expect(result.statusCode).toBe(204);
+      expect(result.headers['access-control-allow-origin']).toBe(trustedOrigin);
+    });
+
+    it('refuses GET /v1/me without a session', async () => {
+      const result = await (await start())(event('GET', '/v1/me'), lambdaContext);
+
+      expect(result.statusCode).toBe(401);
+      expect(result.headers['access-control-allow-origin']).toBe(trustedOrigin);
+    });
+
+    it('answers 404 under /auth outside the matrix and keeps GET /health', async () => {
+      const handler = await start();
+
+      expect((await handler(event('GET', '/auth/not-a-route'), lambdaContext)).statusCode).toBe(
+        404,
+      );
+      expect((await handler(event('GET', '/health'), lambdaContext)).statusCode).toBe(200);
+    });
   });
 });
