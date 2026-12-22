@@ -338,7 +338,7 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 |---|---|---|
 | Stage Lambda (execution role `stage-certlab-api`) | `/certlab/stage/database/runtime-url` and `/certlab/stage/auth/*` (`ssm:GetParameter` on those ARNs; the AWS managed key `aws/ssm` decrypts them) and `ses:SendEmail` on the stage identity and the verified recipient identities, from the stage sender | `migration-url` |
 | Migration step in CI (OIDC role, Environment `stage`) | `/certlab/stage/database/migration-url` | `runtime-url`, `/certlab/stage/auth/*` |
-| Agents | Nothing secret. AWS reads with the `certlab-stage-read` profile only, whose inline deny blocks the decryption of every `SecureString` ([stage-bootstrap.md](stage-bootstrap.md#no-secret-values-for-the-read-profile)); database reads through `certlab_readonly` | Every value above |
+| Agents | Nothing secret. AWS reads with the `certlab-stage-read` profile only, whose inline deny blocks the decryption of every `SecureString` ([stage-bootstrap.md](stage-bootstrap.md#no-secret-values-for-the-read-profile)); database metadata through `certlab_readonly`, which reads no row ([Read-only metadata role](neon-stage-runbook.md#read-only-metadata-role)) | Every value above |
 
 - Database roles follow the [Neon handoff](neon-stage-runbook.md#handoff-to-phase-14): `certlab_app` on the pooled endpoint for the runtime, `certlab_migrator` on the direct endpoint for migrations.
 - Google and GitHub each get a stage OAuth app with the callback `https://api.stage.certlab.app/auth/callback/google` or `.../callback/github`. Production gets its own apps in phase 3.
