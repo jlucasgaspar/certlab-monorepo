@@ -39,7 +39,7 @@ If a material decision is open, the issue is not ready: resolve it, open a focus
 Every roadmap phase or numbered workstream with several issues ends with one wrap-up issue, ordered after all of them. It:
 
 1. Reconciles the delivered work and the roadmap checkboxes with evidence, against the design document, the ADRs and the issues.
-2. Updates the README, architecture docs, ADR index and agent guidance that no longer match the repository, including documented versions.
+2. Updates the README, the `CONTEXT.md` maps, architecture docs, ADR index and agent guidance that no longer match the repository, including documented versions.
 3. Runs the full quality-gate suite of the phase and records the evidence.
 4. Names incomplete, deferred or new work as focused follow-up issues instead of expanding the wrap-up.
 

@@ -56,7 +56,7 @@ Run all commands from the repository root. Turborepo runs each task in every wor
 | `pnpm workspaces`                | List the workspaces                                             |
 | `scripts/check-public-repo-hygiene.sh` | Check for private files and personal paths in tracked files |
 
-Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm lint:commits`.
+Before opening a pull request, run the checks in [AGENTS.md](AGENTS.md#setup-and-commands).
 
 ## Environments
 
@@ -72,26 +72,16 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 
 ## Documentation
 
-| Document | Purpose |
+The main folders have a short `CONTEXT.md` map, and the technical guides live in `docs/` ([AGENTS.md](AGENTS.md#where-documentation-goes)).
+
+| I need to… | Go to |
 | --- | --- |
-| [docs/vision.md](docs/vision.md) | Product vision |
-| [docs/design.md](docs/design.md) | System design and architecture |
-| [docs/roadmap.md](docs/roadmap.md) | Delivery plan by phase |
-| [docs/adr/](docs/adr/CONTEXT.md) | Architecture decision records |
-| [docs/auth-contract.md](docs/auth-contract.md) | Authentication contract and stage rollout |
-| [docs/stage-api-deploy.md](docs/stage-api-deploy.md) | Stage deploy contract; procedures in `commands/stage-*.md` |
-| [docs/stage-bootstrap.md](docs/stage-bootstrap.md) | Stage accounts, access, naming and secrets conventions |
-| [docs/github-oidc-runbook.md](docs/github-oidc-runbook.md) | CI access to AWS through OIDC |
-| [docs/neon-stage-runbook.md](docs/neon-stage-runbook.md) | Stage database, roles and grants |
-| [docs/aws-organization-runbook.md](docs/aws-organization-runbook.md) | AWS governance checks and recovery |
-| [docs/git-hooks.md](docs/git-hooks.md) | Local hooks and commit conventions |
-| [docs/ci.md](docs/ci.md) | CI checks and branch protection |
-| [docs/repository-security.md](docs/repository-security.md) | Repository access, reviews and secrets |
-| [docs/maintainer-local-setup.md](docs/maintainer-local-setup.md) | Public and local configuration boundaries |
-| [rules/](rules/CONTEXT.md) | Always-on rules: Markdown, code review, review comments, issues, PR linking |
-| [commands/](commands/CONTEXT.md) | Procedures on request: prepare a ticket, open, review and fix a PR, stage operations |
-| [AGENTS.md](AGENTS.md#where-to-find-agent-guidance) | Agent rules, commands, skills, hooks and roles |
-| [docs/infrastructure.md](docs/infrastructure.md) | Terraform layout and local commands |
+| Find a contract, runbook or contributor guide | [docs/CONTEXT.md](docs/CONTEXT.md) |
+| Understand the product, the architecture or the plan | [docs/vision.md](docs/vision.md), [docs/design.md](docs/design.md), [docs/roadmap.md](docs/roadmap.md), [ADRs](docs/adr/CONTEXT.md) |
+| Run, configure or test the API | [docs/api.md](docs/api.md) |
+| Validate Terraform or recover its state | [docs/infrastructure.md](docs/infrastructure.md) |
+| Find the code of an app, a package or the infrastructure | [apps/](apps/CONTEXT.md), [packages/](packages/CONTEXT.md), [infra/](infra/CONTEXT.md) |
+| Follow the agent rules, commands, skills, hooks and roles | [AGENTS.md](AGENTS.md#where-to-find-agent-guidance) |
 
 ## Project history and archived records
 
