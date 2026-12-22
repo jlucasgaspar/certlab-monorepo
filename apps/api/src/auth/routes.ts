@@ -7,6 +7,7 @@ import type { AppEnv } from '../app';
 import { errorResponse } from '../http/errors';
 import { withValidationHooks } from '../http/validation';
 import { inviteHeader } from './admission';
+import { sendVerificationEmailPath } from './email-verification';
 import type { SessionReader } from './session';
 
 // The mount of Better Auth under `/auth/*` (docs/auth-contract.md, "Route matrix"). It is an
@@ -180,6 +181,22 @@ export interface AuthMount {
  * 500 before the handler, so Better Auth never counts it in a shared bucket, and the Better Auth
  * 429 becomes the `rate_limited` envelope with `Retry-After`.
  */
+/**
+ * The resend answers the same for any address (docs/auth-contract.md, "Email verification"), but
+ * Better Auth 1.7.30 answers `400 EMAIL_MISMATCH` or `EMAIL_ALREADY_VERIFIED` to a request with a
+ * valid session cookie. The resend therefore reaches the handler without the `Cookie` header, after
+ * the origin check has run on the received request, cookie included; the limits per IP do not read
+ * it.
+ */
+function withoutSessionOnResend(request: Request) {
+  if (new URL(request.url).pathname !== `${authBasePath}${sendVerificationEmailPath}`) {
+    return request;
+  }
+  const headers = new Headers(request.headers);
+  headers.delete('Cookie');
+  return new Request(request, { headers });
+}
+
 export function createAuthRoutes(mount: AuthMount) {
   const pattern = `${authBasePath}/*`;
   const routes = withValidationHooks(new OpenAPIHono<AppEnv>());
@@ -194,7 +211,7 @@ export function createAuthRoutes(mount: AuthMount) {
     }
     const rejection = rejectedOrigin(c.req.raw, mount.trustedOrigins);
     if (rejection !== undefined) return c.json(rejection, 403);
-    const response = await mount.handler(c.req.raw);
+    const response = await mount.handler(withoutSessionOnResend(c.req.raw));
     if (response.status === 429) {
       const retryAfter = response.headers.get('X-Retry-After');
       if (retryAfter !== null) c.header('Retry-After', retryAfter);

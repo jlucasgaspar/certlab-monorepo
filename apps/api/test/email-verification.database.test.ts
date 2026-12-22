@@ -175,6 +175,49 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
     expect((await signIn(email)).status).toBe(403);
   });
 
+  it('keeps a confirmation when the token expires between the check and the endpoint', async () => {
+    const email = 'expires-in-between@example.test';
+    await signUp(email);
+    const path = confirmationPathOf(harness.email.sent, email);
+    // The clock passes the 1-hour validity right after the confirmation is written.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const query = database.pool.query.bind(database.pool) as (
+      ...values: unknown[]
+    ) => Promise<unknown>;
+    const passTheValidity = async (...args: unknown[]) => {
+      const result = await query(...args);
+      const [config] = args;
+      const text = typeof config === 'string' ? config : (config as { text?: string }).text;
+      if (text?.startsWith('update "user"') === true) vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+      return result;
+    };
+    // An own `query` over the one of the pool prototype, deleted after the request.
+    Object.assign(database.pool, { query: passTheValidity });
+
+    const response = await call(harness.app, 'GET', path);
+    Reflect.deleteProperty(database.pool, 'query');
+    vi.useRealTimers();
+
+    expect(redirectOf(response)).toEqual({ target: signInPage, error: null });
+    expect(sessionCookie(response)).toBeUndefined();
+    expect(await verified(email)).toEqual([true]);
+  });
+
+  it('confirms on a destination with Unicode, redirecting to its encoded form', async () => {
+    const email = 'unicode-destination@example.test';
+    await signUp(email);
+    const path = confirmationPathOf(harness.email.sent, email).replace(
+      /callbackURL=[^&]+/,
+      `callbackURL=${encodeURIComponent(`${trustedOrigin}/entrar-ção`)}`,
+    );
+
+    const response = await call(harness.app, 'GET', path);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location')).toBe(`${trustedOrigin}/entrar-%C3%A7%C3%A3o`);
+    expect(await verified(email)).toEqual([true]);
+  });
+
   it('confirms only the account of the link', async () => {
     await signUp('first@example.test');
     await signUp('second@example.test');
@@ -198,6 +241,26 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
     expect(response.status).toBe(403);
     expect(((await response.json()) as { code: string }).code).toBe('INVALID_CALLBACK_URL');
     expect(await verified(email)).toEqual([false]);
+  });
+
+  it('refuses a relative destination to another host before confirming, and keeps a safe path', async () => {
+    const email = 'relative-destination@example.test';
+    await signUp(email);
+    const link = confirmationPathOf(harness.email.sent, email);
+    const withDestination = (destination: string) =>
+      link.replace(/callbackURL=[^&]+/, `callbackURL=${encodeURIComponent(destination)}`);
+
+    const refused = await call(harness.app, 'GET', withDestination('//untrusted.example'));
+
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { code: string }).code).toBe('INVALID_CALLBACK_URL');
+    expect(await verified(email)).toEqual([false]);
+
+    const accepted = await call(harness.app, 'GET', withDestination('/sign-in'));
+
+    expect(accepted.status).toBe(302);
+    expect(accepted.headers.get('Location')).toBe('/sign-in');
+    expect(await verified(email)).toEqual([true]);
   });
 
   it('refuses a sign-up whose destination is outside the trusted origins', async () => {
@@ -305,6 +368,34 @@ describe.skipIf(!runDatabaseTests)('email verification of a password sign-up', (
       // The failed send counts in the limit: the third resend is the last one of the window.
       expect((await resend(email, ip)).status).toBe(200);
       expect((await resend(email, ip)).status).toBe(429);
+    });
+
+    it('answers the same with and without a session, and still sends to a pending email', async () => {
+      const confirmedEmail = 'resend-with-session@example.test';
+      const pendingEmail = 'resend-other-pending@example.test';
+      await signUp(confirmedEmail);
+      await confirm(confirmedEmail);
+      await signUp(pendingEmail);
+      const cookie = sessionCookie(await signIn(confirmedEmail)) ?? '';
+      expect(cookie).not.toBe('');
+      const resendWith = (email: string, withCookie: boolean) =>
+        call(harness.app, 'POST', '/auth/send-verification-email', {
+          body: { email },
+          ...(withCookie ? { cookie } : {}),
+        });
+
+      const answers = [];
+      for (const withCookie of [false, true]) {
+        for (const email of [confirmedEmail, pendingEmail]) {
+          const response = await resendWith(email, withCookie);
+          answers.push([response.status, await response.json()]);
+        }
+      }
+
+      expect(answers).toEqual(Array(4).fill([200, { status: true }]));
+      expect(emailsTo(confirmedEmail)).toHaveLength(1);
+      // The sign-up email and one resend for each request, with and without the session.
+      expect(emailsTo(pendingEmail)).toHaveLength(3);
     });
 
     it('stops at the limit of 3 per IP in 15 minutes', async () => {

@@ -139,9 +139,21 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
     }
     // A confirmation link works once: the destination passes the origin rules, then only the open
     // that moves the account from pending to confirmed succeeds.
+    // The confirmation uses the checked destination, and a relative one passes the rules of the
+    // library here, before the account changes.
     if (ctx.path === verifyEmailPath && isRecord(query)) {
-      checkedDestinations(query, trustedOrigins);
-      await checkEmailVerification(ctx, query);
+      const checked = checkedDestinations(query, trustedOrigins);
+      const { callbackURL } = checked;
+      if (
+        typeof callbackURL === 'string' &&
+        callbackURL !== '' &&
+        !URL.canParse(callbackURL) &&
+        !isSafeRelativePath(callbackURL)
+      ) {
+        throw APIError.from('FORBIDDEN', BASE_ERROR_CODES.INVALID_CALLBACK_URL);
+      }
+      const answer = await checkEmailVerification(ctx, checked);
+      if (answer !== undefined) return answer;
     }
     // D6: confirmation and re-authentication before the endpoint deletes anything.
     if (ctx.path === deleteUserPath) await checkAccountDeletion(ctx, isRecord(body) ? body : {});

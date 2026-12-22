@@ -204,17 +204,17 @@ The [route rate limits](#policy-decision-d8) apply to steps 1 and 4.
 
 ## Email verification
 
-Decision D3, revised on 2026-12-22 (LAB-74). A password account proves that it owns its email before it gets a session. Google and GitHub accounts are unaffected: the provider verified the email ([OAuth providers](#oauth-providers)).
+Decision D3 (LAB-74). A password account proves that it owns its email before it gets a session. Google and GitHub accounts are unaffected: the provider verified the email ([OAuth providers](#oauth-providers)).
 
 1. **Sign-up.** `POST /auth/sign-up/email` creates the account with `emailVerified: false`, sets no cookie and answers `200` with the library's generic body (`{ user }`). That body is the same when the email already has an account or the [admission](#admission-in-stage) refuses it, so the answer never tells whether an address has an account; then no account is created and no email is sent. A missing or empty `callbackURL` becomes the sign-in page, `/sign-in` on the first trusted origin; an absolute one must be on a trusted origin (`403 INVALID_CALLBACK_URL`).
 2. **The link.** The API emails `https://api.stage.certlab.app/auth/verify-email?token=<token>&callbackURL=<callbackURL>`. The token is a JWT that Better Auth signs with the auth secret, with the email and the user id, valid for 1 hour (`emailVerification.expiresIn`).
 3. **Confirmation.** Opening the link confirms that account only and redirects to `callbackURL`, with no session (`autoSignInAfterVerification: false`). The person then signs in with email and password.
-4. **Single use.** Better Auth 1.7.30 accepts a valid token again after the confirmation. A `hooks.before` check on `GET /verify-email` (`src/auth/email-verification.ts`) verifies the token, then confirms the email in one conditional update that only a pending account matches, so every link works once, even when it is opened twice at the same time. A used, invalid or forged token redirects to `callbackURL` with `error=INVALID_TOKEN`, an expired one with `error=TOKEN_EXPIRED`, and the email stays as it was. A destination off the trusted origins answers `403 INVALID_CALLBACK_URL`.
+4. **Single use.** Better Auth 1.7.30 accepts a valid token again after the confirmation. A `hooks.before` check on `GET /verify-email` (`src/auth/email-verification.ts`) verifies the token, then confirms the email in one conditional update that only a pending account matches, so every link works once, even when it is opened twice at the same time. A used, invalid or forged token redirects to `callbackURL` with `error=INVALID_TOKEN`, an expired one with `error=TOKEN_EXPIRED`, and the email stays as it was. A destination off the trusted origins, or a relative one to another host such as `//host`, answers `403 INVALID_CALLBACK_URL` before the email changes.
 5. **Pending sign-in.** `POST /auth/sign-in/email` with the right password answers `403 EMAIL_NOT_VERIFIED` and sends nothing (`sendOnSignIn: false`).
-6. **Resend.** `POST /auth/send-verification-email` with `{ email, callbackURL? }` sends a new link to a pending account. It answers `200 { status: true }` for any address, after at least 500 ms, and sends nothing to an unknown or confirmed one. The limit is 3 per IP in 15 minutes ([Policy](#policy-decision-d8)); above it, `429 rate_limited` with `Retry-After`.
+6. **Resend.** `POST /auth/send-verification-email` with `{ email, callbackURL? }` sends a new link to a pending account. It answers `200 { status: true }` for any address, with or without a session cookie, after at least 500 ms, and sends nothing to an unknown or confirmed one. The limit is 3 per IP in 15 minutes ([Policy](#policy-decision-d8)); above it, `429 rate_limited` with `Retry-After`.
 7. **Failures.** A failed send at sign-up or at a resend keeps the account pending and the answer unchanged, and only the error types are logged; a later resend recovers it. The link and the token never appear in logs, CI output or tickets. In stage, SES stays in the sandbox, so links reach only verified test recipients ([Email transport](#email-transport-decision-d7)).
 
-**The email** (`src/email/verify-email.ts`, from `verify-email.json` of the design system email kit, approved on 2026-12-22): the layout, the language rule and the fonts of the [reset email](#password-reset). Subjects: `Confirme seu e-mail na CertLab` and `Confirm your CertLab email`. Both parts state the 1-hour validity, the single use and that the person signs in afterwards.
+**The email** (`src/email/verify-email.ts`, from `verify-email.json` of the design system email kit): the layout, the language rule and the fonts of the [reset email](#password-reset). Subjects: `Confirme seu e-mail na CertLab` and `Confirm your CertLab email`. Both parts state the 1-hour validity, the single use and that the person signs in afterwards.
 
 **Tests.** `test/email-verification.database.test.ts` runs the flow on PostgreSQL with the memory transport; `test/verify-email.test.ts` compares both parts with copies of the approved previews.
 
@@ -393,7 +393,7 @@ Approved by the maintainer. A change goes through the ticket it affects and an u
 |---|---|
 | D1 | OAuth with Google and GitHub; Sign in with Apple in phase 3 |
 | D2 | Never link an OAuth sign-in to an existing email automatically ([OAuth account linking](#oauth-account-linking)) |
-| D3 | Revised on 2026-12-22: a password account confirms its email with a single-use link, valid for 1 hour, before it gets a session; the resend is limited ([Email verification](#email-verification)) |
+| D3 | A password account confirms its email with a single-use link, valid for 1 hour, before it gets a session; the resend is limited ([Email verification](#email-verification)) |
 | D4 | Sessions last 7 days, refreshed once a day of use, no cookie cache |
 | D5 | Reset token valid 1 hour, single use; a reset revokes every session ([Password reset](#password-reset)) |
 | D6 | Immediate deletion with confirmation and re-authentication, no confirmation email ([Account deletion](#account-deletion)) |

@@ -36,8 +36,8 @@ interface VerificationPayload {
  * the return destination passed the origin rules. Better Auth 1.7.30 signs a stateless token (a JWT
  * with the email and the user id) and accepts it again after the email is verified, even by two
  * opens at the same time. So this check confirms the email itself, in one conditional update that
- * only a pending account matches: the open that wins goes on to the endpoint, which finds the email
- * verified and answers as for a confirmation (a redirect to `callbackURL`, no session). Any other
+ * only a pending account matches: the open that wins gets the answer of a confirmation here (a
+ * redirect to `callbackURL`, or `{ status: true, user: null }` without one, and no session). Any other
  * open of a valid link answers `INVALID_TOKEN`, as the library answers an invalid one (a redirect to
  * `callbackURL` with `error=INVALID_TOKEN`, or 401). The signature and the expiry are checked first,
  * so a forged or expired token confirms nothing and is left to the endpoint to refuse, as is a link
@@ -65,7 +65,12 @@ export async function checkEmailVerification(
     where,
     update: { emailVerified: true, updatedAt: new Date() },
   });
-  if (confirmed > 0) return;
+  if (confirmed > 0) {
+    // Answered here, not by the endpoint, which checks the token again: a token that expires in
+    // between would answer `TOKEN_EXPIRED` after the confirmation.
+    if (typeof callbackURL === 'string' && callbackURL !== '') throw ctx.redirect(callbackURL);
+    return { status: true, user: null };
+  }
   const found = await ctx.context.internalAdapter.findUserByEmail(email);
   if (found?.user.emailVerified !== true) return;
   if (typeof callbackURL === 'string' && callbackURL !== '') {
