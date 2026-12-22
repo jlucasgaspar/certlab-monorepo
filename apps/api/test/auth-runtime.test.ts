@@ -335,3 +335,92 @@ describe('the Lambda startup', () => {
     expect(logs.lines()).toEqual([expect.objectContaining({ setting: 'AUTH_SECRET_PARAMETER' })]);
   });
 });
+
+// LAB-64. The routes that stage exposes (ANY /auth/{proxy+}, GET and OPTIONS /v1/me), through the
+// Lambda entry point with each value of AUTH_ENABLED (commands/stage-auth-rollout.md).
+describe('the exposed routes through the Lambda', () => {
+  const origin = 'https://web.certlab.test';
+  const event = (method: string, path: string) => {
+    const headers: Record<string, string> = { origin };
+    if (method === 'OPTIONS') headers['access-control-request-method'] = 'GET';
+    const result = httpApiEvent(path, headers);
+    (result.requestContext as { http: { method: string } }).http.method = method;
+    return result;
+  };
+  const matrix = [
+    ['GET', '/auth/get-session'],
+    ['OPTIONS', '/auth/get-session'],
+    ['POST', '/auth/sign-in/email'],
+    ['GET', '/v1/me'],
+    ['OPTIONS', '/v1/me'],
+  ] as const;
+
+  describe('with AUTH_ENABLED=false', () => {
+    it.each(matrix)('answers %s %s with the application 404 and no CORS', async (method, path) => {
+      const read = reader();
+      const handler = await startLambda({
+        env: { AUTH_ENABLED: 'false' },
+        logger: captureLogs().logger,
+        readSecret: read,
+      });
+
+      const result = await handler(event(method, path), lambdaContext);
+
+      expect(result.statusCode).toBe(404);
+      expect(JSON.parse(result.body)).toMatchObject({ error: { code: 'not_found' } });
+      expect(result.headers['access-control-allow-origin']).toBeUndefined();
+      expect(result.headers['x-request-id']).toBeTruthy();
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('keeps GET /health', async () => {
+      const handler = await startLambda({
+        env: { AUTH_ENABLED: 'false' },
+        logger: captureLogs().logger,
+        readSecret: reader(),
+      });
+
+      expect((await handler(event('GET', '/health'), lambdaContext)).statusCode).toBe(200);
+    });
+  });
+
+  describe('with AUTH_ENABLED=true', () => {
+    const start = () =>
+      startLambda({
+        env: enabledEnv,
+        logger: captureLogs().logger,
+        readSecret: reader(),
+        createEmailTransport,
+      });
+
+    it.each([['/auth/get-session'], ['/v1/me']])(
+      'answers the preflight of %s for a trusted origin',
+      async (path) => {
+        const handler = await start();
+
+        const result = await handler(event('OPTIONS', path), lambdaContext);
+
+        expect(result.statusCode).toBe(204);
+        expect(result.headers['access-control-allow-origin']).toBe(origin);
+      },
+    );
+
+    it('refuses GET /v1/me without a session', async () => {
+      const handler = await start();
+
+      const result = await handler(event('GET', '/v1/me'), lambdaContext);
+
+      expect(result.statusCode).toBe(401);
+      expect(result.headers['access-control-allow-origin']).toBe(origin);
+    });
+
+    it('answers 404 under /auth outside the matrix and keeps GET /health', async () => {
+      const handler = await start();
+
+      expect((await handler(event('GET', '/auth/not-a-route'), lambdaContext)).statusCode).toBe(
+        404,
+      );
+      expect((await handler(event('GET', '/health'), lambdaContext)).statusCode).toBe(200);
+    });
+  });
+});
