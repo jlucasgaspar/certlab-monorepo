@@ -4,7 +4,7 @@ Technical documentation of the current system: contracts, runbooks and contribut
 
 | Need | Start at |
 | --- | --- |
-| Product, architecture, plan | [vision.md](vision.md), [design.md](design.md), [roadmap.md](roadmap.md), [adr/](adr/README.md) |
+| Product, architecture, plan | [vision.md](vision.md), [design.md](design.md), [roadmap.md](roadmap.md), [adr/](adr/CONTEXT.md) |
 | Stage deploy contract | [stage-api-deploy.md](stage-api-deploy.md); to confirm, diagnose or recover, run [`commands/stage-*.md`](../commands/CONTEXT.md) |
 | AWS access and stage conventions | [stage-bootstrap.md](stage-bootstrap.md), [github-oidc-runbook.md](github-oidc-runbook.md), [aws-organization-runbook.md](aws-organization-runbook.md), [neon-stage-runbook.md](neon-stage-runbook.md) |
 | Authentication contract | [auth-contract.md](auth-contract.md) |

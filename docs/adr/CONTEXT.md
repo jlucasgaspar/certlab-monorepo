@@ -1,6 +1,6 @@
-# Architecture Decision Records
+# docs/adr/
 
-Each significant decision gets a short, numbered record: what we decided, why, and what it costs us. ADRs are immutable once accepted — to change a decision, write a new ADR that supersedes the old one and update the old one's status.
+Architecture Decision Records (ADRs). Each significant decision gets a short, numbered record: what we decided, why, and what it costs us. ADRs are immutable once accepted — to change a decision, write a new ADR that supersedes the old one and update the old one's status.
 
 They also serve as raw material for dev.to / LinkedIn articles.
 

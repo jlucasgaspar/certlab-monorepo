@@ -1,6 +1,6 @@
 # Certlab — System Design
 
-How Certlab is built: the pieces, where they run and the rules every change follows. The reasoning behind each choice is in the [ADRs](adr/README.md); the product is in [vision.md](vision.md), the plan in [roadmap.md](roadmap.md), and setup in the root [README](../README.md).
+How Certlab is built: the pieces, where they run and the rules every change follows. The reasoning behind each choice is in the [ADRs](adr/CONTEXT.md); the product is in [vision.md](vision.md), the plan in [roadmap.md](roadmap.md), and setup in the root [README](../README.md).
 
 ## 1. Context
 

@@ -4,7 +4,7 @@ Five phases. Everything lands in **stage** first, the cheapest way that is still
 
 - **Source of truth for the work:** Linear. Each phase and workstream is tracked there as tickets; this page keeps only the goal and the exit check.
 - **Exit check:** what must be true before the next phase starts.
-- Architecture is in [design.md](design.md); decisions are in the [ADRs](adr/README.md).
+- Architecture is in [design.md](design.md); decisions are in the [ADRs](adr/CONTEXT.md).
 
 ## Phase 1 — Foundation, auth and the deploy pipeline (stage)
 

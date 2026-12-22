@@ -77,7 +77,7 @@ Before opening a pull request, run `pnpm format:check`, `pnpm lint`, `pnpm typec
 | [docs/vision.md](docs/vision.md) | Product vision |
 | [docs/design.md](docs/design.md) | System design and architecture |
 | [docs/roadmap.md](docs/roadmap.md) | Delivery plan by phase |
-| [docs/adr/](docs/adr/README.md) | Architecture decision records |
+| [docs/adr/](docs/adr/CONTEXT.md) | Architecture decision records |
 | [docs/auth-contract.md](docs/auth-contract.md) | Authentication contract and stage rollout |
 | [docs/stage-api-deploy.md](docs/stage-api-deploy.md) | Stage deploy contract; procedures in `commands/stage-*.md` |
 | [docs/stage-bootstrap.md](docs/stage-bootstrap.md) | Stage accounts, access, naming and secrets conventions |
