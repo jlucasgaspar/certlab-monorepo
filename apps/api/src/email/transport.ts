@@ -3,10 +3,11 @@
 // transport never logs: a message, its recipient and its text can carry a token or a private
 // address, so callers log only the outcome and the message id.
 
-/** One plain-text message to one recipient. */
+/** One message to one recipient, always with an HTML part and a plain-text part. */
 export interface EmailMessage {
   to: string;
   subject: string;
+  html: string;
   text: string;
 }
 

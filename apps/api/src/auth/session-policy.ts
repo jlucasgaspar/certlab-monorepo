@@ -2,6 +2,7 @@ import { BASE_ERROR_CODES } from '@better-auth/core/error';
 import { APIError, createAuthMiddleware, signOut } from 'better-auth/api';
 
 import { checkAccountDeletion, deleteUserPath } from './deletion';
+import { checkPasswordReset, resetPasswordPath } from './password-reset';
 
 // Session rules that the Better Auth 1.7.30 endpoints do not enforce on their own
 // (docs/auth-contract.md, "Session lifecycle" and "Origins"). Runs as a `hooks.before` middleware,
@@ -105,6 +106,10 @@ export function createSessionPolicy(trustedOrigins: readonly string[]) {
     }
     // D6: confirmation and re-authentication before the endpoint deletes anything.
     if (ctx.path === deleteUserPath) await checkAccountDeletion(ctx, isRecord(body) ? body : {});
+    // D5: a reset never creates a password on an account without one.
+    if (ctx.path === resetPasswordPath) {
+      await checkPasswordReset(ctx, isRecord(body) ? body : {}, isRecord(query) ? query : {});
+    }
     // The sign-out endpoint logs a failed delete and still answers success, clearing the cookie.
     // The session row is deleted here first, once the body passes the schema of the endpoint (an
     // invalid one gets its 400 and keeps the session). A failure is logged through the library

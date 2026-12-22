@@ -15,9 +15,9 @@ The contract is [Email transport (decision D7)](../docs/auth-contract.md#email-t
 ## What the code does
 
 - The Lambda builds the SES transport at cold start when `AUTH_ENABLED` is `true`, with the sender of `EMAIL_FROM` (set by Terraform to `no-reply@stage.certlab.app`). A missing or invalid `EMAIL_FROM` stops the cold start with a log line that names the setting only.
-- It sends plain text through the SES v2 API in `us-east-1` (`apps/api/src/email/ses.ts`). A failure keeps only the SES error type (for example `MessageRejected`), never its text, which can name the recipient.
+- It sends each message in HTML and plain text through the SES v2 API in `us-east-1` (`apps/api/src/email/ses.ts`). A failure keeps only the SES error type (for example `MessageRejected`), never its text, which can name the recipient.
 - Local runs and tests keep messages in memory and send nothing.
-- The auth flows that send (password reset, LAB-58) use this transport. Until then the Lambda sends nothing.
+- The password reset (LAB-58) sends through this transport, only to an account with a password ([Password reset](../docs/auth-contract.md#password-reset)).
 
 ## Approval
 

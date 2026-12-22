@@ -19,6 +19,7 @@ import {
   withoutSessionToken,
 } from '../src/auth/routes';
 import { runtimeDatabaseOn } from '../src/db/runtime-database';
+import { createMemoryTransport } from '../src/email/transport';
 import {
   setsCacheCookie,
   stubSession,
@@ -68,9 +69,11 @@ describe('the /auth/* allowlist', () => {
 
   it.each([
     ['POST', '/auth/change-email'],
-    ['POST', '/auth/request-password-reset'],
-    ['GET', '/auth/reset-password/some-token'],
     ['GET', '/auth/sign-in/social'],
+    ['GET', '/auth/request-password-reset'],
+    ['GET', '/auth/reset-password'],
+    ['POST', '/auth/reset-password/some-token'],
+    ['GET', '/auth/reset-password/some-token/extra'],
     ['POST', '/auth/callback/google'],
     ['GET', '/auth/callback/google/extra'],
     ['GET', '/auth/callback'],
@@ -121,6 +124,7 @@ describe('the /auth/* allowlist', () => {
       database: runtimeDatabaseOn(pool),
       logger: captureLogs().logger,
       socialCredentials: testSocialCredentials,
+      email: createMemoryTransport(),
     });
     const enabled = new Set<string>(authRouteMatrix.map((row) => row.path));
     const libraryPaths = Object.values(auth.api)

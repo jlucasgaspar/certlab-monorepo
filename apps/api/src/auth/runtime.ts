@@ -128,7 +128,14 @@ export async function loadAuth({
     if (authSecret.length < minimumSecretLength) throw new SettingError('AUTH_SECRET', 'invalid');
     const socialCredentials = socialCredentialsOf(socialValues);
     const database = createRuntimeDatabase(databaseConnection(databaseUrl, 'DATABASE_URL'));
-    const auth = createAuth({ settings, secret: authSecret, database, logger, socialCredentials });
+    const auth = createAuth({
+      settings,
+      secret: authSecret,
+      database,
+      logger,
+      socialCredentials,
+      email,
+    });
 
     return {
       mount: createAuthMount(auth, settings),

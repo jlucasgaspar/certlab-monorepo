@@ -1,0 +1,386 @@
+import { errorEnvelopeSchema } from '@certlab/contracts/errors';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { issueInvite } from '../src/auth/invites';
+import { EmailSendError } from '../src/email/transport';
+import {
+  call,
+  createAuthApp,
+  defined,
+  migrateTestDatabase,
+  sessionCookie,
+  testSettings,
+  trustedOrigin,
+  untrustedOrigin,
+} from './helpers/auth-harness';
+import { captureLogs } from './helpers/log-capture';
+import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
+
+// Password reset (docs/auth-contract.md, "Password reset", decision D5) on fictitious accounts in a
+// disposable PostgreSQL 18, with the memory transport: no email leaves. Runs when
+// CERTLAB_TEST_DATABASE_URL is set, and always in CI.
+
+const password = 'sentinel-password-58a7c1';
+const newPassword = 'sentinel-new-password-58b2d3';
+const redirectTo = `${trustedOrigin}/reset-password`;
+const genericBody = {
+  status: true,
+  message: 'If this email exists in our system, check your email for the reset link',
+};
+
+let database: TestDatabase;
+
+describe.skipIf(!runDatabaseTests)('password reset', () => {
+  let logs: ReturnType<typeof captureLogs>;
+  let harness: ReturnType<typeof createAuthApp>;
+
+  beforeAll(async () => {
+    database = await createTestDatabase();
+    await migrateTestDatabase(database);
+  });
+
+  afterAll(async () => {
+    await database.drop();
+  });
+
+  beforeEach(() => {
+    logs = captureLogs();
+    harness = createAuthApp(database, { logger: logs.logger });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Signs up an invited user with a password; returns its session cookie and id. */
+  async function signUp(email: string, app = harness.app) {
+    const { token } = await issueInvite(database.pool, email);
+    const response = await call(app, 'POST', '/auth/sign-up/email', {
+      body: { name: 'Tester', email, password },
+      invite: token,
+    });
+    expect(response.status).toBe(200);
+    return {
+      cookie: defined(sessionCookie(response), 'a session cookie'),
+      userId: await userIdOf(email),
+    };
+  }
+
+  async function userIdOf(email: string) {
+    const { rows } = await database.pool.query<{ id: string }>(
+      'SELECT id FROM "user" WHERE email = $1',
+      [email],
+    );
+    return defined(rows[0]?.id, 'the user id');
+  }
+
+  /** A user with only a Google account, as an OAuth sign-up leaves it. */
+  async function oauthOnlyUser(email: string) {
+    const userId = `oauth-only-${email}`;
+    await database.pool.query(
+      `INSERT INTO "user" (id, name, email, email_verified, updated_at)
+       VALUES ($1, 'Tester', $2, true, now())`,
+      [userId, email],
+    );
+    await database.pool.query(
+      `INSERT INTO account (id, account_id, provider_id, user_id, updated_at)
+       VALUES ($1, $2, 'google', $3, now())`,
+      [`account-${userId}`, `google-${userId}`, userId],
+    );
+    return userId;
+  }
+
+  function requestReset(
+    email: string,
+    options: { app?: typeof harness.app; ip?: string; language?: string } = {},
+  ) {
+    return call(options.app ?? harness.app, 'POST', '/auth/request-password-reset', {
+      body: { email, redirectTo },
+      ...(options.ip === undefined ? {} : { ip: options.ip }),
+      headers: options.language === undefined ? {} : { 'Accept-Language': options.language },
+    });
+  }
+
+  /** The link and the token of the only email sent to the address. */
+  function emailedLink(email: string, sent = harness.email.sent) {
+    const messages = sent.filter((message) => message.to === email);
+    expect(messages).toHaveLength(1);
+    const message = defined(messages[0], 'the reset email');
+    const url = defined(/: (https:\S+)/.exec(message.text)?.[1], 'the link of the text part');
+    const token = defined(/\/reset-password\/([^?]+)\?/.exec(url)?.[1], 'the token of the link');
+    return { message, url, token };
+  }
+
+  function openLink(url: string) {
+    return call(harness.app, 'GET', url.slice(testSettings.baseURL.length), { origin: '' });
+  }
+
+  function reset(token: string, app = harness.app) {
+    return call(app, 'POST', '/auth/reset-password', { body: { token, newPassword } });
+  }
+
+  function signIn(email: string, withPassword: string) {
+    return call(harness.app, 'POST', '/auth/sign-in/email', {
+      body: { email, password: withPassword },
+    });
+  }
+
+  async function hasSession(cookie: string) {
+    const response = await call(harness.app, 'GET', '/auth/get-session', { cookie, origin: '' });
+    return (await response.json()) !== null;
+  }
+
+  async function codeOf(response: Response) {
+    return ((await response.json()) as { code?: string }).code;
+  }
+
+  async function resetRowsOf(userId: string) {
+    const { rows } = await database.pool.query<{ identifier: string; seconds: number }>(
+      `SELECT identifier, extract(epoch FROM expires_at - created_at)::int AS seconds
+       FROM verification WHERE value = $1 AND identifier LIKE 'reset-password:%'`,
+      [userId],
+    );
+    return rows;
+  }
+
+  async function credentialsOf(userId: string) {
+    const { rows } = await database.pool.query<{ n: string }>(
+      `SELECT count(*) AS n FROM account WHERE user_id = $1 AND provider_id = 'credential'`,
+      [userId],
+    );
+    return Number(rows[0]?.n);
+  }
+
+  it('sets a new password through the emailed link and revokes every session', async () => {
+    const email = 'reset-ok@example.test';
+    const { cookie, userId } = await signUp(email);
+    const other = defined(sessionCookie(await signIn(email, password)), 'a second session');
+
+    const requested = await requestReset(email);
+
+    expect(requested.status).toBe(200);
+    expect(await requested.json()).toEqual(genericBody);
+    const { message, url, token } = emailedLink(email);
+    expect(url).toBe(
+      `${testSettings.baseURL}/auth/reset-password/${token}?callbackURL=${encodeURIComponent(redirectTo)}`,
+    );
+    expect(message.html).toContain(`href="${url.replaceAll('&', '&amp;')}"`);
+    // Valid for 1 hour.
+    expect(await resetRowsOf(userId)).toEqual([
+      { identifier: `reset-password:${token}`, seconds: 3600 },
+    ]);
+
+    const opened = await openLink(url);
+    expect(opened.status).toBe(302);
+    expect(opened.headers.get('Location')).toBe(`${redirectTo}?token=${token}`);
+
+    const done = await reset(token);
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({ status: true });
+
+    expect((await signIn(email, password)).status).toBe(401);
+    expect((await signIn(email, newPassword)).status).toBe(200);
+    expect(await hasSession(cookie)).toBe(false);
+    expect(await hasSession(other)).toBe(false);
+    // Single use.
+    const again = await reset(token);
+    expect(again.status).toBe(400);
+    expect(await codeOf(again)).toBe('INVALID_TOKEN');
+    expect(logs.raw()).not.toContain(token);
+  });
+
+  it('answers an unknown address as a known one, and sends nothing', async () => {
+    await signUp('reset-known@example.test');
+
+    const known = await requestReset('reset-known@example.test');
+    const unknown = await requestReset('reset-unknown@example.test');
+
+    expect(unknown.status).toBe(known.status);
+    expect(await unknown.json()).toEqual(await known.json());
+    expect(harness.email.sent.map((message) => message.to)).toEqual(['reset-known@example.test']);
+  });
+
+  it.each([
+    ['pt-BR,pt;q=0.9,en;q=0.8', 'Redefina sua senha da CertLab'],
+    ['pt', 'Redefina sua senha da CertLab'],
+    ['en-US,en;q=0.9', 'Reset your CertLab password'],
+    ['fr-FR,fr;q=0.9', 'Reset your CertLab password'],
+    [undefined, 'Reset your CertLab password'],
+  ])('writes the email for Accept-Language %j with the subject %j', async (language, subject) => {
+    const email = `reset-language-${String(language)}@example.test`.replaceAll(
+      /[^a-z0-9@.-]/g,
+      '-',
+    );
+    await signUp(email);
+
+    expect((await requestReset(email, language === undefined ? {} : { language })).status).toBe(
+      200,
+    );
+
+    const { message } = emailedLink(email);
+    expect(message.subject).toBe(subject);
+  });
+
+  describe('an account without a password', () => {
+    it('gets the generic answer, with no token and no email', async () => {
+      const email = 'reset-oauth-only@example.test';
+      const userId = await oauthOnlyUser(email);
+
+      const response = await requestReset(email);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(genericBody);
+      expect(await resetRowsOf(userId)).toEqual([]);
+      expect(harness.email.sent).toEqual([]);
+    });
+
+    it('cannot get a password from a token inserted for it', async () => {
+      const userId = await oauthOnlyUser('reset-oauth-token@example.test');
+      await database.pool.query(
+        `INSERT INTO verification (id, identifier, value, expires_at)
+         VALUES ('verification-oauth', 'reset-password:sentinel-oauth-token', $1, now() + interval '1 hour')`,
+        [userId],
+      );
+
+      const response = await reset('sentinel-oauth-token');
+
+      expect(response.status).toBe(400);
+      expect(await codeOf(response)).toBe('INVALID_TOKEN');
+      expect(await credentialsOf(userId)).toBe(0);
+    });
+  });
+
+  describe('a token that does not work', () => {
+    it.each(['unknown', 'expired'])(
+      'redirects with an error and refuses a reset when %s',
+      async (kind) => {
+        const email = `reset-${kind}@example.test`;
+        const { userId } = await signUp(email);
+        await requestReset(email);
+        const { url, token } = emailedLink(email);
+        if (kind === 'expired') {
+          await database.pool.query(
+            `UPDATE verification SET expires_at = now() - interval '1 second' WHERE value = $1`,
+            [userId],
+          );
+        }
+        const used = kind === 'unknown' ? 'sentinel-unknown-token' : token;
+
+        const opened = await openLink(url.replace(token, used));
+        const response = await reset(used);
+
+        expect(opened.status).toBe(302);
+        expect(opened.headers.get('Location')).toBe(`${redirectTo}?error=INVALID_TOKEN`);
+        expect(response.status).toBe(400);
+        expect(await codeOf(response)).toBe('INVALID_TOKEN');
+        expect((await signIn(email, password)).status).toBe(200);
+      },
+    );
+
+    it('is never issued for a destination outside the trusted origins', async () => {
+      const email = 'reset-untrusted@example.test';
+      await signUp(email);
+
+      const response = await call(harness.app, 'POST', '/auth/request-password-reset', {
+        body: { email, redirectTo: `${untrustedOrigin}/reset-password` },
+      });
+
+      expect(response.status).toBe(403);
+      expect(await codeOf(response)).toBe('INVALID_REDIRECT_URL');
+      expect(harness.email.sent).toEqual([]);
+    });
+  });
+
+  it('keeps the generic answer and logs no link when the send fails', async () => {
+    const email = 'reset-send-failure@example.test';
+    await signUp(email);
+    const send = vi
+      .spyOn(harness.email, 'send')
+      .mockRejectedValue(new EmailSendError('MessageRejected'));
+
+    const response = await requestReset(email);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(genericBody);
+    const message = defined(send.mock.calls[0]?.[0], 'the attempted email');
+    const token = defined(/\/reset-password\/([^?]+)\?/.exec(message.text)?.[1], 'the token');
+    expect(logs.lines()).toContainEqual(
+      expect.objectContaining({ source: 'better-auth', errorType: 'EmailSendError' }),
+    );
+    expect(logs.raw()).not.toContain(token);
+    expect(logs.raw()).not.toContain(email);
+  });
+
+  describe('a failure while the new password is written', () => {
+    async function withFailingPasswordUpdate(run: () => Promise<void>) {
+      await database.pool.query(`
+        CREATE FUNCTION test_fail_password() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'injected failure'; END $$;
+        CREATE TRIGGER test_fail_password BEFORE UPDATE OF password ON account
+          FOR EACH ROW EXECUTE FUNCTION test_fail_password();
+      `);
+      try {
+        await run();
+      } finally {
+        await database.pool.query(`
+          DROP TRIGGER test_fail_password ON account;
+          DROP FUNCTION test_fail_password();
+        `);
+      }
+    }
+
+    /** Requests a reset, then fails its password update; returns what is left to check. */
+    async function failedReset(email: string, transaction?: false) {
+      const app =
+        transaction === undefined
+          ? harness
+          : createAuthApp(database, { logger: logs.logger, transaction });
+      const { cookie } = await signUp(email, app.app);
+      await requestReset(email, { app: app.app });
+      const { token } = emailedLink(email, app.email.sent);
+      await withFailingPasswordUpdate(async () => {
+        expect((await reset(token, app.app)).status).toBe(500);
+      });
+      return { cookie, token, app };
+    }
+
+    it('keeps the token, the sessions and the old password; a retry works', async () => {
+      const email = 'reset-rollback@example.test';
+      const { cookie, token } = await failedReset(email);
+
+      expect(await hasSession(cookie)).toBe(true);
+      expect((await signIn(email, password)).status).toBe(200);
+      const retried = await reset(token);
+      expect(retried.status).toBe(200);
+      expect((await signIn(email, newPassword)).status).toBe(200);
+      expect(logs.raw()).not.toContain(token);
+    });
+
+    it('is detected when the adapter runs without transactions', async () => {
+      // Without a real transaction the token is consumed on its own: the same check fails.
+      const { token, app } = await failedReset('reset-no-transaction@example.test', false);
+
+      expect((await reset(token, app.app)).status).toBe(400);
+    });
+  });
+
+  describe('rate limits', () => {
+    it.each([
+      ['/auth/request-password-reset', 3, { email: 'reset-limit@example.test', redirectTo }],
+      ['/auth/reset-password', 5, { token: 'sentinel-limit-token', newPassword }],
+    ])(
+      'answers the request after %s allows %i in 15 minutes with rate_limited',
+      async (path, max, body) => {
+        const ip = path.endsWith('request-password-reset') ? '192.0.2.58' : '192.0.2.59';
+        const send = () => call(harness.app, 'POST', path, { ip, body });
+        for (let n = 0; n < max; n += 1) expect((await send()).status).not.toBe(429);
+
+        const limited = await send();
+
+        expect(limited.status).toBe(429);
+        expect(errorEnvelopeSchema.parse(await limited.json()).error.code).toBe('rate_limited');
+        expect(limited.headers.get('Retry-After')).not.toBeNull();
+      },
+    );
+  });
+});

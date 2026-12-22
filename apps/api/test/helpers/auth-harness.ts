@@ -14,6 +14,7 @@ import type { SessionReader } from '../../src/auth/session';
 import type { AuthSettings } from '../../src/auth/settings';
 import type { SocialCredentials } from '../../src/auth/social-providers';
 import { runtimeDatabaseOn } from '../../src/db/runtime-database';
+import { createMemoryTransport } from '../../src/email/transport';
 import type { Logger } from '../../src/observability/logger';
 import type { TestDatabase } from './test-database';
 
@@ -66,20 +67,23 @@ export interface HarnessOptions {
   transaction?: boolean;
 }
 
+/** The app on the database, with a memory transport whose `sent` holds every email. */
 export function createAuthApp(database: TestDatabase, options: HarnessOptions) {
+  const email = createMemoryTransport();
   const auth = createAuth({
     settings: testSettings,
     secret: options.secret ?? testSecret,
     database: runtimeDatabaseOn(database.pool),
     logger: options.logger,
     socialCredentials: testSocialCredentials,
+    email,
     ...(options.transaction === undefined ? {} : { transaction: options.transaction }),
   });
   const app = createApp({
     logger: options.logger,
     auth: createAuthMount(auth, testSettings),
   });
-  return { auth, app };
+  return { auth, app, email };
 }
 
 let lastClientIp = 0;

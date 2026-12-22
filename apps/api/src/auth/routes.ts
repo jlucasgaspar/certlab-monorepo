@@ -25,6 +25,9 @@ export const authRouteMatrix = [
   { method: 'POST', path: '/delete-user' },
   { method: 'POST', path: '/sign-in/social' },
   { method: 'GET', path: '/callback/:providerId' },
+  { method: 'POST', path: '/request-password-reset' },
+  { method: 'GET', path: '/reset-password/:token' },
+  { method: 'POST', path: '/reset-password' },
 ] as const;
 
 /**
@@ -35,8 +38,6 @@ export const authRouteMatrix = [
  * here and adds its row above, with its rate-limit rule and tests.
  */
 export const disabledLibraryPaths = [
-  '/reset-password',
-  '/request-password-reset',
   '/verify-password',
   '/verify-email',
   '/send-verification-email',
