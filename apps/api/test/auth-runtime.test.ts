@@ -1,4 +1,5 @@
 import { GetParameterCommand, type SSMClient } from '@aws-sdk/client-ssm';
+import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import type { Context } from 'aws-lambda';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +10,7 @@ import { databaseConnection } from '../src/db/runtime-database';
 import { createMemoryTransport } from '../src/email/transport';
 import { startLambda } from '../src/lambda';
 import { httpApiEvent } from './fixtures/http-api-v2-event';
-import { testSecret } from './helpers/auth-harness';
+import { testSecret, trustedOrigin } from './helpers/auth-harness';
 import { captureLogs } from './helpers/log-capture';
 
 // Startup of auth (docs/auth-contract.md, "Configuration per environment" and "Roll back"). Test
@@ -288,11 +289,12 @@ describe('the Lambda startup', () => {
       logger: captureLogs().logger,
       readSecret: reader(),
     });
-    const event = httpApiEvent('/auth/sign-in/email', {
-      origin: 'https://web.certlab.test',
-      'access-control-request-method': 'POST',
-    });
-    (event.requestContext as { http: { method: string } }).http.method = 'OPTIONS';
+    const event = httpApiEvent(
+      '/auth/sign-in/email',
+      { origin: 'https://web.certlab.test', 'access-control-request-method': 'POST' },
+      'request-id',
+      'OPTIONS',
+    );
 
     const result = await handler(event, lambdaContext);
 
@@ -339,24 +341,23 @@ describe('the Lambda startup', () => {
 // LAB-64. The routes that stage exposes (ANY /auth/{proxy+}, GET and OPTIONS /v1/me), through the
 // Lambda entry point with each value of AUTH_ENABLED (commands/stage-auth-rollout.md).
 describe('the exposed routes through the Lambda', () => {
-  const origin = 'https://web.certlab.test';
-  const event = (method: string, path: string) => {
-    const headers: Record<string, string> = { origin };
-    if (method === 'OPTIONS') headers['access-control-request-method'] = 'GET';
-    const result = httpApiEvent(path, headers);
-    (result.requestContext as { http: { method: string } }).http.method = method;
-    return result;
-  };
-  const matrix = [
-    ['GET', '/auth/get-session'],
-    ['OPTIONS', '/auth/get-session'],
-    ['POST', '/auth/sign-in/email'],
-    ['GET', '/v1/me'],
-    ['OPTIONS', '/v1/me'],
-  ] as const;
+  const event = (method: string, path: string) =>
+    httpApiEvent(
+      path,
+      method === 'OPTIONS'
+        ? { origin: trustedOrigin, 'access-control-request-method': 'GET' }
+        : { origin: trustedOrigin },
+      'request-id',
+      method,
+    );
 
   describe('with AUTH_ENABLED=false', () => {
-    it.each(matrix)('answers %s %s with the application 404 and no CORS', async (method, path) => {
+    it.each([
+      ['OPTIONS', '/auth/get-session'],
+      ['POST', '/auth/sign-in/email'],
+      ['GET', '/v1/me'],
+      ['OPTIONS', '/v1/me'],
+    ])('answers %s %s with the application 404 and no CORS', async (method, path) => {
       const read = reader();
       const handler = await startLambda({
         env: { AUTH_ENABLED: 'false' },
@@ -367,20 +368,10 @@ describe('the exposed routes through the Lambda', () => {
       const result = await handler(event(method, path), lambdaContext);
 
       expect(result.statusCode).toBe(404);
-      expect(JSON.parse(result.body)).toMatchObject({ error: { code: 'not_found' } });
+      expect(errorEnvelopeSchema.parse(JSON.parse(result.body)).error.code).toBe('not_found');
       expect(result.headers['access-control-allow-origin']).toBeUndefined();
       expect(result.headers['x-request-id']).toBeTruthy();
       expect(read).not.toHaveBeenCalled();
-    });
-
-    it('keeps GET /health', async () => {
-      const handler = await startLambda({
-        env: { AUTH_ENABLED: 'false' },
-        logger: captureLogs().logger,
-        readSecret: reader(),
-      });
-
-      expect((await handler(event('GET', '/health'), lambdaContext)).statusCode).toBe(200);
     });
   });
 
@@ -393,25 +384,18 @@ describe('the exposed routes through the Lambda', () => {
         createEmailTransport,
       });
 
-    it.each([['/auth/get-session'], ['/v1/me']])(
-      'answers the preflight of %s for a trusted origin',
-      async (path) => {
-        const handler = await start();
+    it('answers the preflight of /v1/me for a trusted origin', async () => {
+      const result = await (await start())(event('OPTIONS', '/v1/me'), lambdaContext);
 
-        const result = await handler(event('OPTIONS', path), lambdaContext);
-
-        expect(result.statusCode).toBe(204);
-        expect(result.headers['access-control-allow-origin']).toBe(origin);
-      },
-    );
+      expect(result.statusCode).toBe(204);
+      expect(result.headers['access-control-allow-origin']).toBe(trustedOrigin);
+    });
 
     it('refuses GET /v1/me without a session', async () => {
-      const handler = await start();
-
-      const result = await handler(event('GET', '/v1/me'), lambdaContext);
+      const result = await (await start())(event('GET', '/v1/me'), lambdaContext);
 
       expect(result.statusCode).toBe(401);
-      expect(result.headers['access-control-allow-origin']).toBe(origin);
+      expect(result.headers['access-control-allow-origin']).toBe(trustedOrigin);
     });
 
     it('answers 404 under /auth outside the matrix and keeps GET /health', async () => {

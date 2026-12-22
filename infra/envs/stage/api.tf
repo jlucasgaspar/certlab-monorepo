@@ -226,22 +226,23 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-# LAB-64. The auth routes of docs/auth-contract.md. They reach the function whatever the value of
-# AUTH_ENABLED: with false the app mounts nothing there and answers the application 404, a
-# preflight included, so turning auth off never deletes a route (commands/stage-auth-rollout.md).
-# ANY covers every method of /auth/*, OPTIONS included; the mount allowlist answers 404 outside
-# the matrix. /v1/me needs its own preflight route.
+# LAB-64. The auth routes. With AUTH_ENABLED=false they reach the function and get the application
+# 404, so turning auth off never deletes a route (commands/stage-auth-rollout.md#exposure-point).
 resource "aws_apigatewayv2_route" "auth" {
   api_id    = aws_apigatewayv2_api.api.id
   route_key = "ANY /auth/{proxy+}"
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-resource "aws_apigatewayv2_route" "me" {
-  for_each = toset(["GET", "OPTIONS"])
-
+resource "aws_apigatewayv2_route" "me_get" {
   api_id    = aws_apigatewayv2_api.api.id
-  route_key = "${each.key} /v1/me"
+  route_key = "GET /v1/me"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_apigatewayv2_route" "me_options" {
+  api_id    = aws_apigatewayv2_api.api.id
+  route_key = "OPTIONS /v1/me"
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
@@ -275,12 +276,18 @@ resource "aws_lambda_permission" "api_gateway_auth" {
   source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/*/auth/*"
 }
 
-resource "aws_lambda_permission" "api_gateway_me" {
-  for_each = aws_apigatewayv2_route.me
-
-  statement_id  = "AllowHttpApi${title(lower(each.key))}Me"
+resource "aws_lambda_permission" "api_gateway_me_get" {
+  statement_id  = "AllowHttpApiGetMe"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.api.function_name
   principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/${each.key}/v1/me"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/GET/v1/me"
+}
+
+resource "aws_lambda_permission" "api_gateway_me_options" {
+  statement_id  = "AllowHttpApiOptionsMe"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/OPTIONS/v1/me"
 }

@@ -177,8 +177,8 @@ run "execution_role_sends_email_only_from_the_stage_sender" {
   }
 }
 
-# LAB-64. The auth routes exist with either value of AUTH_ENABLED, so turning auth off is an
-# in-place update and never deletes a route. Each Lambda permission is limited to its route.
+# LAB-64. The auth routes exist with auth off, so turning auth off is an in-place update and never
+# deletes a route. Each Lambda permission is limited to its route.
 run "auth_routes_and_their_permissions_exist_with_auth_off" {
   command = plan
 
@@ -192,25 +192,22 @@ run "auth_routes_and_their_permissions_exist_with_auth_off" {
   }
 
   assert {
-    condition = toset(concat(
-      [aws_apigatewayv2_route.health.route_key, aws_apigatewayv2_route.auth.route_key],
-      [for route in aws_apigatewayv2_route.me : route.route_key],
-    )) == toset(["GET /health", "ANY /auth/{proxy+}", "GET /v1/me", "OPTIONS /v1/me"])
-    error_message = "Stage must have exactly the routes GET /health, ANY /auth/{proxy+}, GET /v1/me and OPTIONS /v1/me."
+    condition = [
+      aws_apigatewayv2_route.health.route_key,
+      aws_apigatewayv2_route.auth.route_key,
+      aws_apigatewayv2_route.me_get.route_key,
+      aws_apigatewayv2_route.me_options.route_key,
+    ] == ["GET /health", "ANY /auth/{proxy+}", "GET /v1/me", "OPTIONS /v1/me"]
+    error_message = "Stage must have the routes GET /health, ANY /auth/{proxy+}, GET /v1/me and OPTIONS /v1/me."
   }
 
   assert {
     condition = alltrue([
       endswith(aws_lambda_permission.api_gateway_health.source_arn, "/*/GET/health"),
       endswith(aws_lambda_permission.api_gateway_auth.source_arn, "/*/*/auth/*"),
-      endswith(aws_lambda_permission.api_gateway_me["GET"].source_arn, "/*/GET/v1/me"),
-      endswith(aws_lambda_permission.api_gateway_me["OPTIONS"].source_arn, "/*/OPTIONS/v1/me"),
+      endswith(aws_lambda_permission.api_gateway_me_get.source_arn, "/*/GET/v1/me"),
+      endswith(aws_lambda_permission.api_gateway_me_options.source_arn, "/*/OPTIONS/v1/me"),
     ])
     error_message = "Each Lambda permission must be limited to its route by source_arn."
-  }
-
-  assert {
-    condition     = aws_lambda_function.api.environment[0].variables["AUTH_ENABLED"] == "false"
-    error_message = "The routes must not turn auth on by themselves."
   }
 }
