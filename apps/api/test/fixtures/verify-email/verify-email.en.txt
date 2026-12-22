@@ -1,0 +1,15 @@
+CONFIRM YOUR EMAIL
+
+One step left to activate your CertLab account. Use the button below to confirm this address is yours.
+
+Confirm email: https://api.stage.certlab.app/auth/verify-email?token=EXEMPLO-TOKEN-FICTICIO&callbackURL=https%3A%2F%2Fstage.certlab.app%2Fsign-in
+
+Valid for 1 hour. Single use: once used, the link stops working.
+
+After you confirm, sign in to CertLab with your email and password.
+
+Didn't create an account? Ignore this email. Without the confirmation, no one can sign in to the account with this address.
+
+The CertLab team
+--
+You got this message because someone created a CertLab account with this address. Automated email, please don't reply.

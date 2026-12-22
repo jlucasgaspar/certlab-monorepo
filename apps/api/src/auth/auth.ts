@@ -8,6 +8,7 @@ import { errorTypeOf } from '../http/thrown-values';
 import type { Logger } from '../observability/logger';
 import { admitUser, stageAdmission } from './admission';
 import { deleteUserVerifications } from './deletion';
+import { verificationEmailSender, verificationTokenExpiresIn } from './email-verification';
 import { resetPasswordSender, vetoResetWithoutPassword } from './password-reset';
 import { authRateLimit } from './rate-limits';
 import { authBasePath, clientIpHeader, disabledLibraryPaths } from './routes';
@@ -105,14 +106,25 @@ export function createAuth({
     secret,
     trustedOrigins: [...settings.trustedOrigins],
     database: drizzleAdapter(database.db, { provider: 'pg', schema: authSchema, transaction }),
-    // Email and password. No email verification while stage sign-up needs an invite (D3). A reset
-    // token lasts 1 hour and works once, and a reset revokes every session of the user (D5).
+    // Email and password. A password account gets no session until its email is verified (D3 as
+    // revised on 2026-12-22). A reset token lasts 1 hour and works once, and a reset revokes every
+    // session of the user (D5).
     emailAndPassword: {
       enabled: true,
-      requireEmailVerification: false,
+      requireEmailVerification: true,
       sendResetPassword: resetPasswordSender(email, emailFontBase(settings)),
       resetPasswordTokenExpiresIn: 60 * 60,
       revokeSessionsOnPasswordReset: true,
+    },
+    // Email verification (docs/auth-contract.md, "Email verification"): a single-use link valid for
+    // 1 hour, sent on sign-up and on `POST /send-verification-email`, never on sign-in. It does not
+    // sign the person in: they sign in with email and password afterwards.
+    emailVerification: {
+      sendVerificationEmail: verificationEmailSender(email, emailFontBase(settings)),
+      sendOnSignUp: true,
+      sendOnSignIn: false,
+      autoSignInAfterVerification: false,
+      expiresIn: verificationTokenExpiresIn,
     },
     // Google (and GitHub) sign-in through the redirect flow only (D1).
     socialProviders: socialProviders(socialCredentials),

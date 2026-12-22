@@ -28,6 +28,8 @@ export const authRouteMatrix = [
   { method: 'POST', path: '/request-password-reset' },
   { method: 'GET', path: '/reset-password/:token' },
   { method: 'POST', path: '/reset-password' },
+  { method: 'GET', path: '/verify-email' },
+  { method: 'POST', path: '/send-verification-email' },
 ] as const;
 
 /**
@@ -39,8 +41,6 @@ export const authRouteMatrix = [
  */
 export const disabledLibraryPaths = [
   '/verify-password',
-  '/verify-email',
-  '/send-verification-email',
   '/change-email',
   '/change-password',
   '/update-session',
