@@ -2,9 +2,10 @@ import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { issueInvite } from '../src/auth/invites';
-import { createAuthMount } from '../src/auth/runtime';
-import { requireSession, sessionReader } from '../src/auth/session';
+import { issueInvite } from '../src/modules/auth/services/invites';
+import { createAuthMount } from '../src/modules/auth/runtime';
+import { sessionReader } from '../src/modules/auth/better-auth/session-reader';
+import { requireSession } from '../src/modules/auth/http/require-session';
 import {
   call,
   createAuthApp,

@@ -3,7 +3,6 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 
-import { authCors, createAuthRoutes, type AuthMount } from './auth/routes';
 import {
   clientErrorResponse,
   errorResponse,
@@ -17,6 +16,7 @@ import {
 import { errorTypeOf, normalizeThrownValues } from './infrastructure/http/thrown-values';
 import { maskedValidationHook, withValidationHooks } from './infrastructure/http/validation';
 import { createLogger, type Logger } from './infrastructure/observability/logger';
+import { authCors, createAuthRoutes, type AuthMount } from './modules/auth/http/routes';
 import { createHealthRoutes } from './modules/health/routes';
 import { createMeRoutes } from './modules/me/routes';
 import { openApiConfig } from './openapi';

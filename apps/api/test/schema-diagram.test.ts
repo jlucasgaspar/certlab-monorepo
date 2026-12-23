@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { pgTable, text, unique, uniqueIndex } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
-import * as schema from '../src/auth/schema';
+import * as schema from '../src/modules/auth/persistence/schema';
 import {
   renderSchemaDiagram,
   renderSchemaDiagramPage,

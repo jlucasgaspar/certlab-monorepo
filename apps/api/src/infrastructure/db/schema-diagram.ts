@@ -101,7 +101,7 @@ export function renderSchemaDiagram(schema: Record<string, unknown>): string {
 export function renderSchemaDiagramPage(schema: Record<string, unknown>): string {
   return `# Auth schema diagram
 
-**Generated from \`apps/api/src/auth/schema.ts\`. Do not edit by hand.** Regenerate it with \`pnpm --filter @certlab/api db:diagram\` after a schema change; \`pnpm test\` fails while this page is out of date. See [api.md, Database](api.md#database).
+**Generated from \`apps/api/src/modules/auth/persistence/schema.ts\`. Do not edit by hand.** Regenerate it with \`pnpm --filter @certlab/api db:diagram\` after a schema change; \`pnpm test\` fails while this page is out of date. See [api.md, Database](api.md#database).
 
 Keys: \`PK\` primary, \`FK\` foreign, \`UK\` unique. Each relationship names its columns and its \`ON DELETE\` rule.
 

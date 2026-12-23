@@ -11,7 +11,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 
-import { SettingError } from '../../auth/settings';
+import { SettingError } from '../../modules/auth/settings';
 import { databaseConnection, isLoopbackHost } from './runtime-database';
 
 async function main() {

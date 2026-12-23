@@ -3,12 +3,12 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 
-import type { AppEnv } from '../app';
-import { errorResponse } from '../infrastructure/http/errors';
-import { withValidationHooks } from '../infrastructure/http/validation';
-import { inviteHeader } from './admission';
-import { sendVerificationEmailPath } from './email-verification';
-import type { SessionReader } from './session';
+import type { AppEnv } from '../../../app';
+import { errorResponse } from '../../../infrastructure/http/errors';
+import { withValidationHooks } from '../../../infrastructure/http/validation';
+import { inviteHeader } from '../rules/admission';
+import { sendVerificationEmailPath } from '../rules/email-verification';
+import type { SessionReader } from './require-session';
 
 // The mount of Better Auth under `/auth/*` (docs/auth-contract.md, "Route matrix"). It is an
 // explicit allowlist: only the methods and paths below reach the Better Auth handler. Any other

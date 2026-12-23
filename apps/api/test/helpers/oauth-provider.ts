@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import { vi } from 'vitest';
 
-import type { SocialProviderId } from '../../src/auth/social-providers';
+import type { SocialProviderId } from '../../src/modules/auth/better-auth/social-providers';
 import { call, defined, testSettings, trustedOrigin, type CallOptions } from './auth-harness';
 import type { createApp } from '../../src/app';
 

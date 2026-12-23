@@ -63,7 +63,8 @@ export const stageAdmission = {
   id: 'certlab-stage-invite',
   schema: {
     stageInvite: {
-      // The table is created by the versioned migrations (src/auth/schema.ts), never by Better Auth.
+      // The table is created by the versioned migrations (../persistence/schema.ts), never by
+      // Better Auth.
       disableMigration: true,
       fields: {
         email: { type: 'string', required: true },

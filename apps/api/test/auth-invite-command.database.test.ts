@@ -8,7 +8,7 @@ import { call, createAuthApp, defined, migrateTestDatabase } from './helpers/aut
 import { captureLogs } from './helpers/log-capture';
 import { createTestDatabase, runDatabaseTests, type TestDatabase } from './helpers/test-database';
 
-// The maintainer command that issues a stage invite (src/auth/issue-invite.ts), run as the
+// The maintainer command that issues a stage invite (src/modules/auth/commands/issue-invite.ts), run as the
 // maintainer runs it, against a disposable PostgreSQL. See "Stage invites" in docs/api.md.
 
 const apiRoot = join(import.meta.dirname, '..');
@@ -18,7 +18,7 @@ function issueInviteCommand(args: string[], env: Record<string, string>) {
   delete inherited.CERTLAB_INVITE_DATABASE_URL;
   return spawnSync(
     join(apiRoot, 'node_modules', '.bin', 'tsx'),
-    ['src/auth/issue-invite.ts', ...args],
+    ['src/modules/auth/commands/issue-invite.ts', ...args],
     { cwd: apiRoot, encoding: 'utf8', env: { ...inherited, ...env } },
   );
 }

@@ -88,7 +88,7 @@ describe('channel_binding=require of a database URL', () => {
       delete inherited.CERTLAB_INVITE_DATABASE_URL;
       const child = spawn(
         join(apiRoot, 'node_modules', '.bin', 'tsx'),
-        ['src/auth/issue-invite.ts', 'tester@example.test'],
+        ['src/modules/auth/commands/issue-invite.ts', 'tester@example.test'],
         { cwd: apiRoot, env: { ...inherited, CERTLAB_INVITE_DATABASE_URL: server.url } },
       );
       let stdout = '';

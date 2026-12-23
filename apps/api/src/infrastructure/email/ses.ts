@@ -1,7 +1,7 @@
 import { SendEmailCommand, SESv2Client, SESv2ServiceException } from '@aws-sdk/client-sesv2';
 import { z } from 'zod';
 
-import { SettingError, type Environment } from '../../auth/settings';
+import { SettingError, type Environment } from '../../modules/auth/settings';
 import { errorTypeOf, safeTypePattern } from '../http/thrown-values';
 import { EmailSendError, type EmailTransport } from './transport';
 

@@ -3,7 +3,7 @@ import type { SocialProviders } from 'better-auth/social-providers';
 // The OAuth providers of docs/auth-contract.md ("OAuth providers", decision D1). Each provider has a
 // client ID and a client secret per environment, read like the other secrets: SSM in stage, the
 // environment locally. Admission, account linking and the error destinations are shared by every
-// provider and live in the Better Auth configuration (src/auth/auth.ts), not here.
+// provider and live in the Better Auth configuration (auth.ts), not here.
 
 /** The providers of the route matrix, in the order the startup reads their credentials. */
 export const socialProviderIds = ['google', 'github'] as const;
