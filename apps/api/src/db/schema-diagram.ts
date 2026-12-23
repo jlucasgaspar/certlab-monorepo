@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 
 import { getTableName, is } from 'drizzle-orm';
-import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
+import { getTableConfig, IndexedColumn, PgTable } from 'drizzle-orm/pg-core';
 
 // Renders the tables of a Drizzle schema module as a Mermaid entity-relationship
 // diagram: every table with its columns, primary (PK), unique (UK) and foreign
@@ -20,6 +20,26 @@ export const schemaDiagramPath = join(
   'auth-schema-diagram.md',
 );
 
+type TableConfig = ReturnType<typeof getTableConfig>;
+
+/**
+ * The column sets that make a row unique, one per key: UNIQUE columns and constraints, and unique
+ * indexes without a WHERE clause or an expression. A partial index is not unique over the table.
+ */
+function uniqueKeys(table: TableConfig): string[][] {
+  const keys = [
+    ...table.columns.filter((c) => c.isUnique).map((c) => [c.name]),
+    ...table.uniqueConstraints.map((key) => key.columns.map((c) => c.name)),
+  ];
+  for (const { config } of table.indexes) {
+    const columns = config.columns.filter((c): c is IndexedColumn => is(c, IndexedColumn));
+    if (config.unique && config.where === undefined && columns.length === config.columns.length) {
+      keys.push(columns.map((c) => c.name ?? ''));
+    }
+  }
+  return keys;
+}
+
 export function renderSchemaDiagram(schema: Record<string, unknown>): string {
   const tables = Object.values(schema)
     .filter((value): value is PgTable => is(value, PgTable))
@@ -31,11 +51,14 @@ export function renderSchemaDiagram(schema: Record<string, unknown>): string {
   const relationships: string[] = [];
 
   for (const table of tables) {
-    const primary = new Set(table.primaryKeys.flatMap((key) => key.columns.map((c) => c.name)));
-    const unique = new Set([
-      ...table.columns.filter((c) => c.isUnique).map((c) => c.name),
-      ...table.uniqueConstraints.flatMap((key) => key.columns.map((c) => c.name)),
-    ]);
+    const primaryKeys = [
+      ...table.columns.filter((c) => c.primary).map((c) => [c.name]),
+      ...table.primaryKeys.map((key) => key.columns.map((c) => c.name)),
+    ];
+    const primary = new Set(primaryKeys.flat());
+    const unique = uniqueKeys(table);
+    // `UK` marks a column that is unique on its own; a composite key is not unique per column.
+    const uniqueColumns = new Set(unique.filter((key) => key.length === 1).map(([name]) => name));
     const foreign = new Set<string>();
 
     for (const foreignKey of table.foreignKeys) {
@@ -44,7 +67,12 @@ export function renderSchemaDiagram(schema: Record<string, unknown>): string {
       columns.forEach((name) => foreign.add(name));
       // `||` when every referencing column is required, `|o` when one may be empty.
       const parent = reference.columns.every((c) => c.notNull) ? '||' : '|o';
-      const child = columns.every((name) => unique.has(name)) ? 'o|' : 'o{';
+      // `o|` when the referencing columns hold a whole primary or unique key, `o{` otherwise.
+      const child = [...primaryKeys, ...unique].some((key) =>
+        key.every((name) => columns.includes(name)),
+      )
+        ? 'o|'
+        : 'o{';
       const label = `${columns.join(', ')} to ${reference.foreignColumns.map((c) => c.name).join(', ')}, on delete ${foreignKey.onDelete ?? 'no action'}`;
       relationships.push(
         `  ${getTableName(reference.foreignTable)} ${parent}--${child} ${table.name} : "${label}"`,
@@ -53,9 +81,9 @@ export function renderSchemaDiagram(schema: Record<string, unknown>): string {
 
     const lines = table.columns.map((column) => {
       const keys = [
-        column.primary || primary.has(column.name) ? 'PK' : undefined,
+        primary.has(column.name) ? 'PK' : undefined,
         foreign.has(column.name) ? 'FK' : undefined,
-        unique.has(column.name) ? 'UK' : undefined,
+        uniqueColumns.has(column.name) ? 'UK' : undefined,
       ].filter((key) => key !== undefined);
       const notNull = column.notNull ? ' "not null"' : '';
       const keyList = keys.length > 0 ? ` ${keys.join(', ')}` : '';

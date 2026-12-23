@@ -241,7 +241,7 @@ Migrations hold only statements that run inside a transaction, because the drizz
 
 - **Generate:** `pnpm --filter @certlab/api db:diagram`. It imports `src/auth/schema.ts` and writes the page with `src/db/schema-diagram.ts`; it needs no database, `DATABASE_URL` or credential. The same schema always gives the same text.
 - **Keep it current:** `test/schema-diagram.test.ts` (part of `pnpm test`) fails while the committed page differs from a new generation.
-- **Review against the migration:** the tables, columns, keys and foreign keys of the page match `migrations/0000_auth_schema.sql`, because `db:check` keeps the schema and the migrations in step. Indexes and CHECK constraints are not drawn; they are listed above.
+- **Review against the migration:** the page is generated from `src/auth/schema.ts`. `db:check` compares that schema only with the snapshots in `migrations/meta/`, not with the SQL. `test/migration-sql.database.test.ts` compares the catalog built from all of `migrations/` with the catalog built from the schema; it runs only when `CERTLAB_TEST_DATABASE_URL` is set (always in CI). Indexes and CHECK constraints are not drawn; they are listed above.
 
 ### Database tests
 

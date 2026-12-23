@@ -9,6 +9,10 @@
     "typecheck": {},
     "test": {
       "env": ["CERTLAB_TEST_DATABASE_URL", "CI"]
+    },
+    "@certlab/api#test": {
+      "env": ["CERTLAB_TEST_DATABASE_URL", "CI"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/auth-schema-diagram.md"]
     }
   }
 }
