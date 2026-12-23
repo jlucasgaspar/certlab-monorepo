@@ -30,4 +30,4 @@ The callback needs the OAuth state cookie that the start request leaves in Postm
 2. Run the provider's **start** request. Open `oauthUrl` of the environment in that Chrome tab and sign in.
 3. In the **Network** tab, right-click the blocked callback → **Copy** → **Copy URL**, and paste it into `oauthCallbackUrl`.
 4. Run the provider's **callback** request, then its `/v1/me`.
-5. For **Callback, email of an existing account**, start again with a provider account whose email is the password account of folder 2, and run it twice: both answer `account_not_linked`.
+5. For **Callback, email of an existing account**, use a provider account whose email is the password account of folder 2 and do the whole flow twice: the provider's **start**, the sign-in in Chrome, a new blocked callback URL in `oauthCallbackUrl`, then this request. A used callback URL cannot be sent again. Both attempts answer `account_not_linked`.

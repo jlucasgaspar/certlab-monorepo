@@ -28,6 +28,11 @@
           "    }",
           "  },",
           "  location: () => pm.response.headers.get('Location') ?? '',",
+          "  // The origin and path of the Location header. The sandbox has no global URL, so it uses the url module.",
+          "  locationUrl: () => {",
+          "    const { protocol, host, pathname } = require('url').parse(certlab.location());",
+          "    return { origin: protocol && host ? `${protocol}//${host}` : undefined, pathname };",
+          "  },",
           "  expectRequestId: () => pm.test('X-Request-ID is present', () => {",
           "    pm.expect(pm.response.headers.get('X-Request-ID')).to.be.a('string').and.not.empty;",
           "  }),",
@@ -64,7 +69,7 @@
           "  expectOAuthSession: () => {",
           "    certlab.expectStatusAndCode(302);",
           "    pm.test('returns to the trusted origin without an error', () => {",
-          "      pm.expect(certlab.location()).to.match(new RegExp('^' + pm.environment.get('origin')));",
+          "      pm.expect(certlab.locationUrl()?.origin).to.eql(pm.environment.get('origin'));",
           "      pm.expect(certlab.location()).to.not.include('error=');",
           "    });",
           "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
@@ -82,7 +87,14 @@
           "    console.warn(`Skipped: set ${flag} to true in the environment to run this.`);",
           "    return true;",
           "  },",
-          "};"
+          "};",
+          "",
+          "// JSON-encoded copies of the values that a person types, for the request bodies, so a quote or a",
+          "// backslash reaches the API unchanged. Set here, at the top level of this script, so they reach the request.",
+          "for (const name of ['email', 'password', 'newPassword', 'previousPassword', 'oauthEmail']) {",
+          "  pm.variables.set(`${name}Json`, JSON.stringify(pm.variables.get(name) ?? ''));",
+          "}",
+          "pm.variables.set('passwordOtherJson', JSON.stringify((pm.variables.get('password') ?? '') + '-other'));"
         ]
       }
     },
@@ -108,6 +120,11 @@
           "    }",
           "  },",
           "  location: () => pm.response.headers.get('Location') ?? '',",
+          "  // The origin and path of the Location header. The sandbox has no global URL, so it uses the url module.",
+          "  locationUrl: () => {",
+          "    const { protocol, host, pathname } = require('url').parse(certlab.location());",
+          "    return { origin: protocol && host ? `${protocol}//${host}` : undefined, pathname };",
+          "  },",
           "  expectRequestId: () => pm.test('X-Request-ID is present', () => {",
           "    pm.expect(pm.response.headers.get('X-Request-ID')).to.be.a('string').and.not.empty;",
           "  }),",
@@ -144,7 +161,7 @@
           "  expectOAuthSession: () => {",
           "    certlab.expectStatusAndCode(302);",
           "    pm.test('returns to the trusted origin without an error', () => {",
-          "      pm.expect(certlab.location()).to.match(new RegExp('^' + pm.environment.get('origin')));",
+          "      pm.expect(certlab.locationUrl()?.origin).to.eql(pm.environment.get('origin'));",
           "      pm.expect(certlab.location()).to.not.include('error=');",
           "    });",
           "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
@@ -387,7 +404,7 @@
             "url": "{{baseUrl}}/auth/sign-up/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"name\": \"Certlab test\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}},\n  \"name\": \"Certlab test\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -432,7 +449,7 @@
             "description": "Same 200 body as a new address and no cookie. In Stage, no second email arrives and the existing account is unchanged.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}-other\",\n  \"name\": \"Certlab test\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordOtherJson}},\n  \"name\": \"Certlab test\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -472,7 +489,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -533,7 +550,7 @@
             "description": "Only when the first confirmation email did not arrive: set runResend to true. Off by default, so the default run checks a single email. A new link goes only to a pending account; the answer is the same for any address.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -596,7 +613,8 @@
                 "exec": [
                   "certlab.expectStatusAndCode(302);",
                   "pm.test('redirects to the sign-in page without an error', () => {",
-                  "  pm.expect(certlab.location()).to.match(new RegExp('^' + pm.environment.get('origin') + '/sign-in'));",
+                  "  pm.expect(certlab.locationUrl()?.origin).to.eql(pm.environment.get('origin'));",
+                  "  pm.expect(certlab.locationUrl()?.pathname).to.eql('/sign-in');",
                   "  pm.expect(certlab.location()).to.not.include('error=');",
                   "});",
                   "certlab.expectNoSession();"
@@ -669,7 +687,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -847,7 +865,7 @@
             "url": "{{baseUrl}}/auth/request-password-reset",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -923,7 +941,7 @@
             "url": "{{baseUrl}}/auth/reset-password",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"newPassword\": \"{{newPassword}}\",\n  \"token\": \"{{resetToken}}\"\n}",
+              "raw": "{\n  \"newPassword\": {{newPasswordJson}},\n  \"token\": \"{{resetToken}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -977,7 +995,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1022,7 +1040,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{previousPassword}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{previousPasswordJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1257,7 +1275,7 @@
             "method": "GET",
             "header": [],
             "url": "{{oauthCallbackUrl}}",
-            "description": "Start Google or GitHub again with a provider account whose email is the password account of folder 2, then run this. Run it twice: both must refuse the link."
+            "description": "With a provider account whose email is the password account of folder 2: run the provider's start, sign in, paste the new blocked callback URL into oauthCallbackUrl and run this. Do the whole flow twice; a used callback URL cannot be sent again. Both must refuse the link."
           },
           "event": [
             {
@@ -1305,7 +1323,7 @@
             "description": "Generic 200 and no email arrives at oauthEmail.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{oauthEmail}}\"\n}",
+              "raw": "{\n  \"email\": {{oauthEmailJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1360,7 +1378,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"wrong-password-0\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": \"wrong-password-0\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1399,7 +1417,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1548,7 +1566,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"wrong-password-{{rateAttempt}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": \"wrong-password-{{rateAttempt}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1623,7 +1641,7 @@
             "url": "{{baseUrl}}/auth/sign-in/email",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1734,7 +1752,7 @@
             "url": "{{baseUrl}}/auth/delete-user",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"confirm\": true,\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"confirm\": true,\n  \"password\": {{passwordJson}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
