@@ -81,7 +81,7 @@ Run each step right after the push run of its pull request, from a terminal or t
    - The routes and the four invoke permissions match [Check routes, function and role](stage-check.md#check-routes-function-and-role).
    - `curl -si https://api.stage.certlab.app/health` answers 200.
    - `GET /auth/get-session`, `GET /v1/me` and an `OPTIONS` preflight of each, with `Origin: https://stage.certlab.app`, answer the **application** 404: shared envelope with `not_found`, an `X-Request-ID` header and no `Access-Control-Allow-Origin`.
-2. **Auth on** (after the activation pull request). The matrix below is the acceptance of the rollout: run it right after the push run. Any unexpected 5xx fails the rollout; turn auth off at once ([Roll back](#roll-back)) and diagnose with [stage diagnose](stage-diagnose.md). The rollout counts as validated only when every row passes.
+2. **Auth on** (after the activation pull request). The matrix below is the acceptance of the rollout: run it right after the push run. Any unexpected 5xx fails the rollout; turn auth off at once ([Roll back](#roll-back)) and diagnose with [stage diagnose](stage-diagnose.md). The rollout counts as validated only when every row passes. The [Postman collection](run-auth-collection.md) runs every row with the Stage environment.
 3. **Record** in the issue, per row: date, status, the layer that answered and the `X-Request-ID`. Link the push run of each pull request.
 
 **Which layer answered:** tell them apart with [Response classes](../docs/auth-contract.md#response-classes). An API Gateway 404 (no `X-Request-ID`) means the route is missing; an API Gateway 429 is stage throttling, not the auth limiter.

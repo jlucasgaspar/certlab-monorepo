@@ -1,0 +1,1830 @@
+{
+  "info": {
+    "_postman_id": "904468a1-a414-55a0-a0e7-70179f2a018f",
+    "name": "Certlab auth",
+    "description": "Auth and health flows of the Certlab API (LAB-69). Pick the Local or Stage environment. How to run it: commands/run-auth-collection.md in the repository.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Shared helpers for every request of this collection (LAB-69).",
+          "// Assigned without a declaration, so request scripts at the next level can call it.",
+          "certlab = {",
+          "  // The Set-Cookie header of the session cookie, or undefined.",
+          "  sessionSetCookie: () => pm.response.headers.all()",
+          "    .find((h) => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith(pm.environment.get('sessionCookieName') + '='))",
+          "    ?.value,",
+          "  // The code of a Better Auth body ({ code }) or of an application envelope ({ error: { code } }).",
+          "  code: () => {",
+          "    try {",
+          "      const body = pm.response.json();",
+          "      return body?.error?.code ?? body?.code;",
+          "    } catch (e) {",
+          "      return undefined;",
+          "    }",
+          "  },",
+          "  location: () => pm.response.headers.get('Location') ?? '',",
+          "  // The origin and path of the Location header. The sandbox has no global URL, so it uses the url module.",
+          "  locationUrl: () => {",
+          "    const { protocol, host, pathname } = require('url').parse(certlab.location());",
+          "    return { origin: protocol && host ? `${protocol}//${host}` : undefined, pathname };",
+          "  },",
+          "  expectRequestId: () => pm.test('X-Request-ID is present', () => {",
+          "    pm.expect(pm.response.headers.get('X-Request-ID')).to.be.a('string').and.not.empty;",
+          "  }),",
+          "  expectNoSession: () => pm.test('no session cookie is set', () => {",
+          "    const header = certlab.sessionSetCookie();",
+          "    pm.expect(header === undefined || /max-age=0/i.test(header)).to.be.true;",
+          "  }),",
+          "  expectStatusAndCode: (status, code) => {",
+          "    pm.test(`status ${status}`, () => pm.response.to.have.status(status));",
+          "    if (code) pm.test(`code ${code}`, () => pm.expect(certlab.code()).to.eql(code));",
+          "  },",
+          "  expectCorsAllowed: () => pm.test('the origin is allowed with credentials', () => {",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
+          "  }),",
+          "  // A successful sign-in: the cookie attributes and no token in the body. Returns the session cookie value,",
+          "  // which the request script stores: a variable set here would not reach the next request.",
+          "  expectSignedIn: () => {",
+          "    certlab.expectStatusAndCode(200);",
+          "    const header = certlab.sessionSetCookie();",
+          "    pm.test('the session cookie is HttpOnly, SameSite=Lax and host-only', () => {",
+          "      pm.expect(header, 'session Set-Cookie').to.be.a('string');",
+          "      pm.expect(header).to.match(/;\\s*HttpOnly/i);",
+          "      pm.expect(header).to.match(/;\\s*SameSite=Lax/i);",
+          "      pm.expect(header).to.not.match(/;\\s*Domain=/i);",
+          "      // A __Secure- cookie name requires the Secure attribute; the local cookie has neither.",
+          "      const secureName = pm.environment.get('sessionCookieName').startsWith('__Secure-');",
+          "      pm.expect(/;\\s*Secure/i.test(header)).to.eql(secureName);",
+          "    });",
+          "    pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
+          "    return header ? header.split(';')[0].split('=').slice(1).join('=') : undefined;",
+          "  },",
+          "  // An OAuth callback that signs in and returns to the trusted origin.",
+          "  expectOAuthSession: () => {",
+          "    certlab.expectStatusAndCode(302);",
+          "    pm.test('returns to the trusted origin without an error', () => {",
+          "      pm.expect(certlab.locationUrl()?.origin).to.eql(pm.environment.get('origin'));",
+          "      pm.expect(certlab.location()).to.not.include('error=');",
+          "    });",
+          "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
+          "  },",
+          "  // True when a value that a person pastes is missing. The request script skips itself: pm.execution here",
+          "  // belongs to the collection script, so skipping from the helper would not stop the request.",
+          "  missing: (name, hint) => {",
+          "    if (pm.variables.get(name)) return false;",
+          "    console.warn(`Skipped: set ${name} first. ${hint}`);",
+          "    return true;",
+          "  },",
+          "  // True when the environment flag of an opt-in scenario is not 'true'.",
+          "  notEnabled: (flag) => {",
+          "    if (pm.environment.get(flag) === 'true') return false;",
+          "    console.warn(`Skipped: set ${flag} to true in the environment to run this.`);",
+          "    return true;",
+          "  },",
+          "};",
+          "",
+          "// JSON-encoded copies of the values that a person types, for the request bodies, so a quote or a",
+          "// backslash reaches the API unchanged. Set here, at the top level of this script, so they reach the request.",
+          "for (const name of ['email', 'password', 'newPassword', 'previousPassword', 'oauthEmail']) {",
+          "  pm.variables.set(`${name}Json`, JSON.stringify(pm.variables.get(name) ?? ''));",
+          "}",
+          "pm.variables.set('passwordOtherJson', JSON.stringify((pm.variables.get('password') ?? '') + '-other'));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Shared helpers for every request of this collection (LAB-69).",
+          "// Assigned without a declaration, so request scripts at the next level can call it.",
+          "certlab = {",
+          "  // The Set-Cookie header of the session cookie, or undefined.",
+          "  sessionSetCookie: () => pm.response.headers.all()",
+          "    .find((h) => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith(pm.environment.get('sessionCookieName') + '='))",
+          "    ?.value,",
+          "  // The code of a Better Auth body ({ code }) or of an application envelope ({ error: { code } }).",
+          "  code: () => {",
+          "    try {",
+          "      const body = pm.response.json();",
+          "      return body?.error?.code ?? body?.code;",
+          "    } catch (e) {",
+          "      return undefined;",
+          "    }",
+          "  },",
+          "  location: () => pm.response.headers.get('Location') ?? '',",
+          "  // The origin and path of the Location header. The sandbox has no global URL, so it uses the url module.",
+          "  locationUrl: () => {",
+          "    const { protocol, host, pathname } = require('url').parse(certlab.location());",
+          "    return { origin: protocol && host ? `${protocol}//${host}` : undefined, pathname };",
+          "  },",
+          "  expectRequestId: () => pm.test('X-Request-ID is present', () => {",
+          "    pm.expect(pm.response.headers.get('X-Request-ID')).to.be.a('string').and.not.empty;",
+          "  }),",
+          "  expectNoSession: () => pm.test('no session cookie is set', () => {",
+          "    const header = certlab.sessionSetCookie();",
+          "    pm.expect(header === undefined || /max-age=0/i.test(header)).to.be.true;",
+          "  }),",
+          "  expectStatusAndCode: (status, code) => {",
+          "    pm.test(`status ${status}`, () => pm.response.to.have.status(status));",
+          "    if (code) pm.test(`code ${code}`, () => pm.expect(certlab.code()).to.eql(code));",
+          "  },",
+          "  expectCorsAllowed: () => pm.test('the origin is allowed with credentials', () => {",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
+          "  }),",
+          "  // A successful sign-in: the cookie attributes and no token in the body. Returns the session cookie value,",
+          "  // which the request script stores: a variable set here would not reach the next request.",
+          "  expectSignedIn: () => {",
+          "    certlab.expectStatusAndCode(200);",
+          "    const header = certlab.sessionSetCookie();",
+          "    pm.test('the session cookie is HttpOnly, SameSite=Lax and host-only', () => {",
+          "      pm.expect(header, 'session Set-Cookie').to.be.a('string');",
+          "      pm.expect(header).to.match(/;\\s*HttpOnly/i);",
+          "      pm.expect(header).to.match(/;\\s*SameSite=Lax/i);",
+          "      pm.expect(header).to.not.match(/;\\s*Domain=/i);",
+          "      // A __Secure- cookie name requires the Secure attribute; the local cookie has neither.",
+          "      const secureName = pm.environment.get('sessionCookieName').startsWith('__Secure-');",
+          "      pm.expect(/;\\s*Secure/i.test(header)).to.eql(secureName);",
+          "    });",
+          "    pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
+          "    return header ? header.split(';')[0].split('=').slice(1).join('=') : undefined;",
+          "  },",
+          "  // An OAuth callback that signs in and returns to the trusted origin.",
+          "  expectOAuthSession: () => {",
+          "    certlab.expectStatusAndCode(302);",
+          "    pm.test('returns to the trusted origin without an error', () => {",
+          "      pm.expect(certlab.locationUrl()?.origin).to.eql(pm.environment.get('origin'));",
+          "      pm.expect(certlab.location()).to.not.include('error=');",
+          "    });",
+          "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
+          "  },",
+          "  // True when a value that a person pastes is missing. The request script skips itself: pm.execution here",
+          "  // belongs to the collection script, so skipping from the helper would not stop the request.",
+          "  missing: (name, hint) => {",
+          "    if (pm.variables.get(name)) return false;",
+          "    console.warn(`Skipped: set ${name} first. ${hint}`);",
+          "    return true;",
+          "  },",
+          "  // True when the environment flag of an opt-in scenario is not 'true'.",
+          "  notEnabled: (flag) => {",
+          "    if (pm.environment.get(flag) === 'true') return false;",
+          "    console.warn(`Skipped: set ${flag} to true in the environment to run this.`);",
+          "    return true;",
+          "  },",
+          "};",
+          "",
+          "// One evidence line per request for the smoke record: status and X-Request-ID, never a value.",
+          "console.log(`${pm.info.requestName}: ${pm.response.code}, X-Request-ID ${pm.response.headers.get('X-Request-ID') ?? 'none'}`);"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "id": "56170b42-f274-562d-b2c9-e6fb38b4aafc",
+      "name": "1. Health, CORS and routes",
+      "description": "No account needed. Smoke matrix rows 1 to 5 of commands/stage-auth-rollout.md.",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('status ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ]
+              }
+            }
+          ],
+          "id": "cc4a19c2-9988-5e90-9d9a-31301e0fa4ef"
+        },
+        {
+          "name": "Preflight sign-in, trusted origin",
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "POST"
+              },
+              {
+                "key": "Access-Control-Request-Headers",
+                "value": "content-type"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(204);", "certlab.expectCorsAllowed();"]
+              }
+            }
+          ],
+          "id": "b2e9a249-3b0e-5237-8025-32eea1af5409"
+        },
+        {
+          "name": "Preflight /v1/me, trusted origin",
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "GET"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(204);", "certlab.expectCorsAllowed();"]
+              }
+            }
+          ],
+          "id": "eddf4eb5-dc00-5d12-badb-4c1fa3ec6dd5"
+        },
+        {
+          "name": "Preflight /v1/me, untrusted origin",
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{untrustedOrigin}}"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "GET"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('no Access-Control-Allow-Origin', () => {",
+                  "  pm.expect(pm.response.headers.has('Access-Control-Allow-Origin')).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "id": "3cd24fe4-8e22-5fd2-a338-470fd4cd5e86"
+        },
+        {
+          "name": "Unknown auth route",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/not-a-route"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(404, 'not_found');",
+                  "certlab.expectRequestId();"
+                ]
+              }
+            }
+          ],
+          "id": "3150ac81-8d96-57e5-98c0-e59292e52d8e"
+        },
+        {
+          "name": "/v1/me without a cookie",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(401, 'unauthorized');"]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "8513938f-1f4a-55f4-bbe0-2680af723866"
+        },
+        {
+          "name": "/v1/me with an invalid cookie",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "{{sessionCookieName}}=not-a-session"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(401, 'unauthorized');"]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "3473ec0e-31f9-5212-a0e0-4718c4dc2ee0"
+        }
+      ]
+    },
+    {
+      "id": "eb9817d5-8fa1-52d9-a148-3a9294f7a6f8",
+      "name": "2. Sign up, before the confirmation",
+      "description": "Uses the email and password of the environment. Rows 6 to 8. In Stage the confirmation email arrives at that address: copy its link into verificationLink and run folder 3. Locally there is no email: confirm the account with the SQL of docs/api.md#run-locally-with-auth and leave verificationLink empty. With invites on (Local by default), put the invite token in inviteToken. Resend the confirmation email runs only with runResend true.",
+      "item": [
+        {
+          "name": "Sign up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Certlab-Invite",
+                "value": "{{inviteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-up/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}},\n  \"name\": \"Certlab test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('a user body', () => pm.expect(pm.response.json()).to.have.property('user'));",
+                  "certlab.expectNoSession();"
+                ]
+              }
+            }
+          ],
+          "id": "29193a85-570c-56c7-a2ed-5b7e3f86c5a3"
+        },
+        {
+          "name": "Sign up again with the same email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Certlab-Invite",
+                "value": "{{inviteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-up/email",
+            "description": "Same 200 body as a new address and no cookie. In Stage, no second email arrives and the existing account is unchanged.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordOtherJson}},\n  \"name\": \"Certlab test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('a user body', () => pm.expect(pm.response.json()).to.have.property('user'));",
+                  "certlab.expectNoSession();"
+                ]
+              }
+            }
+          ],
+          "id": "5c546a48-92d6-5da0-afd0-7cd789bae5ba"
+        },
+        {
+          "name": "Sign in before the confirmation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(403, 'EMAIL_NOT_VERIFIED');",
+                  "certlab.expectNoSession();"
+                ]
+              }
+            }
+          ],
+          "id": "f01ba773-bd42-5c2d-88af-8f03b75699ba"
+        },
+        {
+          "name": "/v1/me before the confirmation",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(401, 'unauthorized');"]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "777903ba-eb06-57dd-93df-41d09229b3d0"
+        },
+        {
+          "name": "Resend the confirmation email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/send-verification-email",
+            "description": "Only when the first confirmation email did not arrive: set runResend to true. Off by default, so the default run checks a single email. A new link goes only to a pending account; the answer is the same for any address.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["if (certlab.notEnabled('runResend')) pm.execution.skipRequest();"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('status true', () => pm.expect(pm.response.json().status).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "d2a25682-e164-5849-ac96-07d98a495061"
+        }
+      ]
+    },
+    {
+      "id": "49001298-063c-55dd-983a-d1814304956d",
+      "name": "3. Confirm the email (Stage)",
+      "description": "Row 9. Paste the link of the confirmation email into verificationLink first. Locally there is no email: skip this folder and confirm the account with the SQL of docs/api.md#run-locally-with-auth.",
+      "item": [
+        {
+          "name": "Open the confirmation link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{verificationLink}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('verificationLink', 'Copy it from the confirmation email.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(302);",
+                  "pm.test('redirects to the sign-in page without an error', () => {",
+                  "  pm.expect(certlab.locationUrl()?.origin).to.eql(pm.environment.get('origin'));",
+                  "  pm.expect(certlab.locationUrl()?.pathname).to.eql('/sign-in');",
+                  "  pm.expect(certlab.location()).to.not.include('error=');",
+                  "});",
+                  "certlab.expectNoSession();"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": true
+          },
+          "id": "33c87f81-7efa-55e2-88a8-424aa2425600"
+        },
+        {
+          "name": "Open the confirmation link again",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{verificationLink}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('verificationLink', 'Copy it from the confirmation email.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(302);",
+                  "pm.test('the used link answers INVALID_TOKEN', () => pm.expect(certlab.location()).to.include('error=INVALID_TOKEN'));",
+                  "pm.environment.unset('verificationLink');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": true
+          },
+          "id": "151f7382-e898-57c4-9de0-1e6d66e79fc1"
+        }
+      ]
+    },
+    {
+      "id": "6fb203e3-065b-501b-b80f-97ed8e36f802",
+      "name": "4. Session and sign-out",
+      "description": "Rows 10 to 12. Runs in Local and Stage once the email is confirmed.",
+      "item": [
+        {
+          "name": "Sign in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const sessionCookie = certlab.expectSignedIn();",
+                  "if (sessionCookie) pm.collectionVariables.set('oldSessionCookie', sessionCookie);"
+                ]
+              }
+            }
+          ],
+          "id": "cbdd672d-d7f2-5732-9c82-d17de9a7d57a"
+        },
+        {
+          "name": "Get the session",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/get-session"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('a session and a user, no token', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.have.property('session');",
+                  "  pm.expect(body).to.have.property('user');",
+                  "  pm.expect(body.session).to.not.have.property('token');",
+                  "  pm.collectionVariables.set('userId', body.user.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "id": "8c678eda-b4ab-514b-beb8-5fe728100ede"
+        },
+        {
+          "name": "/v1/me with the session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('the user id of the session', () => pm.expect(pm.response.json().userId).to.eql(pm.collectionVariables.get('userId')));"
+                ]
+              }
+            }
+          ],
+          "id": "7755814c-9e7b-55cd-99a6-bdf9a13c774f"
+        },
+        {
+          "name": "Sign out",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-out",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('success', () => pm.expect(pm.response.json().success).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "id": "ea5559cc-b2fa-5550-a8b7-58ccd376ab2f"
+        },
+        {
+          "name": "/v1/me with the old cookie",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "{{sessionCookieName}}={{oldSessionCookie}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('oldSessionCookie')) {",
+                  "  throw new Error('oldSessionCookie is missing: run the Sign in of this folder first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(401, 'unauthorized');",
+                  "pm.collectionVariables.unset('oldSessionCookie');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "4b65cbda-dc95-5bb8-9fd4-1487e75354a5"
+        }
+      ]
+    },
+    {
+      "id": "db904dab-2144-56fc-9bee-8b8702e989e3",
+      "name": "5. Password reset (Stage)",
+      "description": "Row 15. Needs a real email, so it runs in Stage. Wait 60 s after the last sign-in burst. After the request, paste the link of the reset email into resetLink and set newPassword. On success the environment password becomes newPassword.",
+      "item": [
+        {
+          "name": "Request a reset",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/request-password-reset",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('status true', () => pm.expect(pm.response.json().status).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "id": "19f4806c-0ae3-53d3-87be-ad98de82809f"
+        },
+        {
+          "name": "Open the reset link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resetLink}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('resetLink', 'Copy it from the reset email.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(302);",
+                  "const token = (certlab.location().match(/[?&]token=([^&]+)/) || [])[1];",
+                  "pm.test('redirects with a token', () => pm.expect(token).to.be.a('string').and.not.empty);",
+                  "if (token) pm.collectionVariables.set('resetToken', token);",
+                  "pm.environment.unset('resetLink');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": true
+          },
+          "id": "a2742ad7-ff9f-50bd-977e-eb7aaa1734f3"
+        },
+        {
+          "name": "Set the new password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/reset-password",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"newPassword\": {{newPasswordJson}},\n  \"token\": \"{{resetToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('resetToken', 'Open the reset link first.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('status true', () => pm.expect(pm.response.json().status).to.be.true);",
+                  "pm.collectionVariables.unset('resetToken');",
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set('previousPassword', pm.environment.get('password'));",
+                  "  pm.environment.set('password', pm.environment.get('newPassword'));",
+                  "  pm.environment.unset('newPassword');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "id": "7ebb62fc-61eb-53a9-b627-ce81555ebfd5"
+        },
+        {
+          "name": "Sign in with the new password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('previousPassword', 'Set the new password first.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(200);"]
+              }
+            }
+          ],
+          "id": "443b15a2-afa3-5d3e-8f3f-02362ec389d6"
+        },
+        {
+          "name": "Sign in with the old password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{previousPasswordJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('previousPassword', 'Set the new password first.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(401, 'INVALID_EMAIL_OR_PASSWORD');",
+                  "pm.collectionVariables.unset('previousPassword');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "00b36604-d03e-5f59-9702-00720f79948c"
+        }
+      ]
+    },
+    {
+      "id": "ecce34b1-c3f4-541d-8426-9af9f3f954bd",
+      "name": "6. Google and GitHub (Stage)",
+      "description": "Row 14 and 16. Each provider: run its start, open oauthUrl in Chrome with DevTools request blocking on api.stage.certlab.app/auth/callback/*, sign in, copy the blocked callback URL into oauthCallbackUrl, then run its callback. Postman keeps the OAuth state cookie of the start.",
+      "item": [
+        {
+          "name": "Google: start",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/social",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"google\",\n  \"callbackURL\": \"{{origin}}/\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "const url = pm.response.json().url;",
+                  "pm.test('redirects to Google', () => pm.expect(url).to.match(/^https:\\/\\/accounts\\.google\\.com/));",
+                  "pm.environment.set('oauthUrl', url);",
+                  "console.log('Open oauthUrl in the browser, sign in, and paste the blocked callback URL into oauthCallbackUrl.');"
+                ]
+              }
+            }
+          ],
+          "id": "dccb3032-01c2-5f1a-a257-5f818ed2adc9"
+        },
+        {
+          "name": "Google: callback, new account",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{oauthCallbackUrl}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectOAuthSession();",
+                  "pm.environment.unset('oauthCallbackUrl');",
+                  "pm.environment.unset('oauthUrl');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "id": "c4528e3a-0ba3-5f14-84fb-1a8a7ed67f0e"
+        },
+        {
+          "name": "Google: /v1/me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(200);"]
+              }
+            }
+          ],
+          "id": "1a582e0c-2edc-5159-a53c-462c5e2d5a32"
+        },
+        {
+          "name": "GitHub: start",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/social",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"github\",\n  \"callbackURL\": \"{{origin}}/\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "const url = pm.response.json().url;",
+                  "pm.test('redirects to GitHub', () => pm.expect(url).to.match(/^https:\\/\\/github\\.com\\/login\\/oauth\\/authorize/));",
+                  "pm.environment.set('oauthUrl', url);",
+                  "console.log('Open oauthUrl in the browser, sign in, and paste the blocked callback URL into oauthCallbackUrl.');"
+                ]
+              }
+            }
+          ],
+          "id": "3ea05262-b5c0-5c37-a6f7-b11769c9d90e"
+        },
+        {
+          "name": "GitHub: callback, new account",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{oauthCallbackUrl}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectOAuthSession();",
+                  "pm.environment.unset('oauthCallbackUrl');",
+                  "pm.environment.unset('oauthUrl');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "id": "affdd9de-46aa-580e-b4d5-6beb478b3bfa"
+        },
+        {
+          "name": "GitHub: /v1/me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(200);"]
+              }
+            }
+          ],
+          "id": "8817667f-5ccb-5214-8b59-a673d6295612"
+        },
+        {
+          "name": "Callback, email of an existing account",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{oauthCallbackUrl}}",
+            "description": "With a provider account whose email is the password account of folder 2: run the provider's start, sign in, paste the new blocked callback URL into oauthCallbackUrl and run this. Do the whole flow twice; a used callback URL cannot be sent again. Both must refuse the link."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(302);",
+                  "pm.test('account_not_linked', () => pm.expect(certlab.location()).to.include('error=account_not_linked'));",
+                  "certlab.expectNoSession();",
+                  "pm.environment.unset('oauthCallbackUrl');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "id": "12930600-71d5-54e2-8a9d-64c2ecb84c25"
+        },
+        {
+          "name": "Reset request for an OAuth-only account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/request-password-reset",
+            "description": "Generic 200 and no email arrives at oauthEmail.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{oauthEmailJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('oauthEmail', 'The email of the Google or GitHub test account.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('status true', () => pm.expect(pm.response.json().status).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "id": "fe6851e9-f747-5000-a283-76530e450494"
+        }
+      ]
+    },
+    {
+      "id": "cabaa80f-8c59-5025-96f2-db17383b7c86",
+      "name": "7. Error examples",
+      "description": "Wrong password, untrusted origin and, with invites on, an invalid invite.",
+      "item": [
+        {
+          "name": "Sign in with a wrong password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": \"wrong-password-0\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(401, 'INVALID_EMAIL_OR_PASSWORD');"]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "2e86f623-7621-567b-8337-f30989c4f5fa"
+        },
+        {
+          "name": "Sign in from an untrusted origin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{untrustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(403, 'INVALID_ORIGIN');",
+                  "certlab.expectNoSession();"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "74d6befc-6900-5db3-9729-1d603d1361e6"
+        },
+        {
+          "name": "Sign up with an invalid invite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Certlab-Invite",
+                "value": "not-a-valid-invite"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-up/email",
+            "description": "Only with invites on (requireInvite true). The same 200 body as a valid sign-up, and no account is created: the next sign-in fails.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{probeEmail}}\",\n  \"password\": \"probe-password-123\",\n  \"name\": \"Probe\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.notEnabled('requireInvite')) pm.execution.skipRequest();",
+                  "pm.collectionVariables.set('probeEmail', `probe-${Date.now()}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(200);", "certlab.expectNoSession();"]
+              }
+            }
+          ],
+          "id": "782b24d4-f8ed-5e42-8313-0e0de32f9f16"
+        },
+        {
+          "name": "Sign in after the invalid invite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{probeEmail}}\",\n  \"password\": \"probe-password-123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["if (certlab.notEnabled('requireInvite')) pm.execution.skipRequest();"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(401, 'INVALID_EMAIL_OR_PASSWORD');",
+                  "pm.collectionVariables.unset('probeEmail');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "baac89a3-1619-5bb1-983f-e5da189a30c4"
+        }
+      ]
+    },
+    {
+      "id": "3734348f-ef96-5e30-95ce-732a49c480bd",
+      "name": "8. Rate limit (run on its own)",
+      "description": "Row 13. Skipped unless runRateLimit is true in the environment. Wait 60 s after the last sign-in from this IP, then run this folder alone: six wrong-password sign-ins in a row.",
+      "item": [
+        {
+          "name": "Wrong-password sign-in, six times",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": \"wrong-password-{{rateAttempt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const attempt = Number(pm.collectionVariables.get('rateAttempt') || 0) + 1;",
+                  "pm.collectionVariables.set('rateAttempt', attempt);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const attempt = Number(pm.collectionVariables.get('rateAttempt'));",
+                  "if (attempt < 6) {",
+                  "  certlab.expectStatusAndCode(401, 'INVALID_EMAIL_OR_PASSWORD');",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "} else {",
+                  "  certlab.expectStatusAndCode(429, 'rate_limited');",
+                  "  pm.test('Retry-After is set', () => pm.expect(Number(pm.response.headers.get('Retry-After'))).to.be.above(0));",
+                  "  pm.collectionVariables.unset('rateAttempt');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "1cf0fcf8-10ec-57a4-b041-9ff91003bad6"
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["if (certlab.notEnabled('runRateLimit')) pm.execution.skipRequest();"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "44679f45-46b9-5817-9201-bde952c32292",
+      "name": "9. Delete the account (run on its own)",
+      "description": "Row 17. Skipped unless runAccountDeletion is true in the environment. Deletes the account of the environment: use a disposable one.",
+      "item": [
+        {
+          "name": "Sign in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sign-in/email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": {{emailJson}},\n  \"password\": {{passwordJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const sessionCookie = certlab.expectSignedIn();",
+                  "if (sessionCookie) pm.collectionVariables.set('oldSessionCookie', sessionCookie);"
+                ]
+              }
+            }
+          ],
+          "id": "4d037d64-75c6-5a94-9093-fd63b92fbc9d"
+        },
+        {
+          "name": "Delete without confirmation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/delete-user",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(400, 'DELETE_CONFIRMATION_REQUIRED');"]
+              }
+            }
+          ],
+          "id": "b40f8756-2387-5826-adad-ea93ce4ad364"
+        },
+        {
+          "name": "Delete without the password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/delete-user",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirm\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["certlab.expectStatusAndCode(400, 'PASSWORD_REQUIRED');"]
+              }
+            }
+          ],
+          "id": "58b16a13-bdab-5f2c-bcd5-8c1af8cb0965"
+        },
+        {
+          "name": "Delete with confirmation and password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/delete-user",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirm\": true,\n  \"password\": {{passwordJson}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('success', () => pm.expect(pm.response.json().success).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "id": "b821350b-0750-5697-98b5-65c7b5dae815"
+        },
+        {
+          "name": "/v1/me with the old cookie",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "{{sessionCookieName}}={{oldSessionCookie}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/me"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('oldSessionCookie')) {",
+                  "  throw new Error('oldSessionCookie is missing: run the Sign in of this folder first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(401, 'unauthorized');",
+                  "pm.collectionVariables.unset('oldSessionCookie');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "c8ac4335-50ac-5e59-957a-a2036ca226f3"
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["if (certlab.notEnabled('runAccountDeletion')) pm.execution.skipRequest();"]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": []
+}
