@@ -13,9 +13,9 @@ import { createAuthMount } from '../../src/auth/runtime';
 import type { SessionReader } from '../../src/auth/session';
 import type { AuthSettings } from '../../src/auth/settings';
 import type { SocialCredentials } from '../../src/auth/social-providers';
-import { runtimeDatabaseOn } from '../../src/db/runtime-database';
-import { createMemoryTransport, type EmailMessage } from '../../src/email/transport';
-import type { Logger } from '../../src/observability/logger';
+import { runtimeDatabaseOn } from '../../src/infrastructure/db/runtime-database';
+import { createMemoryTransport, type EmailMessage } from '../../src/infrastructure/email/transport';
+import type { Logger } from '../../src/infrastructure/observability/logger';
 import type { TestDatabase } from './test-database';
 
 // Builds the real app with Better Auth on a disposable PostgreSQL, through the same driver and

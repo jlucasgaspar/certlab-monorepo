@@ -14,7 +14,7 @@ import {
   runStageMigration,
   unlockSql,
   type MigrationOptions,
-} from '../src/db/stage-migration';
+} from '../src/infrastructure/db/stage-migration';
 import { committedTags, migrateStage } from './helpers/migrate-stage';
 import {
   catalogFingerprint,

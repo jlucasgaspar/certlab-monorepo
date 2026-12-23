@@ -10,7 +10,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import { createApp } from '../src/app';
-import { errorMessages } from '../src/http/errors';
+import { errorMessages } from '../src/infrastructure/http/errors';
 import { captureLogs } from './helpers/log-capture';
 
 const itemRoute = createRoute({

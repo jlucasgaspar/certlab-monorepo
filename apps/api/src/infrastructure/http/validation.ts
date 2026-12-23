@@ -3,7 +3,7 @@ import type { Hook, OpenAPIHono, RouteConfig } from '@hono/zod-openapi';
 import type { ValidationTargets } from 'hono';
 import type { ZodError } from 'zod';
 
-import type { AppEnv } from '../app';
+import type { AppEnv } from '../../app';
 import { errorResponse } from './errors';
 
 type ValidationTarget = keyof ValidationTargets;

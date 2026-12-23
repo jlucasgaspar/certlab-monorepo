@@ -195,7 +195,7 @@ Decision D5. Better Auth 1.7 issues a reset token for any user it finds by email
 
 The [route rate limits](#policy-decision-d8) apply to steps 1 and 4.
 
-**The email** (`src/email/reset-password.ts`, from the design system email kit approved on 2026-12-21):
+**The email** (`src/infrastructure/email/reset-password.ts`, from the design system email kit approved on 2026-12-21):
 
 - **Language.** From the `Accept-Language` of the request in step 1: the supported language of the highest quality, the first one on a tie, where any Portuguese range (`pt`, `pt-PT`) gives `pt-BR`; `en` with no header, no supported language or a wildcard that outranks them, so `en,pt-BR;q=0.5` gives `en`. The HTTP responses stay those of Better Auth. Subjects: `Redefina sua senha da CertLab` and `Reset your CertLab password`.
 - **Parts.** HTML and plain text. The button and the fallback link carry the same link. Both parts state the 1-hour validity and the single use, that every session ends after the change, and what to do without a request.
@@ -214,7 +214,7 @@ Decision D3 (LAB-74). A password account proves that it owns its email before it
 6. **Resend.** `POST /auth/send-verification-email` with `{ email, callbackURL? }` sends a new link to a pending account. It answers `200 { status: true }` for any address, with or without a session cookie, after at least 500 ms, and sends nothing to an unknown or confirmed one. The limit is 3 per IP in 15 minutes ([Policy](#policy-decision-d8)); above it, `429 rate_limited` with `Retry-After`.
 7. **Failures.** A failed send at sign-up or at a resend keeps the account pending and the answer unchanged, and only the error types are logged; a later resend recovers it. The link and the token never appear in logs, CI output or tickets. In stage, SES stays in the sandbox, so links reach only verified test recipients ([Email transport](#email-transport-decision-d7)).
 
-**The email** (`src/email/verify-email.ts`, from `verify-email.json` of the design system email kit): the layout, the language rule and the fonts of the [reset email](#password-reset). Subjects: `Confirme seu e-mail na CertLab` and `Confirm your CertLab email`. Both parts state the 1-hour validity, the single use and that the person signs in afterwards.
+**The email** (`src/infrastructure/email/verify-email.ts`, from `verify-email.json` of the design system email kit): the layout, the language rule and the fonts of the [reset email](#password-reset). Subjects: `Confirme seu e-mail na CertLab` and `Confirm your CertLab email`. Both parts state the 1-hour validity, the single use and that the person signs in afterwards.
 
 **Tests.** `test/email-verification.database.test.ts` runs the flow on PostgreSQL with the memory transport; `test/verify-email.test.ts` compares both parts with copies of the approved previews.
 

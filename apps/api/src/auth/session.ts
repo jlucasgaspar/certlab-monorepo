@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 
-import { errorResponse } from '../http/errors';
-import type { RequestLoggingVariables } from '../http/request-logging';
+import { errorResponse } from '../infrastructure/http/errors';
+import type { RequestLoggingVariables } from '../infrastructure/http/request-logging';
 import type { Auth } from './auth';
 
 // The session check of the application routes (docs/auth-contract.md, "Session check"). It reads

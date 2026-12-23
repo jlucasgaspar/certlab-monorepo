@@ -18,8 +18,8 @@ import {
   matchesPath,
   withoutSessionToken,
 } from '../src/auth/routes';
-import { runtimeDatabaseOn } from '../src/db/runtime-database';
-import { createMemoryTransport } from '../src/email/transport';
+import { runtimeDatabaseOn } from '../src/infrastructure/db/runtime-database';
+import { createMemoryTransport } from '../src/infrastructure/email/transport';
 import {
   setsCacheCookie,
   stubSession,

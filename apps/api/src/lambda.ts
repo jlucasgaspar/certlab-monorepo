@@ -10,11 +10,11 @@ import { createApp } from './app';
 import { clientIpHeader, type AuthMount } from './auth/routes';
 import { loadAuth, type SecretReader } from './auth/runtime';
 import type { Environment } from './auth/settings';
-import { ssmSecretReader } from './aws/parameters';
-import { createSesTransport, readEmailSender } from './email/ses';
-import type { EmailTransport } from './email/transport';
-import { safePlatformId, type PlatformIds } from './http/request-logging';
-import { createLogger, type Logger } from './observability/logger';
+import { ssmSecretReader } from './infrastructure/aws/parameters';
+import { createSesTransport, readEmailSender } from './infrastructure/email/ses';
+import type { EmailTransport } from './infrastructure/email/transport';
+import { safePlatformId, type PlatformIds } from './infrastructure/http/request-logging';
+import { createLogger, type Logger } from './infrastructure/observability/logger';
 
 interface LambdaBindings {
   event?: { requestContext?: { requestId?: unknown } };

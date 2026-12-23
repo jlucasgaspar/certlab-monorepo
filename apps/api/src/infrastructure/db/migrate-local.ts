@@ -11,7 +11,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 
-import { SettingError } from '../auth/settings';
+import { SettingError } from '../../auth/settings';
 import { databaseConnection, isLoopbackHost } from './runtime-database';
 
 async function main() {
@@ -23,7 +23,7 @@ async function main() {
   const pool = new pg.Pool({ ...config, max: 1 });
   try {
     await migrate(drizzle({ client: pool }), {
-      migrationsFolder: join(import.meta.dirname, '..', '..', 'migrations'),
+      migrationsFolder: join(import.meta.dirname, '..', '..', '..', 'migrations'),
     });
     process.stdout.write('Local migrations applied.\n');
   } finally {

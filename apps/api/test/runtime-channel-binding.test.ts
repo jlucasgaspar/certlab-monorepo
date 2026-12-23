@@ -10,9 +10,9 @@ import {
   ChannelBoundClient,
   createRuntimeDatabase,
   databaseConnection,
-} from '../src/db/runtime-database';
+} from '../src/infrastructure/db/runtime-database';
 
-// channel_binding=require on the runtime pool and on the invite command (src/db/runtime-database.ts),
+// channel_binding=require on the runtime pool and on the invite command (src/infrastructure/db/runtime-database.ts),
 // with the rule of the migrator: a connection is used only after a completed SCRAM-SHA-256-PLUS
 // exchange. No database is needed: a stand-in server and a stand-in exchange play the server.
 

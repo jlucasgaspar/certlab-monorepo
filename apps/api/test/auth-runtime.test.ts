@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { loadAuth, type SecretReader } from '../src/auth/runtime';
 import { readAuthEnabled, readAuthSettings, SettingError } from '../src/auth/settings';
-import { ssmSecretReader } from '../src/aws/parameters';
-import { databaseConnection } from '../src/db/runtime-database';
-import { createMemoryTransport } from '../src/email/transport';
+import { ssmSecretReader } from '../src/infrastructure/aws/parameters';
+import { databaseConnection } from '../src/infrastructure/db/runtime-database';
+import { createMemoryTransport } from '../src/infrastructure/email/transport';
 import { startLambda } from '../src/lambda';
 import { httpApiEvent } from './fixtures/http-api-v2-event';
 import { testSecret, trustedOrigin } from './helpers/auth-harness';

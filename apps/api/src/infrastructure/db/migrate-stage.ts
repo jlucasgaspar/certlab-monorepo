@@ -21,7 +21,7 @@ import {
   runStageMigration,
 } from './stage-migration';
 
-const apiRoot = join(import.meta.dirname, '..', '..');
+const apiRoot = join(import.meta.dirname, '..', '..', '..');
 
 const print = (line: string) => process.stdout.write(`${line}\n`);
 
