@@ -18,6 +18,7 @@ certlab/
 │   └── config/       shared TypeScript, ESLint, Prettier and Vitest presets
 ├── infra/            Terraform: state bootstrap, the stage environment and modules
 ├── docs/             design, roadmap, ADRs and contributor guides
+├── postman/          Postman collection and environments of the auth flows
 ├── rules/ commands/ skills/ hooks/ agents/   agent guidance (see AGENTS.md)
 └── scripts/          repository, CI and deploy scripts; their tests in scripts/test/
 ```
