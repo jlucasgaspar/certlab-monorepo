@@ -27,7 +27,7 @@ Use a Linear document linked to the issue or its parent, or a note on the issue 
 
 The Designer hands off the design in the issue: a Paper link, the states to implement and a "Movimento nesta tela" section.
 
-- **Read Paper through MCP.** Start at the "Read me first" artboard on the Foundations page. Read only the components and pages the issue needs: Paper caps MCP calls per day for the whole team.
+- **Read Paper through MCP.** Start at the "Read me first" artboard on the Foundations page. Read only the components and pages the issue needs: Paper caps MCP calls per day for the whole team. These calls also count toward the team's weekly Paper budget that the Designer logs: tell the Designer how many you used.
 - **Follow the component notes.** In each component's code, `Source:` names the design-system file it came from, `Motion:` names its Motion items, and `Paper note:` says what Paper draws differently from the product.
 - **Implement motion from the Motion artboard.** Paper draws animations as key frames; it does not play them. Take the duration, easing and reduced-motion behavior from the Motion item. Add durations and easings to `packages/tokens` instead of hard-coding them.
 - **Ask the Designer** when a state or an animation the screen needs is not in Paper or in the issue.
