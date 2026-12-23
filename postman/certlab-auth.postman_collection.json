@@ -43,7 +43,8 @@
           "    pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
           "    pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
           "  }),",
-          "  // A successful sign-in: the cookie attributes, no token in the body, and the cookie kept for the old-cookie check.",
+          "  // A successful sign-in: the cookie attributes and no token in the body. Returns the session cookie value,",
+          "  // which the request script stores: a variable set here would not reach the next request.",
           "  expectSignedIn: () => {",
           "    certlab.expectStatusAndCode(200);",
           "    const header = certlab.sessionSetCookie();",
@@ -57,7 +58,7 @@
           "      pm.expect(/;\\s*Secure/i.test(header)).to.eql(secureName);",
           "    });",
           "    pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
-          "    if (header) pm.collectionVariables.set('oldSessionCookie', header.split(';')[0].split('=').slice(1).join('='));",
+          "    return header ? header.split(';')[0].split('=').slice(1).join('=') : undefined;",
           "  },",
           "  // An OAuth callback that signs in and returns to the trusted origin.",
           "  expectOAuthSession: () => {",
@@ -68,19 +69,18 @@
           "    });",
           "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
           "  },",
-          "  // Skips the request when a value that a person pastes is missing.",
-          "  requireVariable: (name, hint) => {",
-          "    if (!pm.variables.get(name)) {",
-          "      console.warn(`Skipped: set ${name} in the environment first. ${hint}`);",
-          "      pm.execution.skipRequest();",
-          "    }",
+          "  // True when a value that a person pastes is missing. The request script skips itself: pm.execution here",
+          "  // belongs to the collection script, so skipping from the helper would not stop the request.",
+          "  missing: (name, hint) => {",
+          "    if (pm.variables.get(name)) return false;",
+          "    console.warn(`Skipped: set ${name} first. ${hint}`);",
+          "    return true;",
           "  },",
-          "  // Skips the request when invites are off in the environment.",
-          "  requireInvites: () => {",
-          "    if (pm.environment.get('requireInvite') !== 'true') {",
-          "      console.warn('Skipped: invites are off in this environment.');",
-          "      pm.execution.skipRequest();",
-          "    }",
+          "  // True when the environment flag of an opt-in scenario is not 'true'.",
+          "  notEnabled: (flag) => {",
+          "    if (pm.environment.get(flag) === 'true') return false;",
+          "    console.warn(`Skipped: set ${flag} to true in the environment to run this.`);",
+          "    return true;",
           "  },",
           "};"
         ]
@@ -123,7 +123,8 @@
           "    pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
           "    pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
           "  }),",
-          "  // A successful sign-in: the cookie attributes, no token in the body, and the cookie kept for the old-cookie check.",
+          "  // A successful sign-in: the cookie attributes and no token in the body. Returns the session cookie value,",
+          "  // which the request script stores: a variable set here would not reach the next request.",
           "  expectSignedIn: () => {",
           "    certlab.expectStatusAndCode(200);",
           "    const header = certlab.sessionSetCookie();",
@@ -137,7 +138,7 @@
           "      pm.expect(/;\\s*Secure/i.test(header)).to.eql(secureName);",
           "    });",
           "    pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
-          "    if (header) pm.collectionVariables.set('oldSessionCookie', header.split(';')[0].split('=').slice(1).join('='));",
+          "    return header ? header.split(';')[0].split('=').slice(1).join('=') : undefined;",
           "  },",
           "  // An OAuth callback that signs in and returns to the trusted origin.",
           "  expectOAuthSession: () => {",
@@ -148,19 +149,18 @@
           "    });",
           "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
           "  },",
-          "  // Skips the request when a value that a person pastes is missing.",
-          "  requireVariable: (name, hint) => {",
-          "    if (!pm.variables.get(name)) {",
-          "      console.warn(`Skipped: set ${name} in the environment first. ${hint}`);",
-          "      pm.execution.skipRequest();",
-          "    }",
+          "  // True when a value that a person pastes is missing. The request script skips itself: pm.execution here",
+          "  // belongs to the collection script, so skipping from the helper would not stop the request.",
+          "  missing: (name, hint) => {",
+          "    if (pm.variables.get(name)) return false;",
+          "    console.warn(`Skipped: set ${name} first. ${hint}`);",
+          "    return true;",
           "  },",
-          "  // Skips the request when invites are off in the environment.",
-          "  requireInvites: () => {",
-          "    if (pm.environment.get('requireInvite') !== 'true') {",
-          "      console.warn('Skipped: invites are off in this environment.');",
-          "      pm.execution.skipRequest();",
-          "    }",
+          "  // True when the environment flag of an opt-in scenario is not 'true'.",
+          "  notEnabled: (flag) => {",
+          "    if (pm.environment.get(flag) === 'true') return false;",
+          "    console.warn(`Skipped: set ${flag} to true in the environment to run this.`);",
+          "    return true;",
           "  },",
           "};",
           "",
@@ -364,7 +364,7 @@
     {
       "id": "eb9817d5-8fa1-52d9-a148-3a9294f7a6f8",
       "name": "2. Sign up, before the confirmation",
-      "description": "Uses the email and password of the environment. Rows 6 to 8. In Stage the confirmation email arrives at that address: copy its link into verificationLink and run folder 3. Locally there is no email: confirm the account with the SQL of docs/api.md#run-locally-with-auth and leave verificationLink empty. With invites on (Local by default), put the invite token in inviteToken.",
+      "description": "Uses the email and password of the environment. Rows 6 to 8. In Stage the confirmation email arrives at that address: copy its link into verificationLink and run folder 3. Locally there is no email: confirm the account with the SQL of docs/api.md#run-locally-with-auth and leave verificationLink empty. With invites on (Local by default), put the invite token in inviteToken. Resend the confirmation email runs only with runResend true.",
       "item": [
         {
           "name": "Sign up",
@@ -514,6 +514,56 @@
             "disableCookies": true
           },
           "id": "777903ba-eb06-57dd-93df-41d09229b3d0"
+        },
+        {
+          "name": "Resend the confirmation email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/send-verification-email",
+            "description": "Only when the first confirmation email did not arrive: set runResend to true. Off by default, so the default run checks a single email. A new link goes only to a pending account; the answer is the same for any address.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["if (certlab.notEnabled('runResend')) pm.execution.skipRequest();"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "certlab.expectStatusAndCode(200);",
+                  "pm.test('status true', () => pm.expect(pm.response.json().status).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "id": "d2a25682-e164-5849-ac96-07d98a495061"
         }
       ]
     },
@@ -535,7 +585,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.requireVariable('verificationLink', 'Copy it from the confirmation email.');"
+                  "if (certlab.missing('verificationLink', 'Copy it from the confirmation email.')) pm.execution.skipRequest();"
                 ]
               }
             },
@@ -573,7 +623,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.requireVariable('verificationLink', 'Copy it from the confirmation email.');"
+                  "if (certlab.missing('verificationLink', 'Copy it from the confirmation email.')) pm.execution.skipRequest();"
                 ]
               }
             },
@@ -632,7 +682,10 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": ["certlab.expectSignedIn();"]
+                "exec": [
+                  "const sessionCookie = certlab.expectSignedIn();",
+                  "if (sessionCookie) pm.collectionVariables.set('oldSessionCookie', sessionCookie);"
+                ]
               }
             }
           ],
@@ -744,6 +797,17 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('oldSessionCookie')) {",
+                  "  throw new Error('oldSessionCookie is missing: run the Sign in of this folder first.');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -817,7 +881,9 @@
               "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
-                "exec": ["certlab.requireVariable('resetLink', 'Copy it from the reset email.');"]
+                "exec": [
+                  "if (certlab.missing('resetLink', 'Copy it from the reset email.')) pm.execution.skipRequest();"
+                ]
               }
             },
             {
@@ -870,7 +936,9 @@
               "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
-                "exec": ["certlab.requireVariable('resetToken', 'Open the reset link first.');"]
+                "exec": [
+                  "if (certlab.missing('resetToken', 'Open the reset link first.')) pm.execution.skipRequest();"
+                ]
               }
             },
             {
@@ -919,6 +987,15 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('previousPassword', 'Set the new password first.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -954,6 +1031,15 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (certlab.missing('previousPassword', 'Set the new password first.')) pm.execution.skipRequest();"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -1032,7 +1118,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.requireVariable('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.');"
+                  "if (certlab.missing('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.')) pm.execution.skipRequest();"
                 ]
               }
             },
@@ -1126,7 +1212,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.requireVariable('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.');"
+                  "if (certlab.missing('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.')) pm.execution.skipRequest();"
                 ]
               }
             },
@@ -1179,7 +1265,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.requireVariable('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.');"
+                  "if (certlab.missing('oauthCallbackUrl', 'Copy the blocked callback URL from the browser.')) pm.execution.skipRequest();"
                 ]
               }
             },
@@ -1233,7 +1319,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.requireVariable('oauthEmail', 'The email of the Google or GitHub test account.');"
+                  "if (certlab.missing('oauthEmail', 'The email of the Google or GitHub test account.')) pm.execution.skipRequest();"
                 ]
               }
             },
@@ -1374,7 +1460,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.requireInvites();",
+                  "if (certlab.notEnabled('requireInvite')) pm.execution.skipRequest();",
                   "pm.collectionVariables.set('probeEmail', `probe-${Date.now()}@example.com`);"
                 ]
               }
@@ -1419,7 +1505,7 @@
               "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
-                "exec": ["certlab.requireInvites();"]
+                "exec": ["if (certlab.notEnabled('requireInvite')) pm.execution.skipRequest();"]
               }
             },
             {
@@ -1443,7 +1529,7 @@
     {
       "id": "3734348f-ef96-5e30-95ce-732a49c480bd",
       "name": "8. Rate limit (run on its own)",
-      "description": "Row 13. Not part of the default run. Wait 60 s after the last sign-in from this IP, then run this folder alone: six wrong-password sign-ins in a row.",
+      "description": "Row 13. Skipped unless runRateLimit is true in the environment. Wait 60 s after the last sign-in from this IP, then run this folder alone: six wrong-password sign-ins in a row.",
       "item": [
         {
           "name": "Wrong-password sign-in, six times",
@@ -1504,12 +1590,21 @@
           },
           "id": "1cf0fcf8-10ec-57a4-b041-9ff91003bad6"
         }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["if (certlab.notEnabled('runRateLimit')) pm.execution.skipRequest();"]
+          }
+        }
       ]
     },
     {
       "id": "44679f45-46b9-5817-9201-bde952c32292",
       "name": "9. Delete the account (run on its own)",
-      "description": "Row 17. Not part of the default run. Deletes the account of the environment: use a disposable one.",
+      "description": "Row 17. Skipped unless runAccountDeletion is true in the environment. Deletes the account of the environment: use a disposable one.",
       "item": [
         {
           "name": "Sign in",
@@ -1541,7 +1636,10 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": ["certlab.expectSignedIn();"]
+                "exec": [
+                  "const sessionCookie = certlab.expectSignedIn();",
+                  "if (sessionCookie) pm.collectionVariables.set('oldSessionCookie', sessionCookie);"
+                ]
               }
             }
           ],
@@ -1672,6 +1770,17 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('oldSessionCookie')) {",
+                  "  throw new Error('oldSessionCookie is missing: run the Sign in of this folder first.');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1686,6 +1795,15 @@
             "disableCookies": true
           },
           "id": "c8ac4335-50ac-5e59-957a-a2036ca226f3"
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["if (certlab.notEnabled('runAccountDeletion')) pm.execution.skipRequest();"]
+          }
         }
       ]
     }

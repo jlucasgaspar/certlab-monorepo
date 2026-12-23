@@ -12,11 +12,13 @@ The files hold no credential, cookie or token. Fill the secret variables (`email
 2. **Set** `email` and `password` of a test account. In Stage, use a recipient verified in SES ([stage auth email](stage-auth-email.md)). Locally, issue an invite ([Stage invites](../docs/api.md#stage-invites), with the local database URL) and put the token in `inviteToken`.
 3. **Run folders 1 and 2** in the Runner.
 4. **Confirm the email.**
-   - Stage: copy the link of the confirmation email into `verificationLink`, then run folder 3.
+   - Stage: copy the link of the confirmation email into `verificationLink`, then run folder 3. If the email does not arrive, set `runResend` to `true`, run folder 2's **Resend the confirmation email**, and set it back to `false`.
    - Local: there is no email; run the SQL of [Run locally with auth](../docs/api.md#run-locally-with-auth), step 4, and skip folder 3.
 5. **Run folders 4 and 7.** After the sign-out, `/v1/me` with the old cookie answers 401.
 6. **Stage only, when needed:** folder 5 (reset: paste the reset link into `resetLink` and set `newPassword`) and folder 6 ([Google and GitHub](#google-and-github)).
-7. **On their own:** folder 8 (rate limit; wait 60 s after the last sign-in) and folder 9 (deletes the account of the environment: use a disposable one).
+7. **On their own, one at a time:** folder 8 (rate limit; wait 60 s after the last sign-in) and folder 9 (deletes the account of the environment: use a disposable one). Each one runs only with its flag set to `true` in the environment, `runRateLimit` or `runAccountDeletion`, and skips every request otherwise, so a Runner pass over the whole collection never trips the limit or deletes the account. Select only that folder in the Runner, and set the flag back to `false` after it.
+
+A request that needs a pasted value (`verificationLink`, `resetLink`, `oauthCallbackUrl`) skips itself while it is empty, and the invalid-invite example skips itself unless `requireInvite` is `true`.
 
 Folders 2 and 7 use 3 of the sign-ups and folder 9 the whole account-deletion budget of the [rate limits](../docs/auth-contract.md#rate-limits): running them again before the window ends answers 429.
 

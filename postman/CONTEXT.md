@@ -13,11 +13,11 @@
 | Folder | Rows of the [stage smoke matrix](../commands/stage-auth-rollout.md#verify-the-rollout) | Local |
 | --- | --- | --- |
 | 1. Health, CORS and routes | 1 to 5 | ✓ |
-| 2. Sign up, before the confirmation | 6 to 8 | ✓ |
+| 2. Sign up, before the confirmation | 6 to 8, and the resend of the confirmation (`runResend`) | ✓ |
 | 3. Confirm the email | 9 | — |
 | 4. Session and sign-out | 10 to 12, and 5 after sign-out | ✓ |
 | 5. Password reset | 15 | — |
 | 6. Google and GitHub | 14 and 16 | — |
 | 7. Error examples | Wrong password, untrusted origin, invalid invite (invites on only) | ✓ |
-| 8. Rate limit | 13 | ✓ |
-| 9. Delete the account | 17 | ✓ |
+| 8. Rate limit (`runRateLimit`) | 13 | ✓ |
+| 9. Delete the account (`runAccountDeletion`) | 17 | ✓ |
