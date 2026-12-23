@@ -2,9 +2,9 @@ import type { GenericEndpointContext } from '@better-auth/core';
 import { BASE_ERROR_CODES } from '@better-auth/core/error';
 import { APIError } from 'better-auth/api';
 
-import { renderResetPasswordEmail } from '../email/reset-password';
-import type { EmailTransport } from '../email/transport';
-import { negotiateLanguage } from '../http/language';
+import { renderResetPasswordEmail } from '../infrastructure/email/reset-password';
+import type { EmailTransport } from '../infrastructure/email/transport';
+import { negotiateLanguage } from '../infrastructure/http/language';
 
 // Password reset (docs/auth-contract.md, "Password reset", decision D5). Better Auth 1.7.30 issues
 // a token for any user it finds and, on reset, creates a `credential` account when there is none,

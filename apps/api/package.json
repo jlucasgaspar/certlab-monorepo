@@ -12,10 +12,10 @@
     "package:lambda": "node scripts/package-lambda.mjs",
     "auth:invite": "tsx src/auth/issue-invite.ts",
     "db:check": "drizzle-kit check && node scripts/check-migration-drift.mjs",
-    "db:diagram": "tsx src/db/write-schema-diagram.ts",
+    "db:diagram": "tsx src/infrastructure/db/write-schema-diagram.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "tsx src/db/migrate-local.ts",
-    "db:migrate:stage": "tsx src/db/migrate-stage.ts",
+    "db:migrate:local": "tsx src/infrastructure/db/migrate-local.ts",
+    "db:migrate:stage": "tsx src/infrastructure/db/migrate-stage.ts",
     "lint": "eslint src test",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

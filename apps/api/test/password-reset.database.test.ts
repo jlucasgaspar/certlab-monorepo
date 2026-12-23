@@ -3,8 +3,8 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueInvite } from '../src/auth/invites';
-import { escapeHtml } from '../src/email/layout';
-import { EmailSendError } from '../src/email/transport';
+import { escapeHtml } from '../src/infrastructure/email/layout';
+import { EmailSendError } from '../src/infrastructure/email/transport';
 import {
   call,
   createAuthApp,

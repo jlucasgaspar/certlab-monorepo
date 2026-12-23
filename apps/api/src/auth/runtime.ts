@@ -1,17 +1,12 @@
-import { createRuntimeDatabase, databaseConnection } from '../db/runtime-database';
-import type { EmailTransport } from '../email/transport';
-import { errorTypeOf } from '../http/thrown-values';
-import type { Logger } from '../observability/logger';
+import { createRuntimeDatabase, databaseConnection } from '../infrastructure/db/runtime-database';
+import type { EmailTransport } from '../infrastructure/email/transport';
+import { errorTypeOf } from '../infrastructure/http/thrown-values';
+import type { Logger } from '../infrastructure/observability/logger';
 import { createAuth, type Auth } from './auth';
 import type { AuthMount } from './routes';
 import { getCookies } from 'better-auth/cookies';
 
 import { sessionReader } from './session';
-import {
-  socialProviderConfig,
-  socialProviderIds,
-  type SocialCredentials,
-} from './social-providers';
 import {
   readAuthEnabled,
   readAuthSettings,
@@ -19,6 +14,11 @@ import {
   type AuthSettings,
   type Environment,
 } from './settings';
+import {
+  socialProviderConfig,
+  socialProviderIds,
+  type SocialCredentials,
+} from './social-providers';
 
 // Startup of auth in an entry point. With `AUTH_ENABLED=false` nothing is read: no secret, no
 // database, and `/auth/*` stays unmounted. With `true`, every required setting and secret must be

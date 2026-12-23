@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { negotiateLanguage } from '../src/http/language';
+import { negotiateLanguage } from '../src/infrastructure/http/language';
 
 describe('negotiateLanguage', () => {
   it.each([

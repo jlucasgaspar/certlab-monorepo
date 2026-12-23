@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createLogger } from '../src/observability/logger';
+import { createLogger } from '../src/infrastructure/observability/logger';
 
 describe('createLogger level', () => {
   it.each([

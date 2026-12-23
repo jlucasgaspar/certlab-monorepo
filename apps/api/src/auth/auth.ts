@@ -2,10 +2,10 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { isAPIError } from 'better-auth/api';
 
-import type { RuntimeDatabase } from '../db/runtime-database';
-import { EmailSendError, type EmailTransport } from '../email/transport';
-import { errorTypeOf } from '../http/thrown-values';
-import type { Logger } from '../observability/logger';
+import type { RuntimeDatabase } from '../infrastructure/db/runtime-database';
+import { EmailSendError, type EmailTransport } from '../infrastructure/email/transport';
+import { errorTypeOf } from '../infrastructure/http/thrown-values';
+import type { Logger } from '../infrastructure/observability/logger';
 import { admitUser, admitUserWithoutInvite, stageAdmission } from './admission';
 import { deleteUserVerifications } from './deletion';
 import { verificationEmailSender, verificationTokenExpiresIn } from './email-verification';

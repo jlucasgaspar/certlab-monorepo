@@ -4,9 +4,9 @@ import { appendQueryParams } from '@better-auth/core/utils/url';
 import { APIError } from 'better-auth/api';
 import { verifyJWT } from 'better-auth/crypto';
 
-import { EmailSendError, type EmailTransport } from '../email/transport';
-import { renderVerifyEmail } from '../email/verify-email';
-import { negotiateLanguage } from '../http/language';
+import { EmailSendError, type EmailTransport } from '../infrastructure/email/transport';
+import { renderVerifyEmail } from '../infrastructure/email/verify-email';
+import { negotiateLanguage } from '../infrastructure/http/language';
 
 // Email verification of a password sign-up (docs/auth-contract.md, "Email verification", decision
 // D3 as revised on 2026-12-22, LAB-74).

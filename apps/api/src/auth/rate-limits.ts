@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { BetterAuthRateLimitOptions } from '@better-auth/core';
 
-import type { RuntimeDatabase } from '../db/runtime-database';
+import type { RuntimeDatabase } from '../infrastructure/db/runtime-database';
 import { matchesPath } from './routes';
 
 // The rate limits of `/auth/*` (docs/auth-contract.md, "Rate limits", decision D8). Each rule

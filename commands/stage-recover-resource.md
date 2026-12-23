@@ -26,7 +26,7 @@ gh api --method GET --paginate \
 
 ## Roll back
 
-1. Open a pull request on the current `main` that undoes only the runtime change of the bad merge: the Lambda code (`apps/api/src` and the `packages` it bundles) and its tests. Undo the change, not the whole file. **Keep on `main`:** `apps/api/migrations` and what its checks use (`apps/api/src/auth/schema.ts`, `apps/api/db/roles`, the migration step in `apps/api/src/db`, the migration tests), and `.github/workflows`, `scripts` and `infra`. If undoing needs a change in one of those, fix forward instead.
+1. Open a pull request on the current `main` that undoes only the runtime change of the bad merge: the Lambda code (`apps/api/src` and the `packages` it bundles) and its tests. Undo the change, not the whole file. **Keep on `main`:** `apps/api/migrations` and what its checks use (`apps/api/src/auth/schema.ts`, `apps/api/db/roles`, the migration step in `apps/api/src/infrastructure/db`, the migration tests), and `.github/workflows`, `scripts` and `infra`. If undoing needs a change in one of those, fix forward instead.
 2. Read the whole diff before opening it. `pnpm --filter @certlab/api db:check` and `pnpm test` with the database tests must pass.
 3. After the merge, the push run applies an in-place update of the function. The smoke test must pass, and the job summary shows the live revision.
 

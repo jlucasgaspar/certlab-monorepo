@@ -7,8 +7,8 @@
 // never prints the URL, the email or a text of the server or of the driver.
 // See docs/api.md#stage-invites.
 
-import { createDatabaseClient, databaseConnection } from '../db/runtime-database';
-import { errorTypeOf } from '../http/thrown-values';
+import { createDatabaseClient, databaseConnection } from '../infrastructure/db/runtime-database';
+import { errorTypeOf } from '../infrastructure/http/thrown-values';
 import { InvalidInviteEmailError, issueInvite } from './invites';
 import { SettingError } from './settings';
 
