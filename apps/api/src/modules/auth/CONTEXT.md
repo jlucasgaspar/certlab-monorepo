@@ -10,5 +10,5 @@ The auth module: Better Auth under `/auth/*`, invite admission, the session poli
 | [`services/`](services/CONTEXT.md)       | Use cases that Certlab runs outside a Better Auth endpoint                                       |
 | [`persistence/`](persistence/CONTEXT.md) | The Drizzle schema of the auth tables and the queries written by Certlab                         |
 | [`commands/`](commands/CONTEXT.md)       | Maintainer commands run with `tsx`                                                               |
-| `runtime.ts`                             | Startup: reads settings and secrets, builds Better Auth and what the app mounts                  |
-| `settings.ts`                            | Non-secret settings from the environment                                                         |
+| [`runtime.ts`](runtime.ts)                             | Startup: reads settings and secrets, builds Better Auth and what the app mounts                  |
+| [`settings.ts`](settings.ts)                            | Non-secret settings from the environment                                                         |
