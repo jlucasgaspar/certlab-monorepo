@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "904468a1-a414-55a0-a0e7-70179f2a018f",
     "name": "Certlab auth",
-    "description": "Auth and health flows of the Certlab API (LAB-69). Pick the Local or Stage environment; the requests read baseUrl and origin from it. Default run: folders 1 to 4 and 7, with the confirmation of the email between 2 and 4. Folders 3, 5 and 6 need a real email or provider and run in Stage; 8 and 9 run on their own. See postman/CONTEXT.md in the repository.",
+    "description": "Auth and health flows of the Certlab API (LAB-69). Pick the Local or Stage environment. How to run it: commands/run-auth-collection.md in the repository.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -14,12 +14,10 @@
           "// Shared helpers for every request of this collection (LAB-69).",
           "// Assigned without a declaration, so request scripts at the next level can call it.",
           "certlab = {",
-          "  sessionCookie: () => pm.environment.get('sessionCookieName'),",
-          "  // The Set-Cookie headers of the response, one string each.",
-          "  setCookies: () => pm.response.headers.all()",
-          "    .filter((h) => h.key.toLowerCase() === 'set-cookie').map((h) => h.value),",
           "  // The Set-Cookie header of the session cookie, or undefined.",
-          "  sessionSetCookie: () => certlab.setCookies().find((v) => v.startsWith(certlab.sessionCookie() + '=')),",
+          "  sessionSetCookie: () => pm.response.headers.all()",
+          "    .find((h) => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith(pm.environment.get('sessionCookieName') + '='))",
+          "    ?.value,",
           "  // The code of a Better Auth body ({ code }) or of an application envelope ({ error: { code } }).",
           "  code: () => {",
           "    try {",
@@ -41,10 +39,46 @@
           "    pm.test(`status ${status}`, () => pm.response.to.have.status(status));",
           "    if (code) pm.test(`code ${code}`, () => pm.expect(certlab.code()).to.eql(code));",
           "  },",
+          "  expectCorsAllowed: () => pm.test('the origin is allowed with credentials', () => {",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
+          "  }),",
+          "  // A successful sign-in: the cookie attributes, no token in the body, and the cookie kept for the old-cookie check.",
+          "  expectSignedIn: () => {",
+          "    certlab.expectStatusAndCode(200);",
+          "    const header = certlab.sessionSetCookie();",
+          "    pm.test('the session cookie is HttpOnly, SameSite=Lax and host-only', () => {",
+          "      pm.expect(header, 'session Set-Cookie').to.be.a('string');",
+          "      pm.expect(header).to.match(/;\\s*HttpOnly/i);",
+          "      pm.expect(header).to.match(/;\\s*SameSite=Lax/i);",
+          "      pm.expect(header).to.not.match(/;\\s*Domain=/i);",
+          "      // A __Secure- cookie name requires the Secure attribute; the local cookie has neither.",
+          "      const secureName = pm.environment.get('sessionCookieName').startsWith('__Secure-');",
+          "      pm.expect(/;\\s*Secure/i.test(header)).to.eql(secureName);",
+          "    });",
+          "    pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
+          "    if (header) pm.collectionVariables.set('oldSessionCookie', header.split(';')[0].split('=').slice(1).join('='));",
+          "  },",
+          "  // An OAuth callback that signs in and returns to the trusted origin.",
+          "  expectOAuthSession: () => {",
+          "    certlab.expectStatusAndCode(302);",
+          "    pm.test('returns to the trusted origin without an error', () => {",
+          "      pm.expect(certlab.location()).to.match(new RegExp('^' + pm.environment.get('origin')));",
+          "      pm.expect(certlab.location()).to.not.include('error=');",
+          "    });",
+          "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
+          "  },",
           "  // Skips the request when a value that a person pastes is missing.",
           "  requireVariable: (name, hint) => {",
           "    if (!pm.variables.get(name)) {",
           "      console.warn(`Skipped: set ${name} in the environment first. ${hint}`);",
+          "      pm.execution.skipRequest();",
+          "    }",
+          "  },",
+          "  // Skips the request when invites are off in the environment.",
+          "  requireInvites: () => {",
+          "    if (pm.environment.get('requireInvite') !== 'true') {",
+          "      console.warn('Skipped: invites are off in this environment.');",
           "      pm.execution.skipRequest();",
           "    }",
           "  },",
@@ -60,12 +94,10 @@
           "// Shared helpers for every request of this collection (LAB-69).",
           "// Assigned without a declaration, so request scripts at the next level can call it.",
           "certlab = {",
-          "  sessionCookie: () => pm.environment.get('sessionCookieName'),",
-          "  // The Set-Cookie headers of the response, one string each.",
-          "  setCookies: () => pm.response.headers.all()",
-          "    .filter((h) => h.key.toLowerCase() === 'set-cookie').map((h) => h.value),",
           "  // The Set-Cookie header of the session cookie, or undefined.",
-          "  sessionSetCookie: () => certlab.setCookies().find((v) => v.startsWith(certlab.sessionCookie() + '=')),",
+          "  sessionSetCookie: () => pm.response.headers.all()",
+          "    .find((h) => h.key.toLowerCase() === 'set-cookie' && h.value.startsWith(pm.environment.get('sessionCookieName') + '='))",
+          "    ?.value,",
           "  // The code of a Better Auth body ({ code }) or of an application envelope ({ error: { code } }).",
           "  code: () => {",
           "    try {",
@@ -87,10 +119,46 @@
           "    pm.test(`status ${status}`, () => pm.response.to.have.status(status));",
           "    if (code) pm.test(`code ${code}`, () => pm.expect(certlab.code()).to.eql(code));",
           "  },",
+          "  expectCorsAllowed: () => pm.test('the origin is allowed with credentials', () => {",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
+          "    pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
+          "  }),",
+          "  // A successful sign-in: the cookie attributes, no token in the body, and the cookie kept for the old-cookie check.",
+          "  expectSignedIn: () => {",
+          "    certlab.expectStatusAndCode(200);",
+          "    const header = certlab.sessionSetCookie();",
+          "    pm.test('the session cookie is HttpOnly, SameSite=Lax and host-only', () => {",
+          "      pm.expect(header, 'session Set-Cookie').to.be.a('string');",
+          "      pm.expect(header).to.match(/;\\s*HttpOnly/i);",
+          "      pm.expect(header).to.match(/;\\s*SameSite=Lax/i);",
+          "      pm.expect(header).to.not.match(/;\\s*Domain=/i);",
+          "      // A __Secure- cookie name requires the Secure attribute; the local cookie has neither.",
+          "      const secureName = pm.environment.get('sessionCookieName').startsWith('__Secure-');",
+          "      pm.expect(/;\\s*Secure/i.test(header)).to.eql(secureName);",
+          "    });",
+          "    pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
+          "    if (header) pm.collectionVariables.set('oldSessionCookie', header.split(';')[0].split('=').slice(1).join('='));",
+          "  },",
+          "  // An OAuth callback that signs in and returns to the trusted origin.",
+          "  expectOAuthSession: () => {",
+          "    certlab.expectStatusAndCode(302);",
+          "    pm.test('returns to the trusted origin without an error', () => {",
+          "      pm.expect(certlab.location()).to.match(new RegExp('^' + pm.environment.get('origin')));",
+          "      pm.expect(certlab.location()).to.not.include('error=');",
+          "    });",
+          "    pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
+          "  },",
           "  // Skips the request when a value that a person pastes is missing.",
           "  requireVariable: (name, hint) => {",
           "    if (!pm.variables.get(name)) {",
           "      console.warn(`Skipped: set ${name} in the environment first. ${hint}`);",
+          "      pm.execution.skipRequest();",
+          "    }",
+          "  },",
+          "  // Skips the request when invites are off in the environment.",
+          "  requireInvites: () => {",
+          "    if (pm.environment.get('requireInvite') !== 'true') {",
+          "      console.warn('Skipped: invites are off in this environment.');",
           "      pm.execution.skipRequest();",
           "    }",
           "  },",
@@ -109,13 +177,11 @@
       "description": "No account needed. Smoke matrix rows 1 to 5 of commands/stage-auth-rollout.md.",
       "item": [
         {
-          "id": "f3f01cfa-5ac7-5950-bbee-a902cf34477b",
           "name": "Health",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/health",
-            "description": ""
+            "url": "{{baseUrl}}/health"
           },
           "event": [
             {
@@ -128,10 +194,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "cc4a19c2-9988-5e90-9d9a-31301e0fa4ef"
         },
         {
-          "id": "5729c57d-1ff1-5e2c-bda1-3d368ff66cc9",
           "name": "Preflight sign-in, trusted origin",
           "request": {
             "method": "OPTIONS",
@@ -149,27 +215,20 @@
                 "value": "content-type"
               }
             ],
-            "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": ""
+            "url": "{{baseUrl}}/auth/sign-in/email"
           },
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "certlab.expectStatusAndCode(204);",
-                  "pm.test('the origin is allowed with credentials', () => {",
-                  "  pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
-                  "  pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
-                  "});"
-                ]
+                "exec": ["certlab.expectStatusAndCode(204);", "certlab.expectCorsAllowed();"]
               }
             }
-          ]
+          ],
+          "id": "b2e9a249-3b0e-5237-8025-32eea1af5409"
         },
         {
-          "id": "2c930b8d-944c-501f-b971-ca67dd1eee48",
           "name": "Preflight /v1/me, trusted origin",
           "request": {
             "method": "OPTIONS",
@@ -183,27 +242,20 @@
                 "value": "GET"
               }
             ],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "certlab.expectStatusAndCode(204);",
-                  "pm.test('the origin is allowed with credentials', () => {",
-                  "  pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.environment.get('origin'));",
-                  "  pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
-                  "});"
-                ]
+                "exec": ["certlab.expectStatusAndCode(204);", "certlab.expectCorsAllowed();"]
               }
             }
-          ]
+          ],
+          "id": "eddf4eb5-dc00-5d12-badb-4c1fa3ec6dd5"
         },
         {
-          "id": "2e58daa9-7595-55d1-b1ab-111a4878b31a",
           "name": "Preflight /v1/me, untrusted origin",
           "request": {
             "method": "OPTIONS",
@@ -217,8 +269,7 @@
                 "value": "GET"
               }
             ],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -232,10 +283,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "3cd24fe4-8e22-5fd2-a338-470fd4cd5e86"
         },
         {
-          "id": "b49a57a3-e61f-584e-931e-35fb3b026885",
           "name": "Unknown auth route",
           "request": {
             "method": "GET",
@@ -245,8 +296,7 @@
                 "value": "{{origin}}"
               }
             ],
-            "url": "{{baseUrl}}/auth/not-a-route",
-            "description": ""
+            "url": "{{baseUrl}}/auth/not-a-route"
           },
           "event": [
             {
@@ -259,16 +309,15 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "3150ac81-8d96-57e5-98c0-e59292e52d8e"
         },
         {
-          "id": "24406624-c434-5ef7-a918-0a377e9a5b2c",
           "name": "/v1/me without a cookie",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -281,10 +330,10 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "8513938f-1f4a-55f4-bbe0-2680af723866"
         },
         {
-          "id": "959e67ee-cb4b-5b7b-81a1-ad611d8fbfac",
           "name": "/v1/me with an invalid cookie",
           "request": {
             "method": "GET",
@@ -294,8 +343,7 @@
                 "value": "{{sessionCookieName}}=not-a-session"
               }
             ],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -308,7 +356,8 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "3473ec0e-31f9-5212-a0e0-4718c4dc2ee0"
         }
       ]
     },
@@ -318,7 +367,6 @@
       "description": "Uses the email and password of the environment. Rows 6 to 8. In Stage the confirmation email arrives at that address: copy its link into verificationLink and run folder 3. Locally there is no email: confirm the account with the SQL of docs/api.md#run-locally-with-auth and leave verificationLink empty. With invites on (Local by default), put the invite token in inviteToken.",
       "item": [
         {
-          "id": "458f4c2d-4a3b-5474-8759-6e399d6bdc4e",
           "name": "Sign up",
           "request": {
             "method": "POST",
@@ -337,7 +385,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-up/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"name\": \"Certlab test\"\n}",
@@ -360,10 +407,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "29193a85-570c-56c7-a2ed-5b7e3f86c5a3"
         },
         {
-          "id": "86c7beb6-b0e4-5046-8a27-b5b6c8f215fb",
           "name": "Sign up again with the same email",
           "request": {
             "method": "POST",
@@ -405,10 +452,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "5c546a48-92d6-5da0-afd0-7cd789bae5ba"
         },
         {
-          "id": "f31cea62-fa88-572c-88b2-b7e7b8db2de9",
           "name": "Sign in before the confirmation",
           "request": {
             "method": "POST",
@@ -423,7 +470,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
@@ -445,16 +491,15 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "f01ba773-bd42-5c2d-88af-8f03b75699ba"
         },
         {
-          "id": "cef48a01-9628-53d2-9b53-dd4ea5dcee20",
           "name": "/v1/me before the confirmation",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -467,7 +512,8 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "777903ba-eb06-57dd-93df-41d09229b3d0"
         }
       ]
     },
@@ -477,13 +523,11 @@
       "description": "Row 9. Paste the link of the confirmation email into verificationLink first. Locally there is no email: skip this folder and confirm the account with the SQL of docs/api.md#run-locally-with-auth.",
       "item": [
         {
-          "id": "a2741f56-7d45-5500-b780-97f7ade7d808",
           "name": "Open the confirmation link",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{verificationLink}}",
-            "description": ""
+            "url": "{{verificationLink}}"
           },
           "event": [
             {
@@ -513,16 +557,15 @@
           "protocolProfileBehavior": {
             "followRedirects": false,
             "disableCookies": true
-          }
+          },
+          "id": "33c87f81-7efa-55e2-88a8-424aa2425600"
         },
         {
-          "id": "fb19654a-0431-5118-afd0-f9370c5b74c9",
           "name": "Open the confirmation link again",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{verificationLink}}",
-            "description": ""
+            "url": "{{verificationLink}}"
           },
           "event": [
             {
@@ -549,7 +592,8 @@
           "protocolProfileBehavior": {
             "followRedirects": false,
             "disableCookies": true
-          }
+          },
+          "id": "151f7382-e898-57c4-9de0-1e6d66e79fc1"
         }
       ]
     },
@@ -559,7 +603,6 @@
       "description": "Rows 10 to 12. Runs in Local and Stage once the email is confirmed.",
       "item": [
         {
-          "id": "589cabf7-2910-5703-a898-e1671e26ba10",
           "name": "Sign in",
           "request": {
             "method": "POST",
@@ -574,7 +617,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
@@ -590,28 +632,13 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "certlab.expectStatusAndCode(200);",
-                  "pm.test('the session cookie is HttpOnly, SameSite=Lax and host-only', () => {",
-                  "  const header = certlab.sessionSetCookie();",
-                  "  pm.expect(header, 'session Set-Cookie').to.be.a('string');",
-                  "  pm.expect(header).to.match(/;\\s*HttpOnly/i);",
-                  "  pm.expect(header).to.match(/;\\s*SameSite=Lax/i);",
-                  "  pm.expect(header).to.not.match(/;\\s*Domain=/i);",
-                  "  const secure = /;\\s*Secure/i.test(header);",
-                  "  pm.expect(secure).to.eql(pm.environment.get('secureCookies') === 'true');",
-                  "});",
-                  "pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
-                  "",
-                  "const header = certlab.sessionSetCookie();",
-                  "if (header) pm.collectionVariables.set('oldSessionCookie', header.split(';')[0].split('=').slice(1).join('='));"
-                ]
+                "exec": ["certlab.expectSignedIn();"]
               }
             }
-          ]
+          ],
+          "id": "cbdd672d-d7f2-5732-9c82-d17de9a7d57a"
         },
         {
-          "id": "df331435-6baf-5f84-8df5-d5187994bd23",
           "name": "Get the session",
           "request": {
             "method": "GET",
@@ -621,8 +648,7 @@
                 "value": "{{origin}}"
               }
             ],
-            "url": "{{baseUrl}}/auth/get-session",
-            "description": ""
+            "url": "{{baseUrl}}/auth/get-session"
           },
           "event": [
             {
@@ -641,16 +667,15 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "8c678eda-b4ab-514b-beb8-5fe728100ede"
         },
         {
-          "id": "075b8c4b-8cd5-5e48-81d9-97c580b54413",
           "name": "/v1/me with the session",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -663,10 +688,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "7755814c-9e7b-55cd-99a6-bdf9a13c774f"
         },
         {
-          "id": "f7562b6b-c6da-5d94-9ae5-f99781ae6357",
           "name": "Sign out",
           "request": {
             "method": "POST",
@@ -681,7 +706,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-out",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -703,10 +727,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "ea5559cc-b2fa-5550-a8b7-58ccd376ab2f"
         },
         {
-          "id": "2ab3ce12-6283-58d7-804d-8023bda72c8e",
           "name": "/v1/me with the old cookie",
           "request": {
             "method": "GET",
@@ -716,8 +740,7 @@
                 "value": "{{sessionCookieName}}={{oldSessionCookie}}"
               }
             ],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -733,7 +756,8 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "4b65cbda-dc95-5bb8-9fd4-1487e75354a5"
         }
       ]
     },
@@ -743,7 +767,6 @@
       "description": "Row 15. Needs a real email, so it runs in Stage. Wait 60 s after the last sign-in burst. After the request, paste the link of the reset email into resetLink and set newPassword. On success the environment password becomes newPassword.",
       "item": [
         {
-          "id": "5e865294-0fcf-5456-a1dc-0496fecde8e5",
           "name": "Request a reset",
           "request": {
             "method": "POST",
@@ -758,7 +781,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/request-password-reset",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\"\n}",
@@ -780,16 +802,15 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "19f4806c-0ae3-53d3-87be-ad98de82809f"
         },
         {
-          "id": "86313213-da2b-5e96-8b46-a12dad0440cd",
           "name": "Open the reset link",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{resetLink}}",
-            "description": ""
+            "url": "{{resetLink}}"
           },
           "event": [
             {
@@ -816,10 +837,10 @@
           "protocolProfileBehavior": {
             "followRedirects": false,
             "disableCookies": true
-          }
+          },
+          "id": "a2742ad7-ff9f-50bd-977e-eb7aaa1734f3"
         },
         {
-          "id": "1d1a6e8a-eb71-51f1-ae81-8e47ea8332f5",
           "name": "Set the new password",
           "request": {
             "method": "POST",
@@ -834,7 +855,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/reset-password",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"newPassword\": \"{{newPassword}}\",\n  \"token\": \"{{resetToken}}\"\n}",
@@ -869,10 +889,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "7ebb62fc-61eb-53a9-b627-ce81555ebfd5"
         },
         {
-          "id": "60dce517-cbca-580d-bf9e-04f37df9feb5",
           "name": "Sign in with the new password",
           "request": {
             "method": "POST",
@@ -887,7 +907,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
@@ -906,10 +925,10 @@
                 "exec": ["certlab.expectStatusAndCode(200);"]
               }
             }
-          ]
+          ],
+          "id": "443b15a2-afa3-5d3e-8f3f-02362ec389d6"
         },
         {
-          "id": "e360d09e-3ef7-5aa3-8165-115e0702a3d3",
           "name": "Sign in with the old password",
           "request": {
             "method": "POST",
@@ -924,7 +943,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{previousPassword}}\"\n}",
@@ -949,7 +967,8 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "00b36604-d03e-5f59-9702-00720f79948c"
         }
       ]
     },
@@ -959,7 +978,6 @@
       "description": "Row 14 and 16. Each provider: run its start, open oauthUrl in Chrome with DevTools request blocking on api.stage.certlab.app/auth/callback/*, sign in, copy the blocked callback URL into oauthCallbackUrl, then run its callback. Postman keeps the OAuth state cookie of the start.",
       "item": [
         {
-          "id": "15bf1aa0-b7b6-557f-85b1-14d13cf553fb",
           "name": "Google: start",
           "request": {
             "method": "POST",
@@ -974,7 +992,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/social",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"provider\": \"google\",\n  \"callbackURL\": \"{{origin}}/\"\n}",
@@ -999,16 +1016,15 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "dccb3032-01c2-5f1a-a257-5f818ed2adc9"
         },
         {
-          "id": "58421787-e8fe-5ba2-b988-bdbf7d53cff4",
           "name": "Google: callback, new account",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{oauthCallbackUrl}}",
-            "description": ""
+            "url": "{{oauthCallbackUrl}}"
           },
           "event": [
             {
@@ -1025,12 +1041,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.expectStatusAndCode(302);",
-                  "pm.test('returns to the trusted origin without an error', () => {",
-                  "  pm.expect(certlab.location()).to.match(new RegExp('^' + pm.environment.get('origin')));",
-                  "  pm.expect(certlab.location()).to.not.include('error=');",
-                  "});",
-                  "pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
+                  "certlab.expectOAuthSession();",
                   "pm.environment.unset('oauthCallbackUrl');",
                   "pm.environment.unset('oauthUrl');"
                 ]
@@ -1039,16 +1050,15 @@
           ],
           "protocolProfileBehavior": {
             "followRedirects": false
-          }
+          },
+          "id": "c4528e3a-0ba3-5f14-84fb-1a8a7ed67f0e"
         },
         {
-          "id": "f8f44f7c-880d-5c73-85a7-f5f4bde77b73",
           "name": "Google: /v1/me",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -1058,10 +1068,10 @@
                 "exec": ["certlab.expectStatusAndCode(200);"]
               }
             }
-          ]
+          ],
+          "id": "1a582e0c-2edc-5159-a53c-462c5e2d5a32"
         },
         {
-          "id": "6a56c9df-21dc-5096-970c-d9ce3f1ca11e",
           "name": "GitHub: start",
           "request": {
             "method": "POST",
@@ -1076,7 +1086,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/social",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"provider\": \"github\",\n  \"callbackURL\": \"{{origin}}/\"\n}",
@@ -1101,16 +1110,15 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "3ea05262-b5c0-5c37-a6f7-b11769c9d90e"
         },
         {
-          "id": "4a6677e7-d447-5932-bdd7-6a33f682b526",
           "name": "GitHub: callback, new account",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{oauthCallbackUrl}}",
-            "description": ""
+            "url": "{{oauthCallbackUrl}}"
           },
           "event": [
             {
@@ -1127,12 +1135,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "certlab.expectStatusAndCode(302);",
-                  "pm.test('returns to the trusted origin without an error', () => {",
-                  "  pm.expect(certlab.location()).to.match(new RegExp('^' + pm.environment.get('origin')));",
-                  "  pm.expect(certlab.location()).to.not.include('error=');",
-                  "});",
-                  "pm.test('a session cookie is set', () => pm.expect(certlab.sessionSetCookie()).to.be.a('string'));",
+                  "certlab.expectOAuthSession();",
                   "pm.environment.unset('oauthCallbackUrl');",
                   "pm.environment.unset('oauthUrl');"
                 ]
@@ -1141,16 +1144,15 @@
           ],
           "protocolProfileBehavior": {
             "followRedirects": false
-          }
+          },
+          "id": "affdd9de-46aa-580e-b4d5-6beb478b3bfa"
         },
         {
-          "id": "1b2ea2e4-78e1-58ab-bf1b-fefa8130f8f7",
           "name": "GitHub: /v1/me",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -1160,10 +1162,10 @@
                 "exec": ["certlab.expectStatusAndCode(200);"]
               }
             }
-          ]
+          ],
+          "id": "8817667f-5ccb-5214-8b59-a673d6295612"
         },
         {
-          "id": "a653c42a-7366-57b6-a6e9-41335736f6e9",
           "name": "Callback, email of an existing account",
           "request": {
             "method": "GET",
@@ -1196,10 +1198,10 @@
           ],
           "protocolProfileBehavior": {
             "followRedirects": false
-          }
+          },
+          "id": "12930600-71d5-54e2-8a9d-64c2ecb84c25"
         },
         {
-          "id": "9a835a90-9674-5802-b8f5-fd676cabe8eb",
           "name": "Reset request for an OAuth-only account",
           "request": {
             "method": "POST",
@@ -1245,17 +1247,17 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "fe6851e9-f747-5000-a283-76530e450494"
         }
       ]
     },
     {
       "id": "cabaa80f-8c59-5025-96f2-db17383b7c86",
       "name": "7. Error examples",
-      "description": "Wrong password, untrusted origin, no session and, with invites on, an invalid invite.",
+      "description": "Wrong password, untrusted origin and, with invites on, an invalid invite.",
       "item": [
         {
-          "id": "6819ea5f-1d78-5149-9502-45174ef7201a",
           "name": "Sign in with a wrong password",
           "request": {
             "method": "POST",
@@ -1270,7 +1272,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"wrong-password-0\"\n}",
@@ -1292,10 +1293,10 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "2e86f623-7621-567b-8337-f30989c4f5fa"
         },
         {
-          "id": "c21fdea6-7d4b-5e06-938b-a3829767a1c4",
           "name": "Sign in from an untrusted origin",
           "request": {
             "method": "POST",
@@ -1310,7 +1311,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
@@ -1335,32 +1335,10 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
-        },
-        {
-          "id": "050583f7-ae38-511d-a8a6-7ea5911e2969",
-          "name": "/v1/me without a session",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
           },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["certlab.expectStatusAndCode(401, 'unauthorized');"]
-              }
-            }
-          ],
-          "protocolProfileBehavior": {
-            "disableCookies": true
-          }
+          "id": "74d6befc-6900-5db3-9729-1d603d1361e6"
         },
         {
-          "id": "f0881817-c27c-520f-bbbb-b0b0d84052f1",
           "name": "Sign up with an invalid invite",
           "request": {
             "method": "POST",
@@ -1396,10 +1374,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.environment.get('requireInvite') !== 'true') {",
-                  "  console.warn('Skipped: invites are off in this environment.');",
-                  "  pm.execution.skipRequest();",
-                  "}",
+                  "certlab.requireInvites();",
                   "pm.collectionVariables.set('probeEmail', `probe-${Date.now()}@example.com`);"
                 ]
               }
@@ -1411,10 +1386,10 @@
                 "exec": ["certlab.expectStatusAndCode(200);", "certlab.expectNoSession();"]
               }
             }
-          ]
+          ],
+          "id": "782b24d4-f8ed-5e42-8313-0e0de32f9f16"
         },
         {
-          "id": "ff3910fc-7268-5f20-9b91-574b1d11d5d2",
           "name": "Sign in after the invalid invite",
           "request": {
             "method": "POST",
@@ -1429,7 +1404,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{probeEmail}}\",\n  \"password\": \"probe-password-123\"\n}",
@@ -1445,9 +1419,7 @@
               "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "if (pm.environment.get('requireInvite') !== 'true') pm.execution.skipRequest();"
-                ]
+                "exec": ["certlab.requireInvites();"]
               }
             },
             {
@@ -1463,7 +1435,8 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "baac89a3-1619-5bb1-983f-e5da189a30c4"
         }
       ]
     },
@@ -1473,7 +1446,6 @@
       "description": "Row 13. Not part of the default run. Wait 60 s after the last sign-in from this IP, then run this folder alone: six wrong-password sign-ins in a row.",
       "item": [
         {
-          "id": "e336b2b9-4312-5480-8cfc-44a655490821",
           "name": "Wrong-password sign-in, six times",
           "request": {
             "method": "POST",
@@ -1488,7 +1460,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"wrong-password-{{rateAttempt}}\"\n}",
@@ -1530,7 +1501,8 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "1cf0fcf8-10ec-57a4-b041-9ff91003bad6"
         }
       ]
     },
@@ -1540,7 +1512,6 @@
       "description": "Row 17. Not part of the default run. Deletes the account of the environment: use a disposable one.",
       "item": [
         {
-          "id": "589cabf7-2910-5703-a898-e1671e26ba10",
           "name": "Sign in",
           "request": {
             "method": "POST",
@@ -1555,7 +1526,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/sign-in/email",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
@@ -1571,28 +1541,13 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": [
-                  "certlab.expectStatusAndCode(200);",
-                  "pm.test('the session cookie is HttpOnly, SameSite=Lax and host-only', () => {",
-                  "  const header = certlab.sessionSetCookie();",
-                  "  pm.expect(header, 'session Set-Cookie').to.be.a('string');",
-                  "  pm.expect(header).to.match(/;\\s*HttpOnly/i);",
-                  "  pm.expect(header).to.match(/;\\s*SameSite=Lax/i);",
-                  "  pm.expect(header).to.not.match(/;\\s*Domain=/i);",
-                  "  const secure = /;\\s*Secure/i.test(header);",
-                  "  pm.expect(secure).to.eql(pm.environment.get('secureCookies') === 'true');",
-                  "});",
-                  "pm.test('no token in the body', () => pm.expect(pm.response.json()).to.not.have.property('token'));",
-                  "",
-                  "const header = certlab.sessionSetCookie();",
-                  "if (header) pm.collectionVariables.set('oldSessionCookie', header.split(';')[0].split('=').slice(1).join('='));"
-                ]
+                "exec": ["certlab.expectSignedIn();"]
               }
             }
-          ]
+          ],
+          "id": "4d037d64-75c6-5a94-9093-fd63b92fbc9d"
         },
         {
-          "id": "dd7d1a8f-0fc9-5876-894d-6a015a8a93fd",
           "name": "Delete without confirmation",
           "request": {
             "method": "POST",
@@ -1607,7 +1562,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/delete-user",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -1626,10 +1580,10 @@
                 "exec": ["certlab.expectStatusAndCode(400, 'DELETE_CONFIRMATION_REQUIRED');"]
               }
             }
-          ]
+          ],
+          "id": "b40f8756-2387-5826-adad-ea93ce4ad364"
         },
         {
-          "id": "901c4635-85d8-561e-b4e5-8b4ac566d51f",
           "name": "Delete without the password",
           "request": {
             "method": "POST",
@@ -1644,7 +1598,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/delete-user",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"confirm\": true\n}",
@@ -1663,10 +1616,10 @@
                 "exec": ["certlab.expectStatusAndCode(400, 'PASSWORD_REQUIRED');"]
               }
             }
-          ]
+          ],
+          "id": "58b16a13-bdab-5f2c-bcd5-8c1af8cb0965"
         },
         {
-          "id": "b479eed0-f1c1-5c01-8bbd-d642e92c8c4c",
           "name": "Delete with confirmation and password",
           "request": {
             "method": "POST",
@@ -1681,7 +1634,6 @@
               }
             ],
             "url": "{{baseUrl}}/auth/delete-user",
-            "description": "",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"confirm\": true,\n  \"password\": \"{{password}}\"\n}",
@@ -1703,10 +1655,10 @@
                 ]
               }
             }
-          ]
+          ],
+          "id": "b821350b-0750-5697-98b5-65c7b5dae815"
         },
         {
-          "id": "2ab3ce12-6283-58d7-804d-8023bda72c8e",
           "name": "/v1/me with the old cookie",
           "request": {
             "method": "GET",
@@ -1716,8 +1668,7 @@
                 "value": "{{sessionCookieName}}={{oldSessionCookie}}"
               }
             ],
-            "url": "{{baseUrl}}/v1/me",
-            "description": ""
+            "url": "{{baseUrl}}/v1/me"
           },
           "event": [
             {
@@ -1733,7 +1684,8 @@
           ],
           "protocolProfileBehavior": {
             "disableCookies": true
-          }
+          },
+          "id": "c8ac4335-50ac-5e59-957a-a2036ca226f3"
         }
       ]
     }
