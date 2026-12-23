@@ -19,18 +19,27 @@ Work in the UI/UX folder that your local instructions name, starting at its `REA
 | Screens and prototypes | Claude Design, until the screens move to Paper | Claude Design |
 | Old mock | None: `mobile-mock-backup/` is read-only | None |
 
-Every Paper call counts toward a weekly budget that the folder's `README.md` sets. Check the balance before a batch of work.
+Every Paper call counts toward a weekly budget that the folder's `README.md` sets, and Paper also caps MCP calls per day. Check the balance before a batch of work.
+
+Write Paper so that an agent reading it through MCP needs nothing else. The folder's `README.md` has the conventions:
+
+- a "Read me first" artboard;
+- a "Motion" artboard with one numbered item per animation;
+- `Source:`, `Motion:` and `Paper note:` lines in each component's code.
+
+Paper does not play animation, so every animation is documented there: key frames, duration, easing and reduced-motion behavior.
 
 ## Steps
 
 1. **Confirm the question.** Read the issue: the outcome, the audience and the design decision that needs validation.
 2. **Design the states.** Start from the Paper Design System. Cover the main path and the relevant states, such as loading, empty and error. Include accessibility, navigation and behavior on the affected screen sizes.
 3. **Prototype and show it.** Work in a private artifact of the feature in Claude Design. Show the prototype to the maintainer before handing it off.
-4. **Publish Design System changes.** When the work changes a token, a component or a guideline, prepare it in `design-system/`, show it to the maintainer, then publish it to Paper in one batch.
+4. **Publish Design System changes.** When the work changes a token, a component, a guideline or an animation, prepare it in `design-system/` and show it to the maintainer. After the maintainer approves, publish it to Paper in one batch, with its Motion items.
 5. **Hand off to Dev:**
    - the Paper link for the components and tokens;
    - the prototype link for the screens;
-   - the states to implement.
+   - the states to implement;
+   - a "Movimento nesta tela" section: each animation on the screen with its Motion item number, trigger, duration and easing.
 
    Link them to the design and implementation issues as your access allows.
 
