@@ -231,8 +231,17 @@ Add an index only with the query it serves, in the schema comment and in this ta
 1. Edit `src/auth/schema.ts`.
 2. Run `pnpm --filter @certlab/api db:generate` and commit the new file under `migrations/` with the schema change. Never edit a migration that is already on `main`.
 3. `pnpm --filter @certlab/api db:check` fails while the schema has a change that no migration holds. It runs `drizzle-kit check` and generates into a temporary copy of `migrations/`; it never connects to a database. It compares the schema with the snapshots in `migrations/meta/`, not with the SQL; `test/migration-sql.database.test.ts` checks the SQL (see [Database tests](#database-tests)). The `Test` job of CI runs both.
+4. Run `pnpm --filter @certlab/api db:diagram` and commit the updated [auth-schema-diagram.md](auth-schema-diagram.md) ([Schema diagram](#schema-diagram)).
 
 Migrations hold only statements that run inside a transaction, because the drizzle-orm migrator applies all pending ones in a single transaction and records them in `drizzle.__drizzle_migrations`. Each new migration needs a `when` newer than every migration on `main`, which `db:generate` on an up-to-date branch gives: the migration step of stage fails on a repeated or older timestamp, because the migrator would skip it. Only the `Stage Terraform` workflow migrates stage, with `db:migrate:stage` (`src/db/migrate-stage.ts`); see [Migrations](stage-api-deploy.md#migrations).
+
+### Schema diagram
+
+[auth-schema-diagram.md](auth-schema-diagram.md) is a Mermaid entity-relationship diagram of the auth tables: columns with their SQL type and nullability, primary (`PK`), unique (`UK`) and foreign (`FK`) keys, and one relationship per foreign key with its `ON DELETE` rule. GitHub renders the Mermaid block; no other tool or service is needed.
+
+- **Generate:** `pnpm --filter @certlab/api db:diagram`. It imports `src/auth/schema.ts` and writes the page with `src/db/schema-diagram.ts`; it needs no database, `DATABASE_URL` or credential. The same schema always gives the same text.
+- **Keep it current:** `test/schema-diagram.test.ts` (part of `pnpm test`) fails while the committed page differs from a new generation.
+- **Review against the migration:** the page is generated from `src/auth/schema.ts`. `db:check` compares that schema only with the snapshots in `migrations/meta/`, not with the SQL. `test/migration-sql.database.test.ts` compares the catalog built from all of `migrations/` with the catalog built from the schema; it runs only when `CERTLAB_TEST_DATABASE_URL` is set (always in CI). Indexes and CHECK constraints are not drawn; they are listed above.
 
 ### Database tests
 
