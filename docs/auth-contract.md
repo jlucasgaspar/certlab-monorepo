@@ -63,7 +63,7 @@ The Better Auth handler is mounted under `/auth/*`, with `basePath: '/auth'`. Li
 
 ### Session check
 
-Application routes that need a user run a session check before the handler (`requireSession` in `apps/api/src/auth/session.ts`):
+Application routes that need a user run a session check before the handler (`requireSession` in `apps/api/src/modules/auth/http/require-session.ts`):
 
 - **Read.** It reads the session cookie with `auth.api.getSession`, the same rules as `GET /auth/get-session`: the signature is checked with the current secret, and a missing, invalid, expired or revoked session, or a cookie signed with a previous secret, is no session.
 - **Rejection.** Without a session, it answers 401 `unauthorized` in the shared envelope and the handler never runs. A route that forbids an action to a signed-in user answers 403 `forbidden`.
@@ -209,7 +209,7 @@ Decision D3 (LAB-74). A password account proves that it owns its email before it
 1. **Sign-up.** `POST /auth/sign-up/email` creates the account with `emailVerified: false`, sets no cookie and answers `200` with the library's generic body (`{ user }`). That body is the same when the email already has an account or the [admission](#admission-in-stage) refuses it, so the answer never tells whether an address has an account; then no account is created and no email is sent. A missing or empty `callbackURL` becomes the sign-in page, `/sign-in` on the first trusted origin; an absolute one must be on a trusted origin (`403 INVALID_CALLBACK_URL`).
 2. **The link.** The API emails `https://api.stage.certlab.app/auth/verify-email?token=<token>&callbackURL=<callbackURL>`. The token is a JWT that Better Auth signs with the auth secret, with the email and the user id, valid for 1 hour (`emailVerification.expiresIn`).
 3. **Confirmation.** Opening the link confirms that account only and redirects to `callbackURL`, with no session (`autoSignInAfterVerification: false`). The person then signs in with email and password.
-4. **Single use.** Better Auth 1.7.30 accepts a valid token again after the confirmation. A `hooks.before` check on `GET /verify-email` (`src/auth/email-verification.ts`) verifies the token, then confirms the email in one conditional update that only a pending account matches, so every link works once, even when it is opened twice at the same time. A used, invalid or forged token redirects to `callbackURL` with `error=INVALID_TOKEN`, an expired one with `error=TOKEN_EXPIRED`, and the email stays as it was. A destination off the trusted origins, or a relative one to another host such as `//host`, answers `403 INVALID_CALLBACK_URL` before the email changes.
+4. **Single use.** Better Auth 1.7.30 accepts a valid token again after the confirmation. A `hooks.before` check on `GET /verify-email` (`src/modules/auth/rules/email-verification.ts`) verifies the token, then confirms the email in one conditional update that only a pending account matches, so every link works once, even when it is opened twice at the same time. A used, invalid or forged token redirects to `callbackURL` with `error=INVALID_TOKEN`, an expired one with `error=TOKEN_EXPIRED`, and the email stays as it was. A destination off the trusted origins, or a relative one to another host such as `//host`, answers `403 INVALID_CALLBACK_URL` before the email changes.
 5. **Pending sign-in.** `POST /auth/sign-in/email` with the right password answers `403 EMAIL_NOT_VERIFIED` and sends nothing (`sendOnSignIn: false`).
 6. **Resend.** `POST /auth/send-verification-email` with `{ email, callbackURL? }` sends a new link to a pending account. It answers `200 { status: true }` for any address, with or without a session cookie, after at least 500 ms, and sends nothing to an unknown or confirmed one. The limit is 3 per IP in 15 minutes ([Policy](#policy-decision-d8)); above it, `429 rate_limited` with `Retry-After`.
 7. **Failures.** A failed send at sign-up or at a resend keeps the account pending and the answer unchanged, and only the error types are logged; a later resend recovers it. The link and the token never appear in logs, CI output or tickets. In stage, SES stays in the sandbox, so links reach only verified test recipients ([Email transport](#email-transport-decision-d7)).
@@ -315,7 +315,7 @@ With invites on, a server-side admission proof that the maintainer issues limits
 
 ### Policy (decision D8)
 
-Each rule counts accepted requests per trusted client IP and route pattern. The code is `src/auth/rate-limits.ts` (`authRateLimitPolicy`); every rule has a test in `test/auth-rate-limits.database.test.ts`.
+Each rule counts accepted requests per trusted client IP and route pattern. The code is `src/modules/auth/rules/rate-limits.ts` (`authRateLimitPolicy`); every rule has a test in `test/auth-rate-limits.database.test.ts`.
 
 | Route | Key | Limit | Window | Layer | Response at the limit |
 |---|---|---|---|---|---|

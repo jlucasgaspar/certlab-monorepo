@@ -1,6 +1,6 @@
-import { loadAuth } from './auth/runtime';
 import { createMemoryTransport } from './infrastructure/email/transport';
 import { createLogger } from './infrastructure/observability/logger';
+import { loadAuth } from './modules/auth/runtime';
 import { startNodeServer } from './node-server';
 
 // Local development. Auth is off unless AUTH_ENABLED=true; then AUTH_SECRET and DATABASE_URL come

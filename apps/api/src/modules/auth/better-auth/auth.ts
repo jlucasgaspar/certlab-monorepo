@@ -2,19 +2,19 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { isAPIError } from 'better-auth/api';
 
-import type { RuntimeDatabase } from '../infrastructure/db/runtime-database';
-import { EmailSendError, type EmailTransport } from '../infrastructure/email/transport';
-import { errorTypeOf } from '../infrastructure/http/thrown-values';
-import type { Logger } from '../infrastructure/observability/logger';
-import { admitUser, admitUserWithoutInvite, stageAdmission } from './admission';
-import { deleteUserVerifications } from './deletion';
-import { verificationEmailSender, verificationTokenExpiresIn } from './email-verification';
-import { resetPasswordSender, vetoResetWithoutPassword } from './password-reset';
-import { authRateLimit } from './rate-limits';
-import { authBasePath, clientIpHeader, disabledLibraryPaths } from './routes';
-import * as authSchema from './schema';
-import { createSessionPolicy } from './session-policy';
-import type { AuthSettings } from './settings';
+import type { RuntimeDatabase } from '../../../infrastructure/db/runtime-database';
+import { EmailSendError, type EmailTransport } from '../../../infrastructure/email/transport';
+import { errorTypeOf } from '../../../infrastructure/http/thrown-values';
+import type { Logger } from '../../../infrastructure/observability/logger';
+import { authBasePath, clientIpHeader, disabledLibraryPaths } from '../http/routes';
+import * as authSchema from '../persistence/schema';
+import { admitUser, admitUserWithoutInvite, stageAdmission } from '../rules/admission';
+import { deleteUserVerifications } from '../rules/deletion';
+import { verificationEmailSender, verificationTokenExpiresIn } from '../rules/email-verification';
+import { resetPasswordSender, vetoResetWithoutPassword } from '../rules/password-reset';
+import { createSessionPolicy } from '../rules/session-policy';
+import type { AuthSettings } from '../settings';
+import { authRateLimit } from './rate-limit';
 import { socialProviders, type SocialCredentials } from './social-providers';
 
 // The Better Auth 1.7.30 configuration of docs/auth-contract.md. Each option cites the rule of the

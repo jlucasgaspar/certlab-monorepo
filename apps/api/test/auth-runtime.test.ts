@@ -3,8 +3,8 @@ import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import type { Context } from 'aws-lambda';
 import { describe, expect, it, vi } from 'vitest';
 
-import { loadAuth, type SecretReader } from '../src/auth/runtime';
-import { readAuthEnabled, readAuthSettings, SettingError } from '../src/auth/settings';
+import { loadAuth, type SecretReader } from '../src/modules/auth/runtime';
+import { readAuthEnabled, readAuthSettings, SettingError } from '../src/modules/auth/settings';
 import { ssmSecretReader } from '../src/infrastructure/aws/parameters';
 import { databaseConnection } from '../src/infrastructure/db/runtime-database';
 import { createMemoryTransport } from '../src/infrastructure/email/transport';

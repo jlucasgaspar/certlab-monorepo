@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { hashInviteToken } from '../src/auth/admission';
-import { issueInvite } from '../src/auth/invites';
-import { socialProviderIds } from '../src/auth/social-providers';
+import { hashInviteToken } from '../src/modules/auth/rules/admission';
+import { issueInvite } from '../src/modules/auth/services/invites';
+import { socialProviderIds } from '../src/modules/auth/better-auth/social-providers';
 import {
   call,
   createAuthApp,

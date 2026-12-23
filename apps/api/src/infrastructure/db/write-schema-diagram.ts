@@ -1,11 +1,11 @@
 // Writes docs/auth-schema-diagram.md from the Drizzle auth schema. It reads only
-// src/auth/schema.ts and never connects to a database:
+// src/modules/auth/persistence/schema.ts and never connects to a database:
 //
 //   pnpm --filter @certlab/api db:diagram
 
 import { writeFile } from 'node:fs/promises';
 
-import * as schema from '../../auth/schema';
+import * as schema from '../../modules/auth/persistence/schema';
 import { renderSchemaDiagramPage, schemaDiagramPath } from './schema-diagram';
 
 await writeFile(schemaDiagramPath, renderSchemaDiagramPage(schema));

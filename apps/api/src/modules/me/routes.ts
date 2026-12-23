@@ -4,9 +4,9 @@ import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 
 import type { AppEnv } from '../../app';
-import type { AuthMount } from '../../auth/routes';
-import { requireSession } from '../../auth/session';
 import { withValidationHooks } from '../../infrastructure/http/validation';
+import { requireSession } from '../auth/http/require-session';
+import type { AuthMount } from '../auth/http/routes';
 
 /** The OpenAPI security scheme of the session cookie. */
 export const sessionSecurityScheme = 'sessionCookie';

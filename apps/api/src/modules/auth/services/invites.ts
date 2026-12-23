@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 
 import { z } from 'zod';
 
-import { hashInviteToken } from './admission';
+import { insertInvite, type Queryable } from '../persistence/invite-repository';
+import { hashInviteToken } from '../rules/admission';
 
 // Issuing a stage invite (docs/auth-contract.md, "Admission in stage"). The token is 32 random bytes,
 // shown once to the maintainer; the database keeps only its SHA-256 hash, the lower-cased email and a
@@ -10,11 +11,6 @@ import { hashInviteToken } from './admission';
 // them with a maintainer credential.
 
 export const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
-
-/** A query runner: a pg client or pool. */
-export interface Queryable {
-  query: (text: string, values: unknown[]) => Promise<unknown>;
-}
 
 /** The email is not a valid address. The message holds no part of it. */
 export class InvalidInviteEmailError extends Error {
@@ -46,9 +42,11 @@ export async function issueInvite(
   const normalized = normalizeInviteEmail(email);
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(now.getTime() + inviteLifetimeMs);
-  await database.query(
-    'INSERT INTO stage_invite (email, token_hash, expires_at, created_at) VALUES ($1, $2, $3, $4)',
-    [normalized, hashInviteToken(token), expiresAt, now],
-  );
+  await insertInvite(database, {
+    email: normalized,
+    tokenHash: hashInviteToken(token),
+    expiresAt,
+    createdAt: now,
+  });
   return { token, expiresAt };
 }

@@ -4,8 +4,9 @@ import { HTTPException } from 'hono/http-exception';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app';
-import type { Auth } from '../src/auth/auth';
-import { requireSession, sessionReader } from '../src/auth/session';
+import type { Auth } from '../src/modules/auth/better-auth/auth';
+import { sessionReader } from '../src/modules/auth/better-auth/session-reader';
+import { requireSession } from '../src/modules/auth/http/require-session';
 import {
   sessionCookieName,
   stubSession,

@@ -6,7 +6,7 @@ import {
 } from '@aws-sdk/client-sesv2';
 import { describe, expect, it, vi } from 'vitest';
 
-import { SettingError } from '../src/auth/settings';
+import { SettingError } from '../src/modules/auth/settings';
 import { createSesTransport, readEmailSender } from '../src/infrastructure/email/ses';
 import { createMemoryTransport, EmailSendError } from '../src/infrastructure/email/transport';
 import { errorTypeOf } from '../src/infrastructure/http/thrown-values';

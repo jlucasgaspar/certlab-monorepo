@@ -1,8 +1,8 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 
-import * as authSchema from '../../auth/schema';
-import { SettingError } from '../../auth/settings';
+import * as authSchema from '../../modules/auth/persistence/schema';
+import { SettingError } from '../../modules/auth/settings';
 import { requireChannelBinding } from './migration-url';
 
 // The runtime database of the API (docs/auth-contract.md, "Database transactions"): node-postgres

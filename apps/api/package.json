@@ -10,7 +10,7 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx watch --env-file-if-exists=.env.local src/node-entry.ts",
     "package:lambda": "node scripts/package-lambda.mjs",
-    "auth:invite": "tsx src/auth/issue-invite.ts",
+    "auth:invite": "tsx src/modules/auth/commands/issue-invite.ts",
     "db:check": "drizzle-kit check && node scripts/check-migration-drift.mjs",
     "db:diagram": "tsx src/infrastructure/db/write-schema-diagram.ts",
     "db:generate": "drizzle-kit generate",
