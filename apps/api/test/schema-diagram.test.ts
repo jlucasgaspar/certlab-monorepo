@@ -9,7 +9,7 @@ import {
   renderSchemaDiagram,
   renderSchemaDiagramPage,
   schemaDiagramPath,
-} from '../src/db/schema-diagram';
+} from '../src/infrastructure/db/schema-diagram';
 import * as driftedSchema from './fixtures/drifted-auth-schema';
 
 // Foreign keys whose cardinality depends on the keys of the child table; the auth schema has none.

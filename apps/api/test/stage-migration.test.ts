@@ -9,12 +9,12 @@ import {
   MigrationStepError,
   pendingMigrations,
   readRepositoryMigrations,
-} from '../src/db/stage-migration';
+} from '../src/infrastructure/db/stage-migration';
 import {
   connectMigrationClient,
   migrationConnection,
   requireChannelBinding,
-} from '../src/db/migration-url';
+} from '../src/infrastructure/db/migration-url';
 import { committedTags, migrateStage } from './helpers/migrate-stage';
 
 // The journal guard and the checks that the command of the workflow runs before it connects, with no

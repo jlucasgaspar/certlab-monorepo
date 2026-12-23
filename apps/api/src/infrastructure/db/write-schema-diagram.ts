@@ -5,7 +5,7 @@
 
 import { writeFile } from 'node:fs/promises';
 
-import * as schema from '../auth/schema';
+import * as schema from '../../auth/schema';
 import { renderSchemaDiagramPage, schemaDiagramPath } from './schema-diagram';
 
 await writeFile(schemaDiagramPath, renderSchemaDiagramPage(schema));

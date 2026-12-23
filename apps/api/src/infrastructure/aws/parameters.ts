@@ -1,7 +1,7 @@
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 
-import type { SecretReader } from '../auth/runtime';
-import { SettingError, type Environment } from '../auth/settings';
+import type { SecretReader } from '../../auth/runtime';
+import { SettingError, type Environment } from '../../auth/settings';
 
 /**
  * Reads the secrets of the Lambda from SSM Parameter Store at cold start. The environment holds

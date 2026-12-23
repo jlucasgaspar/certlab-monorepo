@@ -4,17 +4,21 @@ import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 
 import { authCors, createAuthRoutes, type AuthMount } from './auth/routes';
-import { clientErrorResponse, errorResponse, isClientErrorStatus } from './http/errors';
-import { createHealthRoutes } from './health/routes';
-import { createMeRoutes } from './me/routes';
+import {
+  clientErrorResponse,
+  errorResponse,
+  isClientErrorStatus,
+} from './infrastructure/http/errors';
 import {
   requestLogging,
   type PlatformIdsReader,
   type RequestLoggingVariables,
-} from './http/request-logging';
-import { errorTypeOf, normalizeThrownValues } from './http/thrown-values';
-import { maskedValidationHook, withValidationHooks } from './http/validation';
-import { createLogger, type Logger } from './observability/logger';
+} from './infrastructure/http/request-logging';
+import { errorTypeOf, normalizeThrownValues } from './infrastructure/http/thrown-values';
+import { maskedValidationHook, withValidationHooks } from './infrastructure/http/validation';
+import { createLogger, type Logger } from './infrastructure/observability/logger';
+import { createHealthRoutes } from './modules/health/routes';
+import { createMeRoutes } from './modules/me/routes';
 import { openApiConfig } from './openapi';
 
 export interface AppOptions {

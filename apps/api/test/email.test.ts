@@ -7,9 +7,9 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import { SettingError } from '../src/auth/settings';
-import { createSesTransport, readEmailSender } from '../src/email/ses';
-import { createMemoryTransport, EmailSendError } from '../src/email/transport';
-import { errorTypeOf } from '../src/http/thrown-values';
+import { createSesTransport, readEmailSender } from '../src/infrastructure/email/ses';
+import { createMemoryTransport, EmailSendError } from '../src/infrastructure/email/transport';
+import { errorTypeOf } from '../src/infrastructure/http/thrown-values';
 import { captureLogs } from './helpers/log-capture';
 
 // The email transport of auth (docs/auth-contract.md, "Email transport (decision D7)"), with a

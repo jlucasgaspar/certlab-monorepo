@@ -1,6 +1,6 @@
 import { Writable } from 'node:stream';
 
-import { createLogger } from '../../src/observability/logger';
+import { createLogger } from '../../src/infrastructure/observability/logger';
 
 export type LogLine = Record<string, unknown>;
 

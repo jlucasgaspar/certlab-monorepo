@@ -16,6 +16,7 @@ export const schemaDiagramPath = join(
   '..',
   '..',
   '..',
+  '..',
   'docs',
   'auth-schema-diagram.md',
 );

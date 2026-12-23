@@ -2,7 +2,7 @@ import { errorEnvelopeSchema } from '@certlab/contracts/errors';
 import { healthResponseSchema } from '@certlab/contracts/health';
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
 
-import { withValidationHooks } from '../http/validation';
+import { withValidationHooks } from '../../infrastructure/http/validation';
 
 export const healthRoute = createRoute({
   method: 'get',

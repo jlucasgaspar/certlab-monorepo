@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { authRateLimit, authRateLimitPolicy, defaultAuthRateLimit } from '../src/auth/rate-limits';
 import { clientIpHeader } from '../src/auth/routes';
 import * as authSchema from '../src/auth/schema';
-import { runtimeDatabaseOn } from '../src/db/runtime-database';
+import { runtimeDatabaseOn } from '../src/infrastructure/db/runtime-database';
 import {
   call,
   createAuthApp,

@@ -4,8 +4,8 @@ import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 
 import type { AppEnv } from '../app';
-import { errorResponse } from '../http/errors';
-import { withValidationHooks } from '../http/validation';
+import { errorResponse } from '../infrastructure/http/errors';
+import { withValidationHooks } from '../infrastructure/http/validation';
 import { inviteHeader } from './admission';
 import { sendVerificationEmailPath } from './email-verification';
 import type { SessionReader } from './session';

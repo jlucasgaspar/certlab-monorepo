@@ -3,9 +3,9 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { escapeHtml } from '../src/email/layout';
-import { renderVerifyEmail } from '../src/email/verify-email';
-import { supportedLanguages } from '../src/http/language';
+import { escapeHtml } from '../src/infrastructure/email/layout';
+import { renderVerifyEmail } from '../src/infrastructure/email/verify-email';
+import { supportedLanguages } from '../src/infrastructure/http/language';
 
 // The confirmation email against the previews that the maintainer approved on 2026-12-22
 // (LAB-74), copied from the design system email kit into `fixtures/verify-email/`. The link is the

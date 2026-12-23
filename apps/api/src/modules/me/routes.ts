@@ -3,10 +3,10 @@ import { meResponseSchema } from '@certlab/contracts/me';
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 
-import type { AppEnv } from '../app';
-import type { AuthMount } from '../auth/routes';
-import { requireSession } from '../auth/session';
-import { withValidationHooks } from '../http/validation';
+import type { AppEnv } from '../../app';
+import type { AuthMount } from '../../auth/routes';
+import { requireSession } from '../../auth/session';
+import { withValidationHooks } from '../../infrastructure/http/validation';
 
 /** The OpenAPI security scheme of the session cookie. */
 export const sessionSecurityScheme = 'sessionCookie';
