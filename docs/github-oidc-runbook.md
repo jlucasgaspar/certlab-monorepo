@@ -83,7 +83,7 @@ Seven customer managed policies, one per theme, generated from `infra/modules/gi
 | `stage-certlab-ci-deploy-alarms` | `ReadApiAlarms`, `WriteApiAlarms`, `TagApiAlarms` | The `stage-certlab-api-*` alarms | 632 |
 
 - **Consumer:** `stage-certlab-ci-deploy` only. No policy is shared: no other role needs the same actions, resources and conditions, and every policy names CI-specific resources. Attach one to another role only after a review shows that role needs exactly that access; the verification fails on any other user.
-- **Quotas** (read-only, 2026-12-22): 20 attached policies per role, 6,144 characters per managed policy. Seven attachments; the largest policy is 1,611 characters, and the real bucket name adds at most 96 to the state policy. The test fails above either limit.
+- **Quotas** (read in the stage account; the dated evidence is on LAB-66): 20 attached policies per role, 6,144 characters per managed policy. Seven attachments; the largest policy is 1,611 characters, and the real bucket name adds at most 96 to the state policy. The test fails above either limit.
 - **Who manages what:** the maintainer creates and edits the policies in the console. Terraform adopts only the attachments (`aws_iam_role_policy_attachment.ci`), which it reads with `iam:ListAttachedRolePolicies`. Adopting the policies would need `iam:GetPolicy` and `iam:GetPolicyVersion`, which the CI role does not have, so **`terraform plan` does not detect a change to a policy's content**. The read-only [verification](../commands/stage-oidc.md#verify-the-policy-in-the-console) is that control.
 - **Plan guard:** unchanged. Any create, update or delete in `module.github_oidc`, including an attachment, blocks the apply; `forget` only passes on manual dispatch.
 

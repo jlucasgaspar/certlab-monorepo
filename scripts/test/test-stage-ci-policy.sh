@@ -132,7 +132,7 @@ must_fail 'an SNS action' \
 must_fail 'an alarm with actions' \
   '(.["stage-certlab-ci-deploy-alarms"].Statement[] | select(.Sid == "WriteApiAlarms")) |= del(.Condition)'
 must_fail 'more than 20 attachments' \
-  '. as $p | reduce range(14) as $i ($p; . + {"extra-\($i)": $p["stage-certlab-ci-deploy-migration"]})'
+  '. as $p | reduce range(21 - length) as $i ($p; . + {"extra-\($i)": $p["stage-certlab-ci-deploy-migration"]})'
 
 printf 'Stage CI policy checks passed (%s managed policies, equivalent to the inline policy).\n' \
   "$(jq length "$work/policies.json")"
