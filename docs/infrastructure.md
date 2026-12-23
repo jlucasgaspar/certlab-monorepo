@@ -12,7 +12,7 @@ The repository is public. It contains no account IDs, bucket names, state or cre
 |---|---|
 | `modules/state-backend/` | Private, versioned, encrypted S3 bucket for Terraform state, with native lock files. |
 | `bootstrap/stage/` | Creates the stage state bucket. First applied with local state, then migrated into the bucket. |
-| `modules/github-oidc/` | GitHub Actions OIDC provider and the CI role `stage-certlab-ci-deploy`, with a least-privilege inline policy. See [docs/github-oidc-runbook.md](github-oidc-runbook.md). |
+| `modules/github-oidc/` | GitHub Actions OIDC provider and the CI role `stage-certlab-ci-deploy`, with least-privilege managed policies, one per theme. See [docs/github-oidc-runbook.md](github-oidc-runbook.md). |
 | `envs/stage/` | The stage environment. It stores state in the bucket from `bootstrap/stage` and holds the GitHub OIDC federation and the API (`api.tf`): Lambda function, log group, HTTP API with `GET /health`, and the execution role adopted by `import`. `domain.tf` holds the ACM certificate and the custom domain `api.stage.certlab.app` with its API mapping (LAB-37). |
 
 `envs/prod/` arrives in phase 3.

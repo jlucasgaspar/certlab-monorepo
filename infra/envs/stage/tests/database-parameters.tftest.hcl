@@ -26,6 +26,21 @@ mock_provider "aws" {
     }
   }
 
+  # The module builds the ARNs of its managed policies from these, and the provider validates them.
+  override_data {
+    target = module.github_oidc.data.aws_partition.current
+    values = {
+      partition = "aws"
+    }
+  }
+
+  override_data {
+    target = module.github_oidc.data.aws_caller_identity.current
+    values = {
+      account_id = "111111111111"
+    }
+  }
+
   # The mocked policy documents must still be valid JSON for the IAM resources. A document whose
   # configuration is unknown at plan time is not read, so its json stays unknown, as in a real plan.
   mock_data "aws_iam_policy_document" {
@@ -53,11 +68,8 @@ mock_provider "aws" {
   }
 
   override_resource {
-    target          = module.github_oidc.aws_iam_role_policy.ci
+    target          = module.github_oidc.aws_iam_role_policy_attachment.ci
     override_during = plan
-    values = {
-      id = "stage-certlab-ci-deploy:stage-certlab-ci-deploy"
-    }
   }
 
   override_resource {
@@ -172,7 +184,7 @@ run "ci_role_reads_only_the_migration_url" {
 
   assert {
     condition = [
-      for s in data.aws_iam_policy_document.permissions.statement : s
+      for s in data.aws_iam_policy_document.migration.statement : s
       if s.sid == "ReadMigrationDatabaseUrl"
       && s.effect == "Allow"
       && s.actions == toset(["ssm:GetParameter"])
@@ -186,7 +198,17 @@ run "ci_role_reads_only_the_migration_url" {
 
   assert {
     condition = alltrue([
-      for s in data.aws_iam_policy_document.permissions.statement :
+      for s in flatten([
+        for d in [
+          data.aws_iam_policy_document.state,
+          data.aws_iam_policy_document.migration,
+          data.aws_iam_policy_document.iam,
+          data.aws_iam_policy_document.lambda,
+          data.aws_iam_policy_document.http_api,
+          data.aws_iam_policy_document.api_domain,
+          data.aws_iam_policy_document.alarms,
+        ] : d.statement
+      ]) :
       s.sid == "ReadMigrationDatabaseUrl" || alltrue([
         for a in coalesce(s.actions, []) : !can(regex("^(ssm|kms|\\*)", lower(a)))
       ])

@@ -3,25 +3,35 @@
 # placeholders <account-id> and <state-bucket> instead of private values
 # (docs/github-oidc-runbook.md#generate-the-policy-documents).
 #
-#   scripts/render-stage-ci-policy.sh            prints the inline permission policy
-#   scripts/render-stage-ci-policy.sh --trust    prints the trust policy
+#   scripts/render-stage-ci-policy.sh                   prints every managed policy, as one JSON
+#                                                       object of policy name to document
+#   scripts/render-stage-ci-policy.sh --policy <name>   prints one managed policy document
+#   scripts/render-stage-ci-policy.sh --summary         prints the size of each document and the
+#                                                       number of attachments
+#   scripts/render-stage-ci-policy.sh --trust           prints the trust policy
 #
+# Each managed policy comes from the data source aws_iam_policy_document.<theme> of the module and is
+# named <role_name>-<theme>, with "_" written as "-". The script fails unless those names are exactly
+# the attachments of the role.
 # It never contacts AWS and needs no credentials. A throwaway root calls the module with the same
 # arguments as infra/envs/stage, read from that root, and `terraform test` applies it with the AWS
 # provider pointed at a closed local port and every managed resource overridden, so no API call is
-# made. Only the AWS caller identity is overridden with the placeholder account ID; the two
+# made. Only the AWS caller identity is overridden with a placeholder account ID; the
 # aws_iam_policy_document data sources are computed by the provider pinned in
 # infra/envs/stage/.terraform.lock.hcl. `terraform init` downloads that provider from the registry
 # unless TF_PLUGIN_CACHE_DIR already holds it.
 
 set -euo pipefail
 
-document=permissions
-case "${1:-}" in
-  '') ;;
-  --trust) document=trust ;;
+mode=all
+policy=''
+case "$#:${1:-}" in
+  0:) ;;
+  1:--trust) mode=trust ;;
+  1:--summary) mode=summary ;;
+  2:--policy) mode=policy policy="$2" ;;
   *)
-    printf 'Usage: %s [--trust]\n' "$0" >&2
+    printf 'Usage: %s [--policy <name> | --summary | --trust]\n' "$0" >&2
     exit 2
     ;;
 esac
@@ -109,10 +119,12 @@ module "github_oidc" {
 EOF
 
 cat >"$work/tests/render.tftest.hcl" <<'EOF'
+# The provider validates the account ID in the attachment ARNs, so the rendering uses an all-zero
+# ID and the script then writes <account-id> in its place.
 override_data {
   target = module.github_oidc.data.aws_caller_identity.current
   values = {
-    account_id = "<account-id>"
+    account_id = "000000000000"
   }
 }
 
@@ -121,7 +133,7 @@ override_data {
 override_resource {
   target = module.github_oidc.aws_iam_openid_connect_provider.github
   values = {
-    arn = "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"
+    arn = "arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com"
   }
 }
 
@@ -130,7 +142,7 @@ override_resource {
 }
 
 override_resource {
-  target = module.github_oidc.aws_iam_role_policy.ci
+  target = module.github_oidc.aws_iam_role_policy_attachment.ci
 }
 
 run "render" {
@@ -144,18 +156,54 @@ terraform -chdir="$work" init -backend=false -input=false -lockfile=readonly >"$
 terraform -chdir="$work" test -json -verbose >"$work/test.jsonl" 2>&1 ||
   { jq -r 'select(."@level" == "error") | ."@message"' "$work/test.jsonl" >&2 2>/dev/null || cat "$work/test.jsonl" >&2; exit 1; }
 
-address="module.github_oidc.data.aws_iam_policy_document.$document"
-json="$(jq -r --arg address "$address" \
-  'select(.type == "test_state") | .. | objects | select(.address? == $address) | .values.json' \
-  "$work/test.jsonl")"
+# One object with the trust policy and every managed policy, keyed by name, and the attachments.
+rendered="$(jq -s --arg role "$role_name" '
+  [.[] | select(.type == "test_state") | .. | objects | select(.address? | type == "string")] as $all
+  | {
+      trust: ($all | map(select(.address == "module.github_oidc.data.aws_iam_policy_document.trust"))
+        | first | .values.json | fromjson),
+      policies: ($all
+        | map(select(.address | test("^module\\.github_oidc\\.data\\.aws_iam_policy_document\\.[a-z_]+$")))
+        | map(select(.name != "trust"))
+        | map({key: "\($role)-\(.name | gsub("_"; "-"))", value: (.values.json | fromjson)})
+        | unique_by(.key) | from_entries),
+      attachments: ($all
+        | map(select(.address | startswith("module.github_oidc.aws_iam_role_policy_attachment.ci[")))
+        | map(.values.policy_arn | sub("^.*:policy/"; "")) | unique)
+    }
+  | walk(if type == "string" then gsub(":000000000000:"; ":<account-id>:") else . end)
+' "$work/test.jsonl")"
 
-if [[ -z "$json" ]] || ! printf '%s' "$json" | jq -e '.Statement | length > 0' >/dev/null; then
-  printf 'render-stage-ci-policy: the %s document was not rendered.\n' "$document" >&2
+if [[ "$(jq -c '.policies | keys' <<<"$rendered")" != "$(jq -c '.attachments' <<<"$rendered")" ]]; then
+  printf 'render-stage-ci-policy: the policy documents and the attachments of the role differ.\n' >&2
   exit 1
 fi
-if printf '%s' "$json" | grep -Eq '[0-9]{12}'; then
-  printf 'render-stage-ci-policy: the %s document contains a 12-digit number.\n' "$document" >&2
+if ! jq -e '(.trust.Statement | length > 0) and (.policies | length > 0)
+    and all(.policies[]; .Statement | length > 0)' <<<"$rendered" >/dev/null; then
+  printf 'render-stage-ci-policy: a document was not rendered.\n' >&2
+  exit 1
+fi
+if grep -Eq '[0-9]{12}' <<<"$rendered"; then
+  printf 'render-stage-ci-policy: the rendered documents contain a 12-digit number.\n' >&2
   exit 1
 fi
 
-printf '%s\n' "$json" | jq .
+case "$mode" in
+  all) jq '.policies' <<<"$rendered" ;;
+  trust) jq '.trust' <<<"$rendered" ;;
+  policy)
+    jq -e --arg name "$policy" '.policies | has($name)' <<<"$rendered" >/dev/null ||
+      { printf 'render-stage-ci-policy: no managed policy named %s.\n' "$policy" >&2; exit 2; }
+    jq --arg name "$policy" '.policies[$name]' <<<"$rendered"
+    ;;
+  summary)
+    # IAM counts the size of a managed policy without whitespace; the limit is 6,144 characters.
+    # <account-id> has 12 characters like the real ID; the real bucket name is up to 22 characters
+    # longer than <state-bucket>, and only the state policy names it (three times).
+    jq -r '.policies | to_entries[]
+      | "\(.key)\t\(.value | tojson | gsub("[[:space:]]"; "") | length) characters\t\(.value.Statement | length) statements"' \
+      <<<"$rendered"
+    printf 'Attachments on %s: %s managed policies, no inline policy.\n' \
+      "$role_name" "$(jq '.attachments | length' <<<"$rendered")"
+    ;;
+esac

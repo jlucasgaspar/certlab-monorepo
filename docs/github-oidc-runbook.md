@@ -9,6 +9,7 @@ The repository is public. Keep placeholders such as `<account-id>` and `<state-b
 | Add an AWS permission for a new resource | [Expanding the permissions](#expanding-the-permissions) |
 | Apply a changed CI policy | [Generate](../commands/stage-oidc.md#generate-the-policy-documents), then [apply in the console](../commands/stage-oidc.md#apply-a-policy-change-in-the-console-administrator) |
 | Check that the console matches the code | [Verify the policy](../commands/stage-oidc.md#verify-the-policy-in-the-console) |
+| Move from the inline policy to the managed policies (LAB-66) | [Split the inline policy](../commands/stage-oidc.md#split-the-inline-policy-lab-66) |
 | Recover a lost provider or CI role | [Recreate the federation](../commands/stage-oidc.md#recreate-the-federation-administrator-recovery) |
 | Fix `Assume the CI role` | [Trust](#trust) and [Private values in GitHub](#private-values-in-github) |
 
@@ -18,7 +19,7 @@ The repository is public. Keep placeholders such as `<account-id>` and `<state-b
 | --- | --- | --- |
 | OIDC provider `token.actions.githubusercontent.com` | `certlab-stage`, `infra/modules/github-oidc` | Trusts GitHub Actions tokens, audience `sts.amazonaws.com`. One per account. |
 | IAM role `stage-certlab-ci-deploy` | `certlab-stage`, same module | The only identity CI uses. One-hour maximum session. |
-| Inline policy `stage-certlab-ci-deploy` | On that role | The [permission boundary](#permission-boundary). |
+| Seven managed policies `stage-certlab-ci-deploy-<theme>` | Attached to that role only | The [permission boundary](#permission-boundary), one policy per theme ([Managed policies](#managed-policies)). |
 | GitHub Environment `stage` | Repository settings | Role ARN, account ID, state bucket, region. Deploys only from `main`. |
 | `.github/workflows/aws-oidc-smoke.yml` | Repository | Manual smoke test: assumes the role with a session policy that allows only `sts:GetCallerIdentity`. |
 | `.github/workflows/stage-terraform.yml` | Repository | Plan, deletion guard, apply of that plan and smoke test of `infra/envs/stage` ([stage-api-deploy.md](stage-api-deploy.md)). |
@@ -48,7 +49,7 @@ Pull request workflows never request `id-token: write`, never declare `environme
 
 ## Permission boundary
 
-The inline policy grants only what Terraform needs for `infra/envs/stage` today. Federation and state:
+The managed policies grant only what Terraform needs for `infra/envs/stage` today. Federation and state:
 
 - `sts:GetCallerIdentity`.
 - `s3:ListBucket` on the state bucket, only with `s3:prefix` equal to `envs/stage/terraform.tfstate`.
@@ -57,15 +58,34 @@ The inline policy grants only what Terraform needs for `infra/envs/stage` today.
 - `iam:GetRole`, `iam:GetRolePolicy`, `iam:ListRolePolicies`, `iam:ListAttachedRolePolicies`, `iam:ListRoleTags`, `iam:GetOpenIDConnectProvider`, `iam:ListOpenIDConnectProviderTags` on the role itself and the provider.
 - `ssm:GetParameter` on `/certlab/stage/database/migration-url` only (`ReadMigrationDatabaseUrl`), for the migration step. It is a `SecureString` with the AWS managed key `aws/ssm`, so no KMS action. No other SSM action and no access to the runtime URL.
 
-The API statements are in the [phase 1.3 matrix](#phase-13-permission-matrix) and the alarm statements in [Phase 1.4 alarm permissions](#phase-14-alarm-permissions), all in the same document. Nothing else: no bootstrap state, no IAM write, no delete action on any API or alarm resource, no alarm action, no SNS, CloudFront, application bucket, Route 53 or KMS. ACM and the custom domain are limited to `api.stage.certlab.app`.
+The API statements are in the [phase 1.3 matrix](#phase-13-permission-matrix) and the alarm statements in [Phase 1.4 alarm permissions](#phase-14-alarm-permissions), split by theme in [Managed policies](#managed-policies). Nothing else: no bootstrap state, no IAM write, no delete action on any API or alarm resource, no alarm action, no SNS, CloudFront, application bucket, Route 53 or KMS. ACM and the custom domain are limited to `api.stage.certlab.app`.
 
-**The role cannot change its own trust or permissions** (no IAM write action). Every change to the trust policy, the inline policy, the tags or the provider follows this order:
+**The role cannot change its own trust or permissions** (no IAM write action). Every change to the trust policy, a managed policy or its attachment, the tags or the provider follows this order:
 
 1. A pull request changes `infra/modules/github-oidc` and lists the new actions, resources and why.
 2. After review and before the CI apply, the administrator applies the same document in the console ([Apply a policy change](#apply-a-policy-change-in-the-console-administrator)).
 3. `Stage Terraform` plans no change for the federation resources, then applies the rest.
 
-A plan that wants to update the role, its policy or the provider means console and code differ. **Do not apply it.** Fix the console or the code first.
+A plan that wants to update the role, an attachment or the provider means console and code differ. **Do not apply it.** Fix the console or the code first. The plan does not see the content of the managed policies; the [verification](../commands/stage-oidc.md#verify-the-policy-in-the-console) does.
+
+### Managed policies
+
+Seven customer managed policies, one per theme, generated from `infra/modules/github-oidc` (`scripts/render-stage-ci-policy.sh --summary`). Their union equals the former inline policy statement by statement, checked by `scripts/test/test-stage-ci-policy.sh` against `scripts/test/fixtures/stage-ci-inline-policy-before-lab-66.json`.
+
+| Policy | `Sid`s | Scope | Size (characters, placeholders) |
+| --- | --- | --- | --- |
+| `stage-certlab-ci-deploy-state` | `ReadCallerIdentity`, `ListStateKey`, `ReadWriteState`, `ManageStateLock` | Caller identity, the state key and its lock file | 644 |
+| `stage-certlab-ci-deploy-migration` | `ReadMigrationDatabaseUrl` | The migrator URL parameter | 213 |
+| `stage-certlab-ci-deploy-iam` | `ReadOwnFederation`, `ReadExecutionRole`, `PassExecutionRoleToLambda` | Reads of the CI role, the provider and the execution role, and `iam:PassRole` of the execution role to Lambda | 856 |
+| `stage-certlab-ci-deploy-lambda` | `ManageApiLogGroup`, `DescribeLogGroups`, `ReadApiFunction`, `WriteApiFunction`, `GrantApiGatewayInvoke` | The API function and its log group | 1,270 |
+| `stage-certlab-ci-deploy-http-api` | `ReadHttpApi`, `WriteHttpApi`, `TagHttpApi`, `TagHttpApiStageOnCreate` | API Gateway v2 APIs and their tags | 685 |
+| `stage-certlab-ci-deploy-api-domain` | `RequestApiCertificate`, `ManageApiCertificate`, `ManageApiDomain`, `CreateApiMapping`, `CreateApiDomain`, `CreateApiDomainWithCertificateAndTags` | The certificate and custom domain of the API | 1,611 |
+| `stage-certlab-ci-deploy-alarms` | `ReadApiAlarms`, `WriteApiAlarms`, `TagApiAlarms` | The `stage-certlab-api-*` alarms | 632 |
+
+- **Consumer:** `stage-certlab-ci-deploy` only. No policy is shared: no other role needs the same actions, resources and conditions, and every policy names CI-specific resources. Attach one to another role only after a review shows that role needs exactly that access; the verification fails on any other user.
+- **Quotas** (read in the stage account; the dated evidence is on LAB-66): 20 attached policies per role, 6,144 characters per managed policy. Seven attachments; the largest policy is 1,611 characters, and the real bucket name adds at most 96 to the state policy. The test fails above either limit.
+- **Who manages what:** the maintainer creates and edits the policies in the console. Terraform adopts only the attachments (`aws_iam_role_policy_attachment.ci`), which it reads with `iam:ListAttachedRolePolicies`. Adopting the policies would need `iam:GetPolicy` and `iam:GetPolicyVersion`, which the CI role does not have, so **`terraform plan` does not detect a change to a policy's content**. The read-only [verification](../commands/stage-oidc.md#verify-the-policy-in-the-console) is that control.
+- **Plan guard:** unchanged. Any create, update or delete in `module.github_oidc`, including an attachment, blocks the apply; `forget` only passes on manual dispatch.
 
 ### Expanding the permissions
 
@@ -96,7 +116,7 @@ ARNs use `us-east-1` and `<account-id>`.
 | Resource | Who applies | `Sid` | Read actions | Write actions | Resource and conditions |
 | --- | --- | --- | --- | --- | --- |
 | CI role and OIDC provider | Console (maintainer) | `ReadCallerIdentity`, `ListStateKey`, `ReadWriteState`, `ManageStateLock`, `ReadOwnFederation` | As in [Permission boundary](#permission-boundary) | As in [Permission boundary](#permission-boundary) | Unchanged. |
-| CI role inline policy | Console (maintainer) | All statements below | | | The CI role cannot change its own policy. |
+| CI role managed policies | Console (maintainer) | All statements below, by [theme](#managed-policies) | | | The CI role cannot change its own policies or attachments. |
 | Execution role `stage-certlab-api` | Console creates it; Terraform imports it | `ReadExecutionRole` | `iam:GetRole`, `iam:GetRolePolicy`, `iam:ListRolePolicies`, `iam:ListAttachedRolePolicies`, `iam:ListRoleTags` | None | `arn:aws:iam::<account-id>:role/stage-certlab-api`. |
 | Pass the execution role to Lambda | CI through Terraform | `PassExecutionRoleToLambda` | None | `iam:PassRole` | Same role ARN, `StringEquals` `iam:PassedToService` = `lambda.amazonaws.com`. |
 | Execution role inline policy `stage-certlab-api` (import ID `stage-certlab-api:stage-certlab-api`) | Console (maintainer) | `WriteFunctionLogs` (execution role) | None | `logs:CreateLogStream`, `logs:PutLogEvents` | `arn:aws:logs:us-east-1:<account-id>:log-group:/aws/lambda/stage-certlab-api:*`. No `logs:CreateLogGroup`. |
@@ -170,7 +190,7 @@ The [error alarms](stage-api-deploy.md#error-alarms): four CloudWatch metric ala
 
 - **Name prefix.** A new alarm outside `stage-certlab-api-` fails the apply with `AccessDenied`. `infra/envs/stage/tests/alarms.tftest.hcl` catches it in the pull request.
 - **No alarm actions.** The `Null` condition means the CI role cannot point an alarm at SNS, EC2, Auto Scaling, Systems Manager or Lambda.
-- **Regression checks.** `scripts/test/test-stage-ci-policy.sh` (run by CI) compares these three statements exactly. It fails if any statement can grant SNS, if another statement can grant CloudWatch, or if an Allow uses `NotAction` or `NotResource`.
+- **Regression checks.** `scripts/test/test-stage-ci-policy.sh` (run by CI) compares these three statements exactly. It fails if any statement can grant SNS, if another statement can grant CloudWatch, or if an Allow uses `NotAction` or `NotResource`. The same test checks the union against the former inline policy, the size and attachment quotas, `iam:PassRole`, the state scope and that no IAM action other than reads is granted, and proves each check fails on an altered copy.
 
 ## Private values in GitHub
 
@@ -192,7 +212,7 @@ The steps live in [`commands/stage-oidc.md`](../commands/stage-oidc.md). Never c
 
 ### Generate the policy documents
 
-`scripts/render-stage-ci-policy.sh` (add `--trust` for the trust policy): [Generate the policy documents](../commands/stage-oidc.md#generate-the-policy-documents).
+`scripts/render-stage-ci-policy.sh` (`--policy <name>` for one policy, `--summary` for sizes, `--trust` for the trust policy): [Generate the policy documents](../commands/stage-oidc.md#generate-the-policy-documents).
 
 ### Apply a policy change in the console (administrator)
 

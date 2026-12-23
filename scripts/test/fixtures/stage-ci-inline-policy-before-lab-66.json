@@ -1,0 +1,253 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadCallerIdentity",
+      "Effect": "Allow",
+      "Action": "sts:GetCallerIdentity",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ListStateKey",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::<state-bucket>",
+      "Condition": {
+        "StringEquals": {
+          "s3:prefix": "envs/stage/terraform.tfstate"
+        }
+      }
+    },
+    {
+      "Sid": "ReadWriteState",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::<state-bucket>/envs/stage/terraform.tfstate"
+    },
+    {
+      "Sid": "ManageStateLock",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::<state-bucket>/envs/stage/terraform.tfstate.tflock"
+    },
+    {
+      "Sid": "ReadMigrationDatabaseUrl",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/database/migration-url"
+    },
+    {
+      "Sid": "ReadOwnFederation",
+      "Effect": "Allow",
+      "Action": [
+        "iam:ListRoleTags",
+        "iam:ListRolePolicies",
+        "iam:ListOpenIDConnectProviderTags",
+        "iam:ListAttachedRolePolicies",
+        "iam:GetRolePolicy",
+        "iam:GetRole",
+        "iam:GetOpenIDConnectProvider"
+      ],
+      "Resource": [
+        "arn:aws:iam::<account-id>:role/stage-certlab-ci-deploy",
+        "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"
+      ]
+    },
+    {
+      "Sid": "ReadExecutionRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:ListRoleTags",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:GetRolePolicy",
+        "iam:GetRole"
+      ],
+      "Resource": "arn:aws:iam::<account-id>:role/stage-certlab-api"
+    },
+    {
+      "Sid": "PassExecutionRoleToLambda",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::<account-id>:role/stage-certlab-api",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "lambda.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ManageApiLogGroup",
+      "Effect": "Allow",
+      "Action": [
+        "logs:UntagResource",
+        "logs:TagResource",
+        "logs:PutRetentionPolicy",
+        "logs:ListTagsForResource",
+        "logs:CreateLogGroup"
+      ],
+      "Resource": [
+        "arn:aws:logs:us-east-1:<account-id>:log-group:/aws/lambda/stage-certlab-api:*",
+        "arn:aws:logs:us-east-1:<account-id>:log-group:/aws/lambda/stage-certlab-api"
+      ]
+    },
+    {
+      "Sid": "DescribeLogGroups",
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadApiFunction",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:ListVersionsByFunction",
+        "lambda:ListTags",
+        "lambda:GetPolicy",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunction"
+      ],
+      "Resource": "arn:aws:lambda:us-east-1:<account-id>:function:stage-certlab-api"
+    },
+    {
+      "Sid": "WriteApiFunction",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:UpdateFunctionCode",
+        "lambda:UntagResource",
+        "lambda:TagResource",
+        "lambda:CreateFunction"
+      ],
+      "Resource": "arn:aws:lambda:us-east-1:<account-id>:function:stage-certlab-api"
+    },
+    {
+      "Sid": "GrantApiGatewayInvoke",
+      "Effect": "Allow",
+      "Action": "lambda:AddPermission",
+      "Resource": "arn:aws:lambda:us-east-1:<account-id>:function:stage-certlab-api",
+      "Condition": {
+        "StringEquals": {
+          "lambda:Principal": "apigateway.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ReadHttpApi",
+      "Effect": "Allow",
+      "Action": "apigateway:GET",
+      "Resource": ["arn:aws:apigateway:us-east-1::/apis/*", "arn:aws:apigateway:us-east-1::/apis"]
+    },
+    {
+      "Sid": "WriteHttpApi",
+      "Effect": "Allow",
+      "Action": ["apigateway:PUT", "apigateway:POST", "apigateway:PATCH"],
+      "Resource": ["arn:aws:apigateway:us-east-1::/apis/*", "arn:aws:apigateway:us-east-1::/apis"]
+    },
+    {
+      "Sid": "TagHttpApi",
+      "Effect": "Allow",
+      "Action": ["apigateway:PUT", "apigateway:POST", "apigateway:GET"],
+      "Resource": "arn:aws:apigateway:us-east-1::/tags/*"
+    },
+    {
+      "Sid": "TagHttpApiStageOnCreate",
+      "Effect": "Allow",
+      "Action": "apigateway:TagResource",
+      "Resource": "arn:aws:apigateway:us-east-1::/apis/*/stages"
+    },
+    {
+      "Sid": "RequestApiCertificate",
+      "Effect": "Allow",
+      "Action": "acm:RequestCertificate",
+      "Resource": "*",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "acm:DomainNames": "api.stage.certlab.app"
+        },
+        "Null": {
+          "acm:DomainNames": "false"
+        },
+        "StringEquals": {
+          "acm:Export": "DISABLED",
+          "acm:ValidationMethod": "DNS",
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
+    },
+    {
+      "Sid": "ManageApiCertificate",
+      "Effect": "Allow",
+      "Action": [
+        "acm:ListTagsForCertificate",
+        "acm:DescribeCertificate",
+        "acm:AddTagsToCertificate"
+      ],
+      "Resource": "arn:aws:acm:us-east-1:<account-id>:certificate/*"
+    },
+    {
+      "Sid": "ManageApiDomain",
+      "Effect": "Allow",
+      "Action": ["apigateway:PATCH", "apigateway:GET"],
+      "Resource": [
+        "arn:aws:apigateway:us-east-1::/domainnames/api.stage.certlab.app/apimappings/*",
+        "arn:aws:apigateway:us-east-1::/domainnames/api.stage.certlab.app"
+      ]
+    },
+    {
+      "Sid": "CreateApiMapping",
+      "Effect": "Allow",
+      "Action": "apigateway:POST",
+      "Resource": "arn:aws:apigateway:us-east-1::/domainnames/api.stage.certlab.app/apimappings"
+    },
+    {
+      "Sid": "CreateApiDomain",
+      "Effect": "Allow",
+      "Action": "apigateway:POST",
+      "Resource": "arn:aws:apigateway:us-east-1::/domainnames",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "apigateway:Request/EndpointType": "REGIONAL",
+          "apigateway:Request/SecurityPolicy": "TLS_1_2"
+        },
+        "Null": {
+          "apigateway:Request/EndpointType": "false",
+          "apigateway:Request/SecurityPolicy": "false"
+        }
+      }
+    },
+    {
+      "Sid": "CreateApiDomainWithCertificateAndTags",
+      "Effect": "Allow",
+      "Action": ["apigateway:TagResource", "apigateway:PUT", "apigateway:AddCertificateToDomain"],
+      "Resource": [
+        "arn:aws:apigateway:us-east-1::/domainnames/api.stage.certlab.app",
+        "arn:aws:apigateway:us-east-1::/domainnames"
+      ]
+    },
+    {
+      "Sid": "ReadApiAlarms",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:ListTagsForResource", "cloudwatch:DescribeAlarms"],
+      "Resource": "arn:aws:cloudwatch:us-east-1:<account-id>:alarm:stage-certlab-api-*"
+    },
+    {
+      "Sid": "WriteApiAlarms",
+      "Effect": "Allow",
+      "Action": "cloudwatch:PutMetricAlarm",
+      "Resource": "arn:aws:cloudwatch:us-east-1:<account-id>:alarm:stage-certlab-api-*",
+      "Condition": {
+        "Null": {
+          "cloudwatch:AlarmActions": "true"
+        }
+      }
+    },
+    {
+      "Sid": "TagApiAlarms",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:UntagResource", "cloudwatch:TagResource"],
+      "Resource": "arn:aws:cloudwatch:us-east-1:<account-id>:alarm:stage-certlab-api-*"
+    }
+  ]
+}

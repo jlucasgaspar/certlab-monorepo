@@ -13,9 +13,15 @@ import {
   id = "stage-certlab-ci-deploy"
 }
 
+# LAB-66. The attachments of the managed policies that replace the former inline policy. The
+# administrator creates and attaches the policies before the merge
+# (commands/stage-oidc.md#split-the-inline-policy-lab-66). The list must match the keys of
+# ci_policy_documents in infra/modules/github-oidc/main.tf; a missing key plans a create that the
+# plan guard blocks.
 import {
-  to = module.github_oidc.aws_iam_role_policy.ci
-  id = "stage-certlab-ci-deploy:stage-certlab-ci-deploy"
+  for_each = toset(["state", "migration", "iam", "lambda", "http-api", "api-domain", "alarms"])
+  to       = module.github_oidc.aws_iam_role_policy_attachment.ci[each.key]
+  id       = "stage-certlab-ci-deploy/arn:aws:iam::${var.allowed_account_id}:policy/stage-certlab-ci-deploy-${each.key}"
 }
 
 import {
