@@ -88,6 +88,7 @@ Purpose, owner, plan and consumers, never a value, identifier or connection stri
 | Service | Purpose | Plan | Owner | Consumers | Details |
 | --- | --- | --- | --- | --- | --- |
 | Neon (one stage project) | PostgreSQL for stage | Free | `@jlucasgaspar` | Stage Lambda and the migration step | [neon-stage-runbook.md](neon-stage-runbook.md) |
+| Resend (domain `stage.certlab.app`) | Auth emails of stage: confirmation, resend and password reset | Free | `@jlucasgaspar` | Stage Lambda | Receives the recipient address and the message of each send, so it is a recipient of personal data for the inventory of phase 1.5. [stage-auth-email.md](../commands/stage-auth-email.md) |
 
 ## Periodic review
 

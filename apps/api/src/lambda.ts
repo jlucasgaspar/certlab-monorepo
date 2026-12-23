@@ -8,12 +8,11 @@ import type { Context } from 'hono';
 
 import { createApp } from './app';
 import { ssmSecretReader } from './infrastructure/aws/parameters';
-import { createSesTransport, readEmailSender } from './infrastructure/email/ses';
-import type { EmailTransport } from './infrastructure/email/transport';
+import { createResendTransport, readEmailSender } from './infrastructure/email/resend';
 import { safePlatformId, type PlatformIds } from './infrastructure/http/request-logging';
 import { createLogger, type Logger } from './infrastructure/observability/logger';
 import { clientIpHeader, type AuthMount } from './modules/auth/http/routes';
-import { loadAuth, type SecretReader } from './modules/auth/runtime';
+import { loadAuth, type EmailSetup, type SecretReader } from './modules/auth/runtime';
 import type { Environment } from './modules/auth/settings';
 
 interface LambdaBindings {
@@ -70,26 +69,33 @@ export interface LambdaStartupOptions {
    * `AUTH_SECRET_PARAMETER` or `GOOGLE_CLIENT_SECRET_PARAMETER`.
    */
   readSecret?: SecretReader;
-  /** Defaults to SES, from the sender address of `EMAIL_FROM`. */
-  createEmailTransport?: (env: Environment) => EmailTransport;
+  /** Defaults to Resend, from the sender address of `EMAIL_FROM` and the key of `RESEND_API_KEY`. */
+  email?: EmailSetup;
 }
 
-/** The stage transport: SES from `EMAIL_FROM` (docs/auth-contract.md, "Email transport"). */
-const sesFromEnvironment = (env: Environment) => createSesTransport(readEmailSender(env));
+/**
+ * The stage transport (docs/auth-contract.md, "Email transport"): Resend from `EMAIL_FROM`, with
+ * the API key of the SSM parameter named by `RESEND_API_KEY_PARAMETER`.
+ */
+const resendEmail: EmailSetup = {
+  secrets: ['RESEND_API_KEY'],
+  create: (env, secrets) =>
+    createResendTransport({ sender: readEmailSender(env), apiKey: secrets.RESEND_API_KEY ?? '' }),
+};
 
 /**
  * Runs once per execution environment (cold start). `AUTH_ENABLED` decides whether auth is
- * mounted; with `true`, the secrets are read from SSM and the sender from `EMAIL_FROM` before the
- * first request, and a missing one fails the startup, so no environment serves requests with a
- * partial configuration.
+ * mounted; with `true`, the secrets (the Resend API key included) are read from SSM and the sender
+ * from `EMAIL_FROM` before the first request, and a missing one fails the startup, so no
+ * environment serves requests with a partial configuration.
  */
 export async function startLambda({
   env = process.env,
   logger = createLogger(),
   readSecret = ssmSecretReader(env),
-  createEmailTransport = sesFromEnvironment,
+  email = resendEmail,
 }: LambdaStartupOptions = {}) {
-  const auth = await loadAuth({ env, logger, readSecret, createEmailTransport });
+  const auth = await loadAuth({ env, logger, readSecret, email });
   return createHandler(logger, auth?.mount);
 }
 

@@ -97,7 +97,7 @@ variables {
   lambda_package_path = "tests/fixtures/package-placeholder.txt"
 }
 
-run "execution_role_reads_only_the_runtime_url_the_auth_secret_and_the_oauth_credentials" {
+run "execution_role_reads_only_the_runtime_url_the_auth_secrets_and_the_email_api_key" {
   command = plan
 
   assert {
@@ -148,9 +148,23 @@ run "execution_role_reads_only_the_runtime_url_the_auth_secret_and_the_oauth_cre
   }
 
   assert {
+    condition = [
+      for s in data.aws_iam_policy_document.api_execution.statement : s
+      if s.sid == "ReadEmailApiKey"
+      && s.effect == "Allow"
+      && s.actions == toset(["ssm:GetParameter"])
+      && s.resources == toset(["arn:aws:ssm:us-east-1:111111111111:parameter/certlab/stage/auth/resend-api-key"])
+      && length(coalesce(s.not_actions, [])) == 0
+      && length(coalesce(s.not_resources, [])) == 0
+      && length(coalesce(s.condition, [])) == 0
+    ] != []
+    error_message = "The execution role must read the Resend API key with ssm:GetParameter only."
+  }
+
+  assert {
     condition = alltrue([
       for s in data.aws_iam_policy_document.api_execution.statement :
-      contains(["ReadRuntimeDatabaseUrl", "ReadAuthSecret", "ReadOAuthCredentials"], s.sid) || alltrue([
+      contains(["ReadRuntimeDatabaseUrl", "ReadAuthSecret", "ReadOAuthCredentials", "ReadEmailApiKey"], s.sid) || alltrue([
         for a in coalesce(s.actions, []) : !can(regex("^(ssm|kms|\\*)", lower(a)))
       ])
     ])

@@ -36,11 +36,12 @@ const secrets: Record<string, string> = {
   GOOGLE_CLIENT_SECRET: 'sentinel-google-client-secret',
   GITHUB_CLIENT_ID: 'sentinel-github-client-id',
   GITHUB_CLIENT_SECRET: 'sentinel-github-client-secret',
+  RESEND_API_KEY: 'sentinel-resend-api-key',
 };
 const reader = (values: Record<string, string | undefined> = secrets): SecretReader =>
   vi.fn((setting: string) => Promise.resolve(values[setting]));
 
-const createEmailTransport = () => createMemoryTransport();
+const email = { create: () => createMemoryTransport() };
 
 const lambdaContext = { awsRequestId: 'lambda-invocation-id' } as Context;
 
@@ -155,7 +156,7 @@ describe('loadAuth', () => {
       env: { ...enabledEnv, AUTH_ENABLED: 'false' },
       logger: captureLogs().logger,
       readSecret: read,
-      createEmailTransport,
+      email,
     });
 
     expect(loaded).toBeUndefined();
@@ -167,10 +168,26 @@ describe('loadAuth', () => {
       env: enabledEnv,
       logger: captureLogs().logger,
       readSecret: reader(),
-      createEmailTransport,
+      email,
     });
 
     expect(loaded?.mount.trustedOrigins).toEqual(['https://web.certlab.test']);
+    await loaded?.close();
+  });
+
+  it('hands the email transport the values of its secrets, read with the others', async () => {
+    const read = reader();
+    const create = vi.fn(email.create);
+
+    const loaded = await loadAuth({
+      env: enabledEnv,
+      logger: captureLogs().logger,
+      readSecret: read,
+      email: { secrets: ['RESEND_API_KEY'], create },
+    });
+
+    expect(create).toHaveBeenCalledWith(enabledEnv, { RESEND_API_KEY: 'sentinel-resend-api-key' });
+    expect(read).toHaveBeenCalledWith('RESEND_API_KEY');
     await loaded?.close();
   });
 
@@ -227,7 +244,7 @@ describe('loadAuth', () => {
       const logs = captureLogs();
 
       await expect(
-        loadAuth({ env, logger: logs.logger, readSecret: reader(values), createEmailTransport }),
+        loadAuth({ env, logger: logs.logger, readSecret: reader(values), email }),
       ).rejects.toThrow(SettingError);
 
       expect(logs.lines()).toEqual([
@@ -248,7 +265,7 @@ describe('loadAuth', () => {
       Promise.reject(new ParameterNotFound('sentinel /test/auth/secret'));
 
     await expect(
-      loadAuth({ env: enabledEnv, logger: logs.logger, readSecret: failing, createEmailTransport }),
+      loadAuth({ env: enabledEnv, logger: logs.logger, readSecret: failing, email }),
     ).rejects.toThrow('AUTH_SECRET is not set.');
 
     expect(logs.lines()).toEqual([
@@ -335,6 +352,33 @@ describe('the Lambda startup', () => {
     },
   );
 
+  it('fails the cold start without the Resend API key, logging the setting and no value', async () => {
+    const logs = captureLogs();
+
+    await expect(
+      startLambda({
+        env: enabledEnv,
+        logger: logs.logger,
+        readSecret: reader({ ...secrets, RESEND_API_KEY: undefined }),
+      }),
+    ).rejects.toThrow('RESEND_API_KEY is not set.');
+    expect(logs.lines()).toEqual([expect.objectContaining({ setting: 'RESEND_API_KEY' })]);
+    expect(logs.raw()).not.toMatch(/sentinel/);
+  });
+
+  it('reads no Resend API key when another transport replaces it', async () => {
+    const read = reader({ ...secrets, RESEND_API_KEY: undefined });
+
+    await startLambda({
+      env: enabledEnv,
+      logger: captureLogs().logger,
+      readSecret: read,
+      email,
+    });
+
+    expect(read).not.toHaveBeenCalledWith('RESEND_API_KEY');
+  });
+
   it('fails the cold start when a secret parameter name is missing', async () => {
     const logs = captureLogs();
     const env = { ...enabledEnv, AUTH_SECRET_PARAMETER: undefined };
@@ -393,7 +437,7 @@ describe('the exposed routes through the Lambda', () => {
         env: enabledEnv,
         logger: captureLogs().logger,
         readSecret: reader(),
-        createEmailTransport,
+        email,
       });
 
     it('answers the preflight of /v1/me for a trusted origin', async () => {

@@ -9,7 +9,7 @@ The files hold no credential, cookie or token. Fill the secret variables (`email
 ## Run it
 
 1. **Import** the three files of `postman/` in Postman (**Import**, drop them) and pick the environment in the top-right selector. Switching it changes `baseUrl` and `origin`; no request needs an edit.
-2. **Set** `email` and `password` of a test account. In Stage, use a recipient verified in SES ([stage auth email](stage-auth-email.md)). Locally, issue an invite ([Stage invites](../docs/api.md#stage-invites), with the local database URL) and put the token in `inviteToken`.
+2. **Set** `email` and `password` of a test account. In Stage, use a mailbox you control: Resend delivers to any address ([stage auth email](stage-auth-email.md)). Locally, issue an invite ([Stage invites](../docs/api.md#stage-invites), with the local database URL) and put the token in `inviteToken`.
 3. **Run folders 1 and 2** in the Runner.
 4. **Confirm the email.**
    - Stage: copy the link of the confirmation email into `verificationLink`, then run folder 3. If the email does not arrive, set `runResend` to `true`, run folder 2's **Resend the confirmation email**, and set it back to `false`.

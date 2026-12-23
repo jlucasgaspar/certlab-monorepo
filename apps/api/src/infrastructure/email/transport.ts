@@ -1,5 +1,5 @@
 // The transactional email transport of auth (docs/auth-contract.md, "Email transport (decision
-// D7)"). Stage sends through SES (`ses.ts`); local runs and tests keep messages in memory. A
+// D7)"). Stage sends through Resend (`resend.ts`); local runs and tests keep messages in memory. A
 // transport never logs: a message, its recipient and its text can carry a token or a private
 // address, so callers log only the outcome and the message id.
 
@@ -22,7 +22,7 @@ export interface EmailTransport {
 
 /**
  * A send failed. The message carries only the type of the provider error, never its text, which
- * can name the recipient (for example an unverified address in the SES sandbox).
+ * can name the recipient.
  */
 export class EmailSendError extends Error {
   override name = 'EmailSendError';

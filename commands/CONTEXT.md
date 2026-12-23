@@ -14,7 +14,7 @@ Versioned procedures that an agent or the maintainer runs on request, step by st
 | [`stage-recover-resource.md`](stage-recover-resource.md) | Roll back, delete and recreate, or forget a resource or alarm (maintainer) |
 | [`stage-certificate.md`](stage-certificate.md) | Replace or check the stage certificate (maintainer) |
 | [`stage-console-change.md`](stage-console-change.md) | Execution role, auth secret, tag or retention change in the console (maintainer) |
-| [`stage-auth-email.md`](stage-auth-email.md) | Set up SES, the DKIM records and the test recipient, and run the controlled send (maintainer) |
+| [`stage-auth-email.md`](stage-auth-email.md) | Set up Resend, its DNS records and the API key, and run the controlled sends (maintainer) |
 | [`stage-oauth-apps.md`](stage-oauth-apps.md) | Register a stage OAuth app and store its credentials in SSM (maintainer) |
 | [`stage-auth-rollout.md`](stage-auth-rollout.md) | Deploy order, exposure gate, maintainer steps and rollback of auth in stage |
 | [`run-auth-collection.md`](run-auth-collection.md) | Run the auth and health flows in Postman, in Local or Stage, with the collection of `postman/` |

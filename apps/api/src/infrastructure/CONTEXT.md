@@ -6,6 +6,6 @@ Technical resources shared by every module, with no product rule ([docs/api.md, 
 | -------------------------------------------- | ----------------------------------------------------------- |
 | [`db/`](db/CONTEXT.md)                       | Database connection, migration commands and schema diagram  |
 | [`aws/`](aws/CONTEXT.md)                     | Reads of SSM parameters                                     |
-| [`email/`](email/CONTEXT.md)                 | Email transport (SES in stage, memory locally) and messages |
+| [`email/`](email/CONTEXT.md)                 | Email transport (Resend in stage, memory locally) and messages |
 | [`http/`](http/CONTEXT.md)                   | Error envelope, language, validation, request logging       |
 | [`observability/`](observability/CONTEXT.md) | The pino logger                                             |

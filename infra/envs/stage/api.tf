@@ -42,8 +42,15 @@ locals {
     for name in values(local.oauth_credential_parameter_names) : "${local.ssm_parameter_arn_prefix}${name}"
   ]
 
-  # SES identity and sender of the auth emails (LAB-57, decision D7; docs/auth-contract.md). The
-  # maintainer creates and verifies the domain identity in the console. Built from names for the
+  # Sending-only Resend API key of stage, a SecureString that the maintainer creates (LAB-78,
+  # decision D7; commands/stage-auth-email.md). The function gets its name in
+  # RESEND_API_KEY_PARAMETER. Built from names for the same reason.
+  email_api_key_parameter_name = "/certlab/stage/auth/resend-api-key"
+  email_api_key_parameter_arn  = "${local.ssm_parameter_arn_prefix}${local.email_api_key_parameter_name}"
+
+  # Sender of the auth emails, on the domain verified in Resend (decision D7). The SES identity of the
+  # same domain (LAB-57) stays until the final pull request of LAB-78 removes the SES permission
+  # below, so a revert can still send through SES during the transition. Built from names for the
   # same reason as the ARNs above.
   email_identity     = "stage.certlab.app"
   email_identity_arn = "arn:${data.aws_partition.current.partition}:ses:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:identity/${local.email_identity}"
@@ -63,10 +70,11 @@ locals {
       AUTH_COOKIE_PREFIX   = "certlab-stage"
       AUTH_SECURE_COOKIES  = "true"
       # Open sign-up in stage, accepted by the maintainer (decision D3, docs/auth-contract.md).
-      AUTH_REQUIRE_INVITE    = "false"
-      AUTH_SECRET_PARAMETER  = local.auth_secret_parameter_name
-      DATABASE_URL_PARAMETER = local.runtime_url_parameter_name
-      EMAIL_FROM             = local.email_sender
+      AUTH_REQUIRE_INVITE      = "false"
+      AUTH_SECRET_PARAMETER    = local.auth_secret_parameter_name
+      DATABASE_URL_PARAMETER   = local.runtime_url_parameter_name
+      EMAIL_FROM               = local.email_sender
+      RESEND_API_KEY_PARAMETER = local.email_api_key_parameter_name
     },
     { for setting, name in local.oauth_credential_parameter_names : "${setting}_PARAMETER" => name },
   )
@@ -143,8 +151,18 @@ data "aws_iam_policy_document" "api_execution" {
     resources = local.oauth_credential_parameter_arns
   }
 
+  # LAB-78. The sending-only Resend API key of the auth emails, read at cold start when
+  # AUTH_ENABLED is true. Same key as above, so no kms:Decrypt either.
+  statement {
+    sid       = "ReadEmailApiKey"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.email_api_key_parameter_arn]
+  }
+
   # LAB-57. Sends the auth emails through SES, from the stage sender address only, to the verified
-  # recipients of the sandbox.
+  # recipients of the sandbox. The code sends through Resend since LAB-78; this statement stays only
+  # for a revert during the transition, and the final pull request of LAB-78 removes it.
   statement {
     sid       = "SendAuthEmail"
     effect    = "Allow"
