@@ -4,10 +4,11 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { authRateLimit, authRateLimitPolicy, defaultAuthRateLimit } from '../src/auth/rate-limits';
-import { clientIpHeader } from '../src/auth/routes';
-import * as authSchema from '../src/auth/schema';
-import { runtimeDatabaseOn } from '../src/db/runtime-database';
+import { authRateLimit } from '../src/modules/auth/better-auth/rate-limit';
+import { authRateLimitPolicy, defaultAuthRateLimit } from '../src/modules/auth/rules/rate-limits';
+import { clientIpHeader } from '../src/modules/auth/http/routes';
+import * as authSchema from '../src/modules/auth/persistence/schema';
+import { runtimeDatabaseOn } from '../src/infrastructure/db/runtime-database';
 import {
   call,
   createAuthApp,

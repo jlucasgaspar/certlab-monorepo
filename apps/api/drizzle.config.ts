@@ -4,6 +4,6 @@ import { defineConfig } from 'drizzle-kit';
 // committed migrations and never connect to a database. No credentials here.
 export default defineConfig({
   dialect: 'postgresql',
-  schema: './src/auth/schema.ts',
+  schema: './src/modules/auth/persistence/schema.ts',
   out: './migrations',
 });

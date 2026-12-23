@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { issueInvite } from '../src/auth/invites';
+import { issueInvite } from '../src/modules/auth/services/invites';
 import {
   call,
   createAuthApp,

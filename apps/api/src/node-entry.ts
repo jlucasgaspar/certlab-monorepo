@@ -1,7 +1,7 @@
-import { loadAuth } from './auth/runtime';
-import { createMemoryTransport } from './email/transport';
+import { createMemoryTransport } from './infrastructure/email/transport';
+import { createLogger } from './infrastructure/observability/logger';
+import { loadAuth } from './modules/auth/runtime';
 import { startNodeServer } from './node-server';
-import { createLogger } from './observability/logger';
 
 // Local development. Auth is off unless AUTH_ENABLED=true; then AUTH_SECRET and DATABASE_URL come
 // from the environment (a Git-ignored apps/api/.env.local, see docs/api.md#run-locally-with-auth).

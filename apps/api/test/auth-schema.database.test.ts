@@ -6,7 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { stageInvite, user } from '../src/auth/schema';
+import { stageInvite, user } from '../src/modules/auth/persistence/schema';
 import {
   catalogFingerprint,
   type ColumnRow,
@@ -198,7 +198,7 @@ describe.skipIf(!runDatabaseTests)('auth schema on PostgreSQL', () => {
       { table_name: 'verification', conname: 'verification_pkey', definition: 'PRIMARY KEY (id)' },
     ]);
 
-    // Indexes that back no constraint; each one is cited in src/auth/schema.ts.
+    // Indexes that back no constraint; each one is cited in src/modules/auth/persistence/schema.ts.
     const constraintNames = new Set(constraints.map((row) => row.conname));
     expect(indexes.filter((row) => !constraintNames.has(row.indexname))).toEqual([
       {

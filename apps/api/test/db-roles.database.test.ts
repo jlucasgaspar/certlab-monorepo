@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { runStageMigration } from '../src/db/stage-migration';
+import { runStageMigration } from '../src/infrastructure/db/stage-migration';
 import { committedTags, migrateStage } from './helpers/migrate-stage';
 import { parseTestDatabaseUrl, runDatabaseTests } from './helpers/test-database';
 

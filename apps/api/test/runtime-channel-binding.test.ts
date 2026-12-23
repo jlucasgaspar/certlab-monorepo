@@ -10,9 +10,9 @@ import {
   ChannelBoundClient,
   createRuntimeDatabase,
   databaseConnection,
-} from '../src/db/runtime-database';
+} from '../src/infrastructure/db/runtime-database';
 
-// channel_binding=require on the runtime pool and on the invite command (src/db/runtime-database.ts),
+// channel_binding=require on the runtime pool and on the invite command (src/infrastructure/db/runtime-database.ts),
 // with the rule of the migrator: a connection is used only after a completed SCRAM-SHA-256-PLUS
 // exchange. No database is needed: a stand-in server and a stand-in exchange play the server.
 
@@ -88,7 +88,7 @@ describe('channel_binding=require of a database URL', () => {
       delete inherited.CERTLAB_INVITE_DATABASE_URL;
       const child = spawn(
         join(apiRoot, 'node_modules', '.bin', 'tsx'),
-        ['src/auth/issue-invite.ts', 'tester@example.test'],
+        ['src/modules/auth/commands/issue-invite.ts', 'tester@example.test'],
         { cwd: apiRoot, env: { ...inherited, CERTLAB_INVITE_DATABASE_URL: server.url } },
       );
       let stdout = '';

@@ -2,7 +2,7 @@ import { serve, type Http2Bindings, type HttpBindings, type ServerType } from '@
 import type { AddressInfo } from 'node:net';
 
 import { createApp } from './app';
-import { clientIpHeader, type AuthMount } from './auth/routes';
+import { clientIpHeader, type AuthMount } from './modules/auth/http/routes';
 
 export interface NodeServer {
   server: ServerType;

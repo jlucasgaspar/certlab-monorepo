@@ -3,9 +3,9 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { escapeHtml } from '../src/email/layout';
-import { renderResetPasswordEmail } from '../src/email/reset-password';
-import { supportedLanguages } from '../src/http/language';
+import { escapeHtml } from '../src/infrastructure/email/layout';
+import { renderResetPasswordEmail } from '../src/infrastructure/email/reset-password';
+import { supportedLanguages } from '../src/infrastructure/http/language';
 
 // The reset email against the previews that the maintainer approved on 2026-12-21 (LAB-58),
 // copied from the design system email kit into `fixtures/reset-password-email/`. The link is the

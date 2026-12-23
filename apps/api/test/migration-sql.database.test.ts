@@ -7,7 +7,7 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { describe, expect, it } from 'vitest';
 
-import * as schema from '../src/auth/schema';
+import * as schema from '../src/modules/auth/persistence/schema';
 import { catalogFingerprint, createTestDatabase, runDatabaseTests } from './helpers/test-database';
 
 // `db:check` compares the schema with the migration snapshots, never with the SQL that the

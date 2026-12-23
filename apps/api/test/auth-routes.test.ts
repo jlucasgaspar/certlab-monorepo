@@ -3,23 +3,23 @@ import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app';
-import { createAuth } from '../src/auth/auth';
+import { createAuth } from '../src/modules/auth/better-auth/auth';
+import { authRateLimit } from '../src/modules/auth/better-auth/rate-limit';
 import {
-  authRateLimit,
   authRateLimitPolicy,
   defaultAuthRateLimit,
   pathFreeKey,
   UnknownRateLimitRouteError,
-} from '../src/auth/rate-limits';
+} from '../src/modules/auth/rules/rate-limits';
 import {
   authRouteMatrix,
   clientIpHeader,
   disabledLibraryPaths,
   matchesPath,
   withoutSessionToken,
-} from '../src/auth/routes';
-import { runtimeDatabaseOn } from '../src/db/runtime-database';
-import { createMemoryTransport } from '../src/email/transport';
+} from '../src/modules/auth/http/routes';
+import { runtimeDatabaseOn } from '../src/infrastructure/db/runtime-database';
+import { createMemoryTransport } from '../src/infrastructure/email/transport';
 import {
   setsCacheCookie,
   stubSession,

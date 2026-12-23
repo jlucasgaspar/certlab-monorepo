@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util';
 const apiRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { values } = parseArgs({
   options: {
-    schema: { type: 'string', default: 'src/auth/schema.ts' },
+    schema: { type: 'string', default: 'src/modules/auth/persistence/schema.ts' },
     migrations: { type: 'string', default: 'migrations' },
   },
 });
