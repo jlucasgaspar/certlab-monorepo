@@ -357,6 +357,8 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 - A failed send keeps only its type: the Resend error `name` (such as `validation_error` or `rate_limit_exceeded`), `HTTP<status>` when the answer has none, or the network error (`TimeoutError` after 5 s). Never its text, which can name the recipient.
 - Resend receives the recipient address and the message, link included, of each send: it is a recipient of personal data for the inventory of phase 1.5 ([External services inventory](repository-security.md#external-services-inventory)).
 - During the change from SES, the execution role keeps `ses:SendEmail` (`SendAuthEmail`) so a revert can still send. The pull request that closes LAB-78 removes it once the maintainer has validated Resend in stage.
+  - A revert to SES restores `apps/api/package.json` and `pnpm-lock.yaml` with the transport code, since the SES transport imports `@aws-sdk/client-sesv2`. It keeps `SendAuthEmail` and the current infrastructure.
+  - The revert covers only part of the accounts: SES in sandbox sends only to verified test recipients, so an account created with another mailbox while Resend was on gets no new email. It cannot confirm after its link expires, and it cannot reset its password, until Resend is back.
 - Tests use a transport that keeps messages in memory and assert that no message, recipient or credential reaches the logs. The local server uses the same memory transport and sends nothing.
 - Setup, controlled send and diagnosis: [`commands/stage-auth-email.md`](../commands/stage-auth-email.md).
 

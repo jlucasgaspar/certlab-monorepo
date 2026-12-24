@@ -35,9 +35,28 @@ export function readEmailSender(env: Environment): string {
   return value;
 }
 
-/** One field of the JSON body of a Resend answer, or `undefined`. */
+/**
+ * The type of a failure to reach Resend or to read its answer: the name of a `DOMException` (such
+ * as `TimeoutError`) or the error type, never its message.
+ */
+function failureType(error: unknown): string {
+  return error instanceof DOMException && safeTypePattern.test(error.name)
+    ? error.name
+    : errorTypeOf(error);
+}
+
+/**
+ * One field of the JSON body of a Resend answer, or `undefined` when the body is not JSON. A body
+ * that cannot be read, such as a connection lost after the headers, fails with its type.
+ */
 async function jsonField(response: Response, field: string): Promise<unknown> {
-  const body: unknown = await response.json().catch(() => undefined);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw new EmailSendError(failureType(error));
+  }
   return typeof body === 'object' && body !== null
     ? (body as Record<string, unknown>)[field]
     : undefined;
@@ -77,11 +96,7 @@ export function createResendTransport({
       } catch (error) {
         // A network failure (`TypeError`) or the timeout, a `DOMException` named `TimeoutError`:
         // only its type.
-        throw new EmailSendError(
-          error instanceof DOMException && safeTypePattern.test(error.name)
-            ? error.name
-            : errorTypeOf(error),
-        );
+        throw new EmailSendError(failureType(error));
       }
       if (!response.ok) throw new EmailSendError(await resendErrorType(response));
       const id = await jsonField(response, 'id');

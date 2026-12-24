@@ -130,6 +130,27 @@ describe('the Resend transport', () => {
       new EmailSendError('NoMessageId'),
     );
   });
+
+  it('keeps the type of a body that cannot be read, not NoMessageId', async () => {
+    const broken = new ReadableStream({
+      start(controller) {
+        controller.error(new TypeError(`sentinel ${message.to}`));
+      },
+    });
+    const { fetch } = stubFetch(() => Promise.resolve(new Response(broken, { status: 200 })));
+
+    await expect(createResendTransport({ sender, apiKey, fetch }).send(message)).rejects.toThrow(
+      new EmailSendError('TypeError'),
+    );
+  });
+
+  it('refuses a body that is not JSON as an answer without a message id', async () => {
+    const { fetch } = stubFetch(() => Promise.resolve(new Response('not json', { status: 200 })));
+
+    await expect(createResendTransport({ sender, apiKey, fetch }).send(message)).rejects.toThrow(
+      new EmailSendError('NoMessageId'),
+    );
+  });
 });
 
 describe('EMAIL_FROM', () => {

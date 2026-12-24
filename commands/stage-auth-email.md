@@ -14,7 +14,7 @@ The contract is [Email transport (decision D7)](../docs/auth-contract.md#email-t
 
 ## What the code does
 
-- The Lambda builds the Resend transport at cold start when `AUTH_ENABLED` is `true`, with the sender of `EMAIL_FROM` (`no-reply@stage.certlab.app`) and the API key of the SSM parameter named by `RESEND_API_KEY_PARAMETER`. A missing or invalid value stops the cold start with a log line that names the setting only.
+- The Lambda builds the Resend transport at cold start when `AUTH_ENABLED` is `true`, with the sender of `EMAIL_FROM` (`no-reply@stage.certlab.app`) and the API key of the SSM parameter named by `RESEND_API_KEY_PARAMETER`. A missing `EMAIL_FROM`, a sender that is not a bare address, or a missing or empty key stops the cold start with a log line that names the setting only. The cold start does not check the key with Resend: a wrong or revoked key fails each send instead ([Diagnose a failure](#diagnose-a-failure)).
 - It sends each message in HTML and plain text with `POST https://api.resend.com/emails`, and gives up after 5 s (`apps/api/src/infrastructure/email/resend.ts`). A failure keeps only its type (for example `validation_error`), never its text, which can name the recipient.
 - Local runs and tests keep messages in memory, send nothing and need no key.
 - The confirmation of a password sign-up, its resend ([Email verification](../docs/auth-contract.md#email-verification)) and the password reset ([Password reset](../docs/auth-contract.md#password-reset)) go through it. Any mailbox receives them: there is no list of recipients.
@@ -49,10 +49,10 @@ The contract is [Email transport (decision D7)](../docs/auth-contract.md#email-t
    - The four [standard tags](../docs/stage-bootstrap.md#naming-and-tags) with `managed-by = manual`.
 5. **Widen the execution role**, after the pull request is reviewed and before its merge: add the `ReadEmailApiKey` statement of [Change the execution role](stage-console-change.md#change-the-execution-role) to the inline policy `stage-certlab-api`. Keep `SendAuthEmail`. Without the new statement, the push run plans an update of the console-managed policy and the [deletion guard](../docs/stage-api-deploy.md#deletion-guard) stops it.
 6. **Merge the pull request.** The push run sets `RESEND_API_KEY_PARAMETER` on the function and deploys the Resend transport. It plans no change to the role policy.
-7. **Controlled sends.** Use two mailboxes that you control, A and B. At least one has never been verified in SES, and neither is the email of the Resend account. On each mailbox, with [the auth collection](run-auth-collection.md):
+7. **Controlled sends.** Use two mailboxes that you control, A and B. At least one has never been verified in SES, and neither is the email of the Resend account. On each mailbox, with [the auth collection](run-auth-collection.md), finish mailbox A and wait 60 s before mailbox B: each flow signs in four times, and the sign-in limit is 5 per IP in 60 s ([Rate limits](../docs/auth-contract.md#rate-limits)).
    1. Sign up by email: the confirmation arrives from `no-reply@stage.certlab.app`.
    2. Sign in before confirming: 403 `EMAIL_NOT_VERIFIED`.
-   3. Resend the confirmation: a new email arrives.
+   3. Resend the confirmation: set `runResend` to `true` in the environment, run folder 2's **Resend the confirmation email**, and set it back to `false`. A new email arrives.
    4. Open the link: the account is confirmed and no session starts.
    5. Sign in: it works. Open the same link again: it is refused (`error=INVALID_TOKEN`).
    6. Request a reset: the email arrives. Set a new password: it works, and the old one is refused.
@@ -76,6 +76,7 @@ The contract is [Email transport (decision D7)](../docs/auth-contract.md#email-t
 - Free plan: 100 emails per day and 3,000 per month; the daily quota resets at 00:00 UTC.
 - 10 requests per second per Resend team.
 - Over a limit, Resend answers 429, and the send fails with `rate_limit_exceeded`, `daily_quota_exceeded` or `monthly_quota_exceeded`.
+- Sign-ups, resends and resets share the quota, with no reserve for resets. While sign-up is open, sign-ups can use it up; resets then fail until the quota resets, and the person asks again.
 
 ## Diagnose a failure
 
