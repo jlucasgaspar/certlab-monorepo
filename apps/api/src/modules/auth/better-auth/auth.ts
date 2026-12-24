@@ -30,7 +30,7 @@ export interface AuthOptions {
   logger: Logger;
   /** Client ID and secret of each OAuth provider, read from SSM in stage. */
   socialCredentials: SocialCredentials;
-  /** The transactional email transport (D7): SES in stage, memory locally and in tests. */
+  /** The transactional email transport (D7): Resend in stage, memory locally and in tests. */
   email: EmailTransport;
   /**
    * Runs each flow in a real database transaction. Always `true`; the tests turn it off once to

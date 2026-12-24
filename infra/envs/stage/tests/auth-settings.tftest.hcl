@@ -113,6 +113,8 @@ run "auth_is_off_by_default" {
       DATABASE_URL_PARAMETER = "/certlab/stage/database/runtime-url"
       EMAIL_FROM             = "no-reply@stage.certlab.app"
 
+      RESEND_API_KEY_PARAMETER = "/certlab/stage/auth/resend-api-key"
+
       GOOGLE_CLIENT_ID_PARAMETER     = "/certlab/stage/auth/google-client-id"
       GOOGLE_CLIENT_SECRET_PARAMETER = "/certlab/stage/auth/google-client-secret"
       GITHUB_CLIENT_ID_PARAMETER     = "/certlab/stage/auth/github-client-id"
@@ -151,8 +153,8 @@ run "auth_secret_version_must_be_a_whole_number" {
   expect_failures = [var.auth_secret_version]
 }
 
-# LAB-57 (decision D7). The function sends the auth emails through SES only from the stage sender
-# of the stage.certlab.app identity, and the same address reaches it as EMAIL_FROM.
+# LAB-57. Until LAB-78 closes, the role may still send through SES for a revert, only from the
+# stage sender of the stage.certlab.app identity, the same address that reaches it as EMAIL_FROM.
 run "execution_role_sends_email_only_from_the_stage_sender" {
   command = plan
 

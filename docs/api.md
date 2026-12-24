@@ -154,6 +154,7 @@ The limiter is always on, with the per-route limits of [docs/auth-contract.md](a
 | Google OAuth client ID and secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with Google | SSM `/certlab/stage/auth/google-client-id` and `/certlab/stage/auth/google-client-secret`, named by `GOOGLE_CLIENT_ID_PARAMETER` and `GOOGLE_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../commands/stage-oauth-apps.md)) |
 | GitHub OAuth client ID and secret | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a local OAuth app, or any placeholder when you do not sign in with GitHub | SSM `/certlab/stage/auth/github-client-id` and `/certlab/stage/auth/github-client-secret`, named by `GITHUB_CLIENT_ID_PARAMETER` and `GITHUB_CLIENT_SECRET_PARAMETER` ([stage OAuth apps](../commands/stage-oauth-apps.md)) |
 | `EMAIL_FROM` (bare sender address) | Not read: the local server keeps emails in memory | `no-reply@stage.certlab.app` ([stage auth email](../commands/stage-auth-email.md)) |
+| Resend API key, sending access only | Not read: the local server keeps emails in memory | SSM `/certlab/stage/auth/resend-api-key`, named by `RESEND_API_KEY_PARAMETER` ([stage auth email](../commands/stage-auth-email.md)) |
 | `AUTH_SECRET_VERSION` | — | `var.auth_secret_version`, not read by the code: changing it replaces the execution environments after a secret rotation |
 
 The Lambda reads every secret with `ssm:GetParameter` at cold start, before the first request. Its database driver is `drizzle-orm/node-postgres` with a `pg` pool, the driver the tests use; the URL must require TLS (`sslmode=require`) unless its host is loopback.
@@ -202,7 +203,7 @@ Paste the URL from the password manager at the prompt, where it is not echoed. I
 
 ### Logs
 
-The request line logs the route pattern `/auth/*`, never the path. Better Auth's own messages go to the application logger at `warn` and above as a fixed `auth library message` line with only `source` and, for an error, `errorType` (plus `causeType`, the SES error type, for a failed email send): library messages can hold an email address or a database error with values. `test/auth.database.test.ts` checks with sentinel values that no password, invite token or hash, session cookie or email reaches the logs.
+The request line logs the route pattern `/auth/*`, never the path. Better Auth's own messages go to the application logger at `warn` and above as a fixed `auth library message` line with only `source` and, for an error, `errorType` (plus `causeType`, the provider error type, for a failed email send): library messages can hold an email address or a database error with values. `test/auth.database.test.ts` checks with sentinel values that no password, invite token or hash, session cookie or email reaches the logs.
 
 ## Database
 

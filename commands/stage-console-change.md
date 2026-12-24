@@ -27,7 +27,7 @@ Terraform adopts the role with the two `import` blocks in `infra/envs/stage/impo
   }
   ```
 
-- Inline policy `stage-certlab-api`. No `logs:CreateLogGroup`, so Lambda cannot create a group without retention. The parameters use the AWS managed key `aws/ssm`, so no KMS action is needed. The function never reads `/certlab/stage/database/migration-url`. It sends email only from `no-reply@stage.certlab.app` of the SES identity `stage.certlab.app` ([stage auth email](stage-auth-email.md)).
+- Inline policy `stage-certlab-api`. No `logs:CreateLogGroup`, so Lambda cannot create a group without retention. The parameters use the AWS managed key `aws/ssm`, so no KMS action is needed. The function never reads `/certlab/stage/database/migration-url`. It reads the Resend API key of the auth emails ([stage auth email](stage-auth-email.md)). Until LAB-78 closes, it keeps `SendAuthEmail`, which sends only from `no-reply@stage.certlab.app` of the SES identity `stage.certlab.app`, for a revert to SES.
 
   ```json
   {
@@ -61,6 +61,12 @@ Terraform adopts the role with the two `import` blocks in `infra/envs/stage/impo
           "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/github-client-id",
           "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/github-client-secret"
         ]
+      },
+      {
+        "Sid": "ReadEmailApiKey",
+        "Effect": "Allow",
+        "Action": "ssm:GetParameter",
+        "Resource": "arn:aws:ssm:us-east-1:<account-id>:parameter/certlab/stage/auth/resend-api-key"
       },
       {
         "Sid": "SendAuthEmail",

@@ -169,7 +169,7 @@ Non-secret values are Lambda environment variables declared in Terraform. Secret
 | Google client ID and secret | Optional local OAuth app | `/certlab/stage/auth/google-client-id`, `/certlab/stage/auth/google-client-secret` | SSM |
 | GitHub client ID and secret | Optional local OAuth app | `/certlab/stage/auth/github-client-id`, `/certlab/stage/auth/github-client-secret` | SSM |
 | Database | Disposable PostgreSQL 18 | `/certlab/stage/database/runtime-url` | SSM ([Neon handoff](neon-stage-runbook.md#handoff-to-phase-14)) |
-| Email transport | Test transport that keeps messages in memory | SES, sender `no-reply@stage.certlab.app` (D7) | Terraform environment variable `EMAIL_FROM` for the sender |
+| Email transport | Test transport that keeps messages in memory | Resend, sender `no-reply@stage.certlab.app` (D7) | Terraform environment variable `EMAIL_FROM` for the sender; the API key in SSM, named by `RESEND_API_KEY_PARAMETER` |
 | Admission (`AUTH_REQUIRE_INVITE`) | `true` by default; test fixtures for invites | `false`: open sign-up. With `true`, rows of the `stage_invite` table: email, token hash, expiry, consumption time (never the token) | Terraform environment variable; invites in the database, issued by the maintainer |
 
 Tests never use stage values. A missing or empty required setting stops the Lambda at cold start with a log line that names the setting, never its value.
@@ -191,7 +191,7 @@ Decision D5. Better Auth 1.7 issues a reset token for any user it finds by email
 2. **Request check.** A `databaseHooks.verification.create.before` hook vetoes (returns `false` for) a `reset-password:` row whose user has no `credential` account. The library answers the same generic body and sends no email. For an account with a password, the API emails `https://api.stage.certlab.app/auth/reset-password/<token>?callbackURL=<redirectTo>`. The token is single use and expires after 1 hour.
 3. Opening the link checks the token and redirects to `redirectTo` with the token, or with an error when it is invalid or expired. The stage reset page is `https://stage.certlab.app/reset-password` (phase 1.6); until then, the smoke reads the token from the redirect and calls step 4 directly.
 4. **Consume check.** A `hooks.before` middleware on `POST /reset-password` rejects with `INVALID_TOKEN`, before the endpoint runs, when the user of the token has no `credential` account, so the library never creates one. It checks the token the endpoint uses: the body one, or the query one when the body one is missing or empty. Otherwise the new password replaces the old one and every session of the user is revoked. A used, expired or unknown token is rejected.
-5. The link and the token never appear in logs, CI output or tickets. Stage sends resets only to approved test recipients. A failed send is logged with its error types only (`errorType` `EmailSendError` and the SES error type in `causeType`, such as `MessageRejected`), and the request still answers the generic body.
+5. The link and the token never appear in logs, CI output or tickets. A failed send is logged with its error types only (`errorType` `EmailSendError` and the provider error type in `causeType`, such as `validation_error`), and the request still answers the generic body.
 
 The [route rate limits](#policy-decision-d8) apply to steps 1 and 4.
 
@@ -212,7 +212,7 @@ Decision D3 (LAB-74). A password account proves that it owns its email before it
 4. **Single use.** Better Auth 1.7.30 accepts a valid token again after the confirmation. A `hooks.before` check on `GET /verify-email` (`src/modules/auth/rules/email-verification.ts`) verifies the token, then confirms the email in one conditional update that only a pending account matches, so every link works once, even when it is opened twice at the same time. A used, invalid or forged token redirects to `callbackURL` with `error=INVALID_TOKEN`, an expired one with `error=TOKEN_EXPIRED`, and the email stays as it was. A destination off the trusted origins, or a relative one to another host such as `//host`, answers `403 INVALID_CALLBACK_URL` before the email changes.
 5. **Pending sign-in.** `POST /auth/sign-in/email` with the right password answers `403 EMAIL_NOT_VERIFIED` and sends nothing (`sendOnSignIn: false`).
 6. **Resend.** `POST /auth/send-verification-email` with `{ email, callbackURL? }` sends a new link to a pending account. It answers `200 { status: true }` for any address, with or without a session cookie, after at least 500 ms, and sends nothing to an unknown or confirmed one. The limit is 3 per IP in 15 minutes ([Policy](#policy-decision-d8)); above it, `429 rate_limited` with `Retry-After`.
-7. **Failures.** A failed send at sign-up or at a resend keeps the account pending and the answer unchanged, and only the error types are logged; a later resend recovers it. The link and the token never appear in logs, CI output or tickets. In stage, SES stays in the sandbox, so links reach only verified test recipients ([Email transport](#email-transport-decision-d7)).
+7. **Failures.** A failed send at sign-up or at a resend keeps the account pending and the answer unchanged, and only the error types are logged; a later resend recovers it. The link and the token never appear in logs, CI output or tickets. In stage, Resend delivers the link to any address ([Email transport](#email-transport-decision-d7)).
 
 **The email** (`src/infrastructure/email/verify-email.ts`, from `verify-email.json` of the design system email kit): the layout, the language rule and the fonts of the [reset email](#password-reset). Subjects: `Confirme seu e-mail na CertLab` and `Confirm your CertLab email`. Both parts state the 1-hour validity, the single use and that the person signs in afterwards.
 
@@ -283,7 +283,7 @@ Decision D2. A Google or GitHub sign-in never links automatically to an existing
 **Stage sign-up is open.** The maintainer chose to let anyone create an account in stage, as in production, without an invite. `AUTH_REQUIRE_INVITE` is `false` in stage:
 
 - Email sign-up creates a pending account, which gets a session only after it confirms its email ([Email verification](#email-verification), D3). An OAuth first sign-in creates the account only when the provider reported the email as verified; any other path that creates a user is refused with `SIGN_UP_NOT_ALLOWED`.
-- SES stays in the sandbox, so the confirmation link reaches only verified recipients; an account for any other address stays pending. Accepted risk: stage holds accounts before the privacy notice of phase 1.5.
+- Resend delivers the confirmation link to any address, so whoever controls a mailbox can confirm an account ([Email transport](#email-transport-decision-d7)). Accepted risk: stage holds accounts before the privacy notice of phase 1.5.
 - The invite admission below stays in the code and runs when `AUTH_REQUIRE_INVITE` is `true` (the default outside stage). Turning it back on is a pull request that sets the stage value to `"true"` and, in the same pull request, the expected `AUTH_REQUIRE_INVITE` of `auth_is_off_by_default` (`infra/envs/stage/tests/auth-settings.tftest.hcl`) to `"true"`.
 
 With invites on, a server-side admission proof that the maintainer issues limits sign-up, since a list of addresses would check only what a person types:
@@ -299,7 +299,6 @@ With invites on, a server-side admission proof that the maintainer issues limits
 
   It consumes the row in the same transaction with a conditional update (consumption time still empty, one row affected), so two concurrent sign-ups cannot use one invite and a later failure rolls the consumption back. Both writes use the transaction-bound adapter ([Database transactions](#database-transactions)). Otherwise it throws a Better Auth `APIError` 403 with `SIGN_UP_NOT_ALLOWED`; on the OAuth path the callback redirects to the error URL with that code.
 - Signing in to an existing account is unaffected. An unused invite expires, or the maintainer deletes it. Removing an existing tester means deleting the account.
-- Leaving the SES sandbox, so that any address receives the confirmation link, is a later issue.
 
 ## Rate limits
 
@@ -350,11 +349,16 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 
 ## Email transport (decision D7)
 
-- Amazon SES in `us-east-1`, in the stage account, in sandbox mode: SES delivers only to verified recipients, which is what stage needs.
-- Identity: the domain `stage.certlab.app`, verified with Easy DKIM. The maintainer creates the DKIM CNAMEs (and, with a custom MAIL FROM domain, its MX and SPF records) by hand on Cloudflare, DNS only ([design.md §6.1](design.md#61-domain)).
-- Sender `no-reply@stage.certlab.app`. Recipients are test addresses verified by the maintainer, never written in the repository or in tickets.
-- The Lambda sends through the SES API. Its execution role gets `ses:SendEmail` on the identity ARN and, because the sandbox also authorizes the recipient, on the email address identities of the account (`identity/*@*`), with a condition on the exact sender address.
-- The Lambda reads the sender from `EMAIL_FROM` at cold start when `AUTH_ENABLED` is `true`; a missing or invalid value stops the cold start with the setting name only. A failed send keeps only the SES error type, never its text, which can name the recipient.
+- [Resend](https://resend.com), through its HTTP API, for the confirmation, the resend and the password reset of stage. The domain is verified in Resend, so any mailbox receives them: there is no list of recipients.
+- Domain `stage.certlab.app`. The maintainer creates the records that Resend shows for it (DKIM, and the MX and SPF records of its return-path subdomain) by hand on Cloudflare, DNS only ([design.md §6.1](design.md#61-domain)).
+- Sender `no-reply@stage.certlab.app`. Test addresses are never written in the repository or in tickets.
+- The API key has sending access only, restricted to the domain. It lives in SSM `/certlab/stage/auth/resend-api-key` (`SecureString`), named by `RESEND_API_KEY_PARAMETER`, never in Git, the Terraform state, the logs or Postman. The Lambda reads it at cold start with the other secrets when `AUTH_ENABLED` is `true`; a missing one stops the cold start with the setting name only.
+- The Lambda reads the sender from `EMAIL_FROM` at cold start when `AUTH_ENABLED` is `true`; a missing or invalid value stops the cold start with the setting name only.
+- A failed send keeps only its type: the Resend error `name` (such as `validation_error` or `rate_limit_exceeded`), `HTTP<status>` when the answer has none, or the network error (`TimeoutError` after 5 s). Never its text, which can name the recipient.
+- Resend receives the recipient address and the message, link included, of each send: it is a recipient of personal data for the inventory of phase 1.5 ([External services inventory](repository-security.md#external-services-inventory)).
+- During the change from SES, the execution role keeps `ses:SendEmail` (`SendAuthEmail`) so a revert can still send. The pull request that closes LAB-78 removes it once the maintainer has validated Resend in stage.
+  - A revert to SES restores `apps/api/package.json` and `pnpm-lock.yaml` with the transport code, since the SES transport imports `@aws-sdk/client-sesv2`. It keeps `SendAuthEmail` and the current infrastructure.
+  - The revert covers only part of the accounts: SES in sandbox sends only to verified test recipients, so an account created with another mailbox while Resend was on gets no new email. It cannot confirm after its link expires, and it cannot reset its password, until Resend is back.
 - Tests use a transport that keeps messages in memory and assert that no message, recipient or credential reaches the logs. The local server uses the same memory transport and sends nothing.
 - Setup, controlled send and diagnosis: [`commands/stage-auth-email.md`](../commands/stage-auth-email.md).
 
@@ -362,7 +366,7 @@ Each rule counts accepted requests per trusted client IP and route pattern. The 
 
 | Consumer | Reads | Never reads |
 |---|---|---|
-| Stage Lambda (execution role `stage-certlab-api`) | `/certlab/stage/database/runtime-url` and `/certlab/stage/auth/*` (`ssm:GetParameter` on those ARNs; the AWS managed key `aws/ssm` decrypts them) and `ses:SendEmail` on the stage identity and the verified recipient identities, from the stage sender | `migration-url` |
+| Stage Lambda (execution role `stage-certlab-api`) | `/certlab/stage/database/runtime-url` and `/certlab/stage/auth/*` (`ssm:GetParameter` on those ARNs; the AWS managed key `aws/ssm` decrypts them) and until LAB-78 closes, `ses:SendEmail` on the stage identity from the stage sender, kept for a revert. The Resend API key is one of the `/certlab/stage/auth/*` parameters | `migration-url` |
 | Migration step in CI (OIDC role, Environment `stage`) | `/certlab/stage/database/migration-url` | `runtime-url`, `/certlab/stage/auth/*` |
 | Agents | Nothing secret. AWS reads with the `certlab-stage-read` profile only, whose inline deny blocks the decryption of every `SecureString` ([stage-bootstrap.md](stage-bootstrap.md#no-secret-values-for-the-read-profile)); database metadata through `certlab_readonly`, which reads no row ([Read-only metadata role](neon-stage-runbook.md#read-only-metadata-role)) | Every value above |
 
@@ -399,10 +403,10 @@ Approved by the maintainer. A change goes through the ticket it affects and an u
 |---|---|
 | D1 | OAuth with Google and GitHub; Sign in with Apple in phase 3 |
 | D2 | Never link an OAuth sign-in to an existing email automatically ([OAuth account linking](#oauth-account-linking)) |
-| D3 | A password account confirms its email with a single-use link, valid for 1 hour, before it gets a session; the resend is limited ([Email verification](#email-verification)). Stage sign-up is open (`AUTH_REQUIRE_INVITE=false`), as an exception accepted by the maintainer before the privacy notice of phase 1.5 ([Admission in stage](#admission-in-stage)) |
+| D3 | A password account confirms its email with a single-use link, valid for 1 hour, before it gets a session; the resend is limited ([Email verification](#email-verification)). Stage sign-up is open (`AUTH_REQUIRE_INVITE=false`), as an exception accepted by the maintainer before the privacy notice of phase 1.5 ([Admission in stage](#admission-in-stage)). Any mailbox can confirm a stage account, since Resend delivers to any address (D7) |
 | D4 | Sessions last 7 days, refreshed once a day of use, no cookie cache |
 | D5 | Reset token valid 1 hour, single use; a reset revokes every session ([Password reset](#password-reset)) |
 | D6 | Immediate deletion with confirmation and re-authentication, no confirmation email ([Account deletion](#account-deletion)) |
-| D7 | SES in sandbox, identity `stage.certlab.app`, sender `no-reply@stage.certlab.app`, verified test recipients only |
+| D7 | Resend, domain `stage.certlab.app`, sender `no-reply@stage.certlab.app`, any recipient; a sending-only API key in SSM ([Email transport](#email-transport-decision-d7)) |
 | D8 | Rate limits per IP and route ([Policy](#policy-decision-d8)) |
 | D9 | Stage trusts only `https://stage.certlab.app`; the local Web UI never talks to stage |

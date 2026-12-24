@@ -50,7 +50,7 @@ The activation pull request merges only when all of these hold, each with eviden
 - [ ] A versioned migration was applied by the pipeline, not by hand, in a run that passed both tip checks.
 - [ ] `certlab_app` and `certlab_migrator` exist with their grants, each consumer reads only its parameter, and the owner credentials are replaced.
 - [ ] Sign-up, sign-in, session, sign-out, cookie attributes and CORS pass their tests; the mount answers 404 outside the matrix; protected routes reject missing, invalid, expired and revoked sessions; the rate limits pass with a shared counter, path-free keys and the IP rejection.
-- [ ] The SES identity is verified and a controlled send reached a test recipient before the reset flow is smoked; the reset is refused for an OAuth-only account.
+- [ ] The domain is verified in Resend and a controlled send reached a test mailbox before the reset flow is smoked; the reset is refused for an OAuth-only account.
 - [ ] Email verification passes its tests with and without invites: a password account gets no session before it confirms, the link is single use and valid for 1 hour, and the resend is limited ([Email verification](../docs/auth-contract.md#email-verification)).
 - [ ] The auth secret `/certlab/stage/auth/secret` and the four OAuth parameters exist in SSM. With auth on, a missing one stops the cold start and the Lambda serves nothing, `GET /health` included.
 - [ ] The Google and GitHub stage apps exist with the stage callbacks, and the no-linking rule passes its tests; deletion passes its confirmation, re-authentication and cleanup tests.
@@ -63,9 +63,9 @@ Before the tickets that need them:
 
 1. Create the Neon roles and the two database parameters, verify them, then replace the owner credentials.
 2. Generate the auth secret and store it as `/certlab/stage/auth/secret`.
-3. Create the SES domain identity, add its DKIM records on Cloudflare, and verify the test recipients ([stage auth email](stage-auth-email.md)).
+3. Verify the domain in Resend, add its records on Cloudflare, and store the sending API key in SSM ([stage auth email](stage-auth-email.md)).
 4. Register the Google and GitHub stage OAuth apps and store their IDs and secrets in SSM ([stage OAuth apps](stage-oauth-apps.md)).
-5. Apply in the console each reviewed widening of the execution role (SSM reads, SES send) and of the CI role (migration parameter), before the merge whose plan needs it.
+5. Apply in the console each reviewed widening of the execution role (SSM reads) and of the CI role (migration parameter), before the merge whose plan needs it.
 
 During and after the exposure:
 
@@ -96,7 +96,7 @@ Run each step right after the push run of its pull request, from a terminal or t
 | 4 | `GET /auth/not-a-route` | 404 `not_found` | Application (allowlist) |
 | 5 | `GET /v1/me` without a cookie, with an invalid cookie, after sign-out, and with an expired session if one exists | 401 `unauthorized` | Application (session check) |
 | 6 | Sign-up by email with an address that already has an account | 200 with the generic `{ user }` body and no cookie, as for a new address; judge it by its effects: no email arrives and the existing account is unchanged | Better Auth |
-| 7 | Sign-up by email, without an invite, with a verified test recipient | 200, no cookie; the confirmation email arrives | Better Auth |
+| 7 | Sign-up by email, without an invite, with a test mailbox you control | 200, no cookie; the confirmation email arrives | Better Auth |
 | 8 | Sign-in with that account before confirming, then `GET /v1/me` without a cookie | 403 `EMAIL_NOT_VERIFIED` and no cookie; then 401 `unauthorized` | Better Auth, then Application |
 | 9 | Open the confirmation link of row 7 with `curl -si`, then once more. Record the status and the `Location` without the token | First: 302 to `https://stage.certlab.app/sign-in` with no `error` and no cookie; second: 302 to the same page with `error=INVALID_TOKEN` | Better Auth (confirmation check) |
 | 10 | Sign-in with that account | 200; cookie `__Secure-certlab-stage.*` with `Secure`, `HttpOnly`, `SameSite=Lax` and no `Domain`; no token in the body | Better Auth |

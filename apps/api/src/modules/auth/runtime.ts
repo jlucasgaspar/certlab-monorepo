@@ -94,19 +94,28 @@ export interface LoadedAuth {
   close: () => Promise<void>;
 }
 
+/**
+ * How an entry point builds its email transport: Resend in the Lambda, memory locally. `secrets`
+ * (such as `RESEND_API_KEY`) are read in the same round as the other secrets, and `create` gets
+ * their values by setting. `create` may throw a `SettingError` (such as a missing `EMAIL_FROM`),
+ * which stops the startup.
+ */
+export interface EmailSetup {
+  secrets?: readonly string[];
+  create: (env: Environment, secrets: Readonly<Record<string, string>>) => EmailTransport;
+}
+
 export interface LoadAuthOptions {
   env: Environment;
   logger: Logger;
   /**
-   * Reads a secret by the name of its setting: `AUTH_SECRET`, `DATABASE_URL` and the OAuth
-   * credentials of each provider (`GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and the like).
+   * Reads a secret by the name of its setting: `AUTH_SECRET`, `DATABASE_URL`, the OAuth
+   * credentials of each provider (`GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and the like) and
+   * the secrets of `email`.
    */
   readSecret: SecretReader;
-  /**
-   * Builds the email transport of the entry point: SES in the Lambda, memory locally. It may
-   * throw a `SettingError` (such as a missing `EMAIL_FROM`), which stops the startup.
-   */
-  createEmailTransport: (env: Environment) => EmailTransport;
+  /** The email transport of the entry point and the secrets it needs. */
+  email: EmailSetup;
 }
 
 /**
@@ -117,19 +126,25 @@ export async function loadAuth({
   env,
   logger,
   readSecret: read,
-  createEmailTransport,
+  email: { secrets: emailSecrets = [], create: createEmailTransport },
 }: LoadAuthOptions): Promise<LoadedAuth | undefined> {
   try {
     if (!readAuthEnabled(env)) return undefined;
     const settings = readAuthSettings(env);
-    const email = createEmailTransport(env);
-    const [authSecret = '', databaseUrl = '', ...socialValues] = await readSecrets(read, [
+    const [authSecret = '', databaseUrl = '', ...otherValues] = await readSecrets(read, [
       'AUTH_SECRET',
       'DATABASE_URL',
       ...socialCredentialSettings,
+      ...emailSecrets,
     ]);
     if (authSecret.length < minimumSecretLength) throw new SettingError('AUTH_SECRET', 'invalid');
-    const socialCredentials = socialCredentialsOf(socialValues);
+    const emailValues = otherValues.slice(socialCredentialSettings.length);
+    const email = createEmailTransport(
+      env,
+      Object.fromEntries(emailSecrets.map((setting, index) => [setting, emailValues[index] ?? ''])),
+    );
+    // Reads only the first values, in `socialCredentialSettings` order.
+    const socialCredentials = socialCredentialsOf(otherValues);
     const database = createRuntimeDatabase(databaseConnection(databaseUrl, 'DATABASE_URL'));
     const auth = createAuth({
       settings,

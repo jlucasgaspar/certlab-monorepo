@@ -33,7 +33,6 @@
     "vitest": "catalog:"
   },
   "dependencies": {
-    "@aws-sdk/client-sesv2": "3.1186.0",
     "@aws-sdk/client-ssm": "3.1186.0",
     "@better-auth/core": "1.7.30",
     "@certlab/contracts": "workspace:*",

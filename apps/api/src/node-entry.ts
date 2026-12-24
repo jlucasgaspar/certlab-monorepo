@@ -10,7 +10,7 @@ const auth = await loadAuth({
   env: process.env,
   logger: createLogger(),
   readSecret: (setting) => Promise.resolve(process.env[setting]),
-  createEmailTransport: () => createMemoryTransport(),
+  email: { create: () => createMemoryTransport() },
 });
 
 const port = Number(process.env.PORT ?? 3000);

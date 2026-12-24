@@ -165,7 +165,7 @@ See [ADR-0006](adr/0006-infrastructure-aws-terraform.md) and [stage-bootstrap.md
 
 - **Registration and DNS:** `certlab.app` is registered at, and all its DNS stays on, Cloudflare. There is no Route 53 hosted zone. The maintainer creates records by hand, DNS only (not proxied); CI manages only the AWS side and has no Cloudflare credentials.
 - **HTTPS:** `.app` is on the HSTS preload list, so every web host uses HTTPS.
-- **Email:** the SES identity of stage is `stage.certlab.app`. Its DKIM CNAMEs (and, with a custom MAIL FROM domain, its MX and SPF records) are created by hand on Cloudflare.
+- **Email:** stage sends through Resend from the domain `stage.certlab.app`. The records that Resend asks for (DKIM, and the MX and SPF records of its return-path subdomain) are created by hand on Cloudflare.
 
 | Host | Use | Phase |
 |---|---|---|
