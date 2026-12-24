@@ -144,6 +144,19 @@ describe('the Resend transport', () => {
     );
   });
 
+  it('keeps the HTTP status of a refusal whose body cannot be read', async () => {
+    const broken = new ReadableStream({
+      start(controller) {
+        controller.error(new TypeError(`sentinel ${message.to}`));
+      },
+    });
+    const { fetch } = stubFetch(() => Promise.resolve(new Response(broken, { status: 401 })));
+
+    await expect(createResendTransport({ sender, apiKey, fetch }).send(message)).rejects.toThrow(
+      new EmailSendError('HTTP401'),
+    );
+  });
+
   it('refuses a body that is not JSON as an answer without a message id', async () => {
     const { fetch } = stubFetch(() => Promise.resolve(new Response('not json', { status: 200 })));
 

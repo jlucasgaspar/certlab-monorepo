@@ -64,10 +64,11 @@ async function jsonField(response: Response, field: string): Promise<unknown> {
 
 /**
  * The error `name` of a Resend answer (such as `validation_error` or `rate_limit_exceeded`), or
- * `HTTP<status>` when the body has none. Never the error message, which can name the recipient.
+ * `HTTP<status>` when the body has none or cannot be read. Never the error message, which can name
+ * the recipient.
  */
 async function resendErrorType(response: Response): Promise<string> {
-  const name = await jsonField(response, 'name');
+  const name = await jsonField(response, 'name').catch(() => undefined);
   return typeof name === 'string' && safeTypePattern.test(name)
     ? name
     : `HTTP${String(response.status)}`;
