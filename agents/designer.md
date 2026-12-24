@@ -16,7 +16,7 @@ Work in the UI/UX folder that your local instructions name, starting at its `REA
 | What | Official source | Working area |
 | --- | --- | --- |
 | Design System (tokens, components, guidelines) | The private Paper file | The folder's `design-system/`, where changes are prepared before they go to Paper |
-| Screens and prototypes | Claude Design, until the screens move to Paper | Claude Design |
+| Screens and prototypes | Claude Design. Paper keeps only the final approved screen of each flow, as a reference for Dev | Claude Design |
 | Old mock | None: `mobile-mock-backup/` is read-only | None |
 
 Every Paper call counts toward a weekly budget that the folder's `README.md` sets, and Paper also caps MCP calls per day. Check the balance before a batch of work.
@@ -28,6 +28,8 @@ Write Paper so that an agent reading it through MCP needs nothing else. The fold
 - `Source:`, `Motion:` and `Paper note:` lines in each component's code.
 
 Paper does not play animation, so every animation is documented there: key frames, duration, easing and reduced-motion behavior.
+
+Screens stay in Claude Design because they change often during approval and its prototypes play animation, while each Paper edit uses the daily cap. The folder's `README.md` has the full reasoning.
 
 ## Steps
 
