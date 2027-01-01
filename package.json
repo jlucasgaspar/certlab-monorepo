@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "description": "Gamified, mobile-first learning platform for technical certifications.",
-  "packageManager": "pnpm@11.9.0",
+  "packageManager": "pnpm@11.29.1",
   "engines": {
     "node": ">=26"
   },
@@ -29,6 +29,6 @@
     "@commitlint/config-conventional": "catalog:",
     "lefthook": "catalog:",
     "prettier": "catalog:",
-    "turbo": "2.11.13"
+    "turbo": "2.11.18"
   }
 }

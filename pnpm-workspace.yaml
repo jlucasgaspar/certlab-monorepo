@@ -9,17 +9,17 @@ allowBuilds:
 # Single source of truth for shared tooling versions.
 # TypeScript stays on 6.0.x until typescript-eslint supports TypeScript 7.
 catalog:
-  '@commitlint/cli': 21.2.4
-  '@commitlint/config-conventional': 21.2.4
+  '@commitlint/cli': 21.3.0
+  '@commitlint/config-conventional': 21.3.0
   '@eslint/js': 10.0.1
-  '@types/node': 26.6.6
-  eslint: 10.15.0
-  eslint-config-prettier: 10.1.8
-  globals: 17.14.0
-  hono: 4.13.26
-  lefthook: 2.2.2
-  prettier: 3.10.1
+  '@types/node': 26.6.12
+  eslint: 10.17.0
+  eslint-config-prettier: 10.2.0
+  globals: 17.15.1
+  hono: 4.13.28
+  lefthook: 2.3.3
+  prettier: 3.10.3
   typescript: 6.0.3
-  typescript-eslint: 8.74.0
+  typescript-eslint: 8.79.0
   vitest: 5.1.2
   zod: 4.6.7
