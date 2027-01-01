@@ -67,7 +67,7 @@ jobs:
         # commit yields the same zip, so a run without a code change plans no change for the function.
         run: pnpm --filter @certlab/api package:lambda
       - name: Assume the CI role
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
